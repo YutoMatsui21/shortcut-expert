@@ -74,96 +74,64 @@ internal static partial class Program
     private static void CheckWinUpLiveCandidateRequirement(WindowStateCases fixture)
     {
         var start = fixture.Start;
-        foreach (
-            string mode in new[]
-            {
-                "no-input",
-                "input-captionless",
-                "other-window",
-                "expired",
-                "cancel",
-                "destroy",
-                "stop",
-            }
-        )
+        var cases = new (
+            string Name,
+            bool Press,
+            WindowState? Start,
+            int Hwnd,
+            int At,
+            Action<CandidateTracker>? Interrupt
+        )[]
+        {
+            ("no-input", false, start, 11, 50, null),
+            ("input-captionless", true, null, 11, 50, null),
+            ("other-window", true, start, 22, 50, null),
+            ("expired", true, start, 11, 1001, null),
+            ("cancel", true, start, 11, 50, tracker => tracker.ClearInput()),
+            ("destroy", true, start, 11, 50, tracker => tracker.Forget(11)),
+            ("stop", true, start, 11, 50, tracker => tracker.Reset(2)),
+        };
+        foreach (var (name, press, before, hwnd, at, interrupt) in cases)
             Check(
-                $"captionless result access requires a live eligible Win+Up candidate: {mode}",
+                $"captionless result access requires a live eligible Win+Up candidate: {name}",
                 () =>
                 {
                     var tracker = Tracker();
-                    if (mode != "no-input")
-                        tracker.Key(
-                            11,
-                            mode == "input-captionless" ? null : start,
-                            VK_UP,
-                            true,
-                            false,
-                            0,
-                            0
-                        );
-                    if (mode == "cancel")
-                        tracker.ClearInput();
-                    if (mode == "destroy")
-                        tracker.Forget(11);
-                    if (mode == "stop")
-                        tracker.Reset(2);
-                    Equal<uint?>(
-                        null,
-                        tracker.MaximizeProcess(
-                            mode == "other-window" ? 22 : 11,
-                            mode == "expired" ? 1001 : 50
-                        )
-                    );
+                    if (press)
+                        tracker.Key(11, before, VK_UP, true, false, 0, 0);
+                    interrupt?.Invoke(tracker);
+                    Equal<uint?>(null, tracker.MaximizeProcess(hwnd, at));
                 }
             );
     }
 
     private static void CheckWinUpUnsafeResults()
     {
-        foreach (
-            string mode in new[]
-            {
-                "process",
-                "self",
-                "child",
-                "owned",
-                "tool",
-                "no-activate",
-                "cloaked",
-                "unknown-cloak",
-                "unknown-class",
-                "shell",
-                "elevated",
-                "style-error",
-                "extended-style-error",
-            }
-        )
+        (string Name, WindowTargetCase Target)[] cases =
+        [
+            ("process", new() { Process = 8 }),
+            .. UnsafeCaptionlessTargets(),
+            ("style-error", new() { Style = null }),
+            ("extended-style-error", new() { Extended = null }),
+        ];
+        foreach (var (name, target) in cases)
             Check(
-                $"W03 result without caption still rejects unsafe target: {mode}",
+                $"W03 result without caption still rejects unsafe target: {name}",
                 () =>
-                {
                     Equal(
                         false,
                         WindowTargetPolicy.AllowsMaximizeResult(
-                            mode == "process" ? 8u : 7u,
+                            target.Process,
                             7,
-                            mode == "self" ? 7u : 99u,
-                            mode == "style-error" ? null
-                                : mode == "child" ? 0x40000000
-                                : 0,
-                            mode == "extended-style-error" ? null
-                                : mode == "tool" ? 0x80
-                                : mode == "no-activate" ? 0x08000000
-                                : 0,
-                            mode == "owned",
-                            mode == "unknown-cloak" ? null : mode == "cloaked",
-                            mode == "unknown-class" ? null
-                                : mode == "shell" ? "Shell_TrayWnd"
-                                : "fixture-root",
-                            mode != "elevated"
+                            target.SelfProcess,
+                            target.Style,
+                            target.Extended,
+                            target.Owned,
+                            target.Cloaked,
+                            target.Class,
+                            target.Ordinary
                         )
-                    );
-                }
+                    )
             );
     }
 
@@ -231,64 +199,89 @@ internal static partial class Program
     {
         var start = fixture.Start;
         var max = fixture.Maximized;
-        foreach (
-            string mode in new[]
-            {
-                "already-max",
-                "no-change",
-                "other-window",
-                "process",
-                "foreground",
-                "injected",
-                "lower-injected",
-                "injected-win",
-                "conflict",
-                "mouse",
-                "stop",
-                "destroy",
-                "display",
-            }
-        )
+        var cases = new (
+            string Name,
+            WindowState Before,
+            WindowState After,
+            int Hwnd,
+            int Foreground
+        )[]
+        {
+            ("already-max", max, max, 11, 11),
+            ("no-change", start, start, 11, 11),
+            ("other-window", start, max, 22, 11),
+            ("process", start, max with { Process = 99 }, 11, 11),
+            ("foreground", start, max, 11, 22),
+            ("injected", start, max, 11, 11),
+            ("lower-injected", start, max, 11, 11),
+            ("injected-win", start, max, 11, 11),
+            ("conflict", start, max, 11, 11),
+            ("mouse", start, max, 11, 11),
+            ("stop", start, max, 11, 11),
+            ("destroy", start, max, 11, 11),
+            ("display", start, max, 11, 11),
+        };
+        foreach (var (name, before, after, hwnd, foreground) in cases)
             Check(
-                $"Win+Up requery rejects {mode}",
+                $"Win+Up requery rejects {name}",
                 () =>
                 {
                     var tracker = Tracker();
-                    if (mode == "injected-win")
-                        tracker.Key(11, null, VK_LWIN, false, false, 0, LLKHF_INJECTED);
-                    tracker.Key(
-                        11,
-                        mode == "already-max" ? max : start,
-                        VK_UP,
-                        true,
-                        false,
-                        0,
-                        mode == "injected" ? LLKHF_INJECTED
-                            : mode == "lower-injected" ? LLKHF_LOWER_IL_INJECTED
-                            : 0
-                    );
-                    if (mode == "conflict")
-                        tracker.Key(11, start, 0x41, true, false, 10, 0);
-                    if (mode == "mouse")
-                        tracker.Mouse(11, start, HTMAXBUTTON, default, 10, 500, 0, false, true);
-                    if (mode == "stop")
-                        tracker.Reset(2);
-                    if (mode == "destroy")
-                        tracker.Forget(11);
-                    if (mode == "display")
-                        tracker.ClearInput();
+                    PressWinUpForRequery(tracker, before, name);
+                    InterruptWinUpRequery(tracker, start, name);
                     var result = tracker.ConfirmMaximize(
-                        mode == "other-window" ? 22 : 11,
-                        mode == "no-change" ? start
-                            : mode == "process" ? max with { Process = 99 }
-                            : max,
+                        hwnd,
+                        after,
                         100,
-                        mode == "foreground" ? 22 : 11,
+                        foreground,
                         "2026-10-28"
                     );
                     Equal<WindowCandidate?>(null, result);
                 }
             );
+    }
+
+    private static void PressWinUpForRequery(
+        CandidateTracker tracker,
+        WindowState before,
+        string mode
+    )
+    {
+        if (mode == "injected-win")
+            tracker.Key(11, null, VK_LWIN, false, false, 0, LLKHF_INJECTED);
+        uint flags = mode switch
+        {
+            "injected" => LLKHF_INJECTED,
+            "lower-injected" => LLKHF_LOWER_IL_INJECTED,
+            _ => 0,
+        };
+        tracker.Key(11, before, VK_UP, true, false, 0, flags);
+    }
+
+    private static void InterruptWinUpRequery(
+        CandidateTracker tracker,
+        WindowState start,
+        string mode
+    )
+    {
+        switch (mode)
+        {
+            case "conflict":
+                tracker.Key(11, start, 0x41, true, false, 10, 0);
+                break;
+            case "mouse":
+                tracker.Mouse(11, start, HTMAXBUTTON, default, 10, 500, 0, false, true);
+                break;
+            case "stop":
+                tracker.Reset(2);
+                break;
+            case "destroy":
+                tracker.Forget(11);
+                break;
+            case "display":
+                tracker.ClearInput();
+                break;
+        }
     }
 
     private static void CheckWinUpRepeatAndCancellation(WindowStateCases fixture)

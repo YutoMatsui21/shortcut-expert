@@ -37,11 +37,7 @@ internal static partial class Program
                         after = after with { Arranged = null };
                     object? Run(Action<WindowDiagnosticReason>? diagnostic)
                     {
-                        var tracker = Tracker();
-                        tracker.Diagnostic = diagnostic;
-                        tracker.Mouse(11, before, 1, default, 0, 500, 0, false, true);
-                        tracker.MouseMoved(new Point { X = 500, Y = 100 }, 0);
-                        tracker.MoveStart(11, 100);
+                        var tracker = BeginTopDragFixture(before, 1, diagnostic);
                         tracker.MouseReleased(new Point { X = 900, Y = 0 }, screen, screen, 0);
                         return tracker.FinishMove(11, after, 500, 11, "2026-10-28");
                     }
@@ -179,34 +175,53 @@ internal static partial class Program
         var screen = fixture.Screen;
         var start = fixture.Start;
         var max = fixture.Maximized;
-        foreach (int gap in new[] { -1, 0, 2, 3, 8, 9, 32, 33, 64, 65 })
+        foreach (
+            var (gap, accepted, bucket) in new[]
+            {
+                (-1, false, WindowDiagnosticReason.MaxReleaseYBeforeTop),
+                (0, true, WindowDiagnosticReason.MaxReleaseTopWithin2),
+                (2, true, WindowDiagnosticReason.MaxReleaseTopWithin2),
+                (3, false, WindowDiagnosticReason.MaxReleaseTop3To8),
+                (8, false, WindowDiagnosticReason.MaxReleaseTop3To8),
+                (9, false, WindowDiagnosticReason.MaxReleaseTop9To32),
+                (32, false, WindowDiagnosticReason.MaxReleaseTop9To32),
+                (33, false, WindowDiagnosticReason.MaxReleaseTop33To64),
+                (64, false, WindowDiagnosticReason.MaxReleaseTop33To64),
+                (65, false, WindowDiagnosticReason.MaxReleaseTopAbove64),
+            }
+        )
             Check(
                 $"top release diagnostic is observational at {gap}",
                 () =>
                 {
-                    object? Run(bool diagnostics, List<WindowDiagnosticReason> reasons)
+                    object? Run(Action<WindowDiagnosticReason>? diagnostic)
                     {
-                        var tracker = Tracker();
-                        if (diagnostics)
-                            tracker.Diagnostic = reasons.Add;
-                        tracker.Mouse(11, start, HTCAPTION, default, 0, 500, 0, false, true);
-                        tracker.MoveStart(11, 100);
+                        var tracker = BeginTopDragFixture(start, HTCAPTION, diagnostic);
                         tracker.MouseReleased(new Point { X = 900, Y = gap }, screen, screen, 0);
                         return tracker.FinishMove(11, max, 5000, 11, "2026-10-31");
                     }
+
                     var reasons = new List<WindowDiagnosticReason>();
-                    Equal(gap >= 0 && gap <= 2, Run(false, reasons) is WindowCandidate);
-                    Equal(gap >= 0 && gap <= 2, Run(true, reasons) is WindowCandidate);
-                    var bucket =
-                        gap < 0 ? WindowDiagnosticReason.MaxReleaseYBeforeTop
-                        : gap <= 2 ? WindowDiagnosticReason.MaxReleaseTopWithin2
-                        : gap <= 8 ? WindowDiagnosticReason.MaxReleaseTop3To8
-                        : gap <= 32 ? WindowDiagnosticReason.MaxReleaseTop9To32
-                        : gap <= 64 ? WindowDiagnosticReason.MaxReleaseTop33To64
-                        : WindowDiagnosticReason.MaxReleaseTopAbove64;
+                    Equal(accepted, Run(null) is WindowCandidate);
+                    Equal(accepted, Run(reasons.Add) is WindowCandidate);
                     Equal(true, reasons.Contains(bucket));
                 }
             );
+    }
+
+    private static CandidateTracker BeginTopDragFixture(
+        WindowState before,
+        int hit,
+        Action<WindowDiagnosticReason>? diagnostic
+    )
+    {
+        var tracker = Tracker();
+        tracker.Diagnostic = diagnostic;
+        tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
+        if (hit == 1)
+            tracker.MouseMoved(new Point { X = 500, Y = 100 }, 0);
+        tracker.MoveStart(11, 100);
+        return tracker;
     }
 
     private static void CheckDirectTopMaximize(
@@ -218,23 +233,22 @@ internal static partial class Program
         var start = fixture.Start;
         var max = fixture.Maximized;
         // State callbacks during the drag are not independent W04/W03 operations.
-        foreach (
-            string mode in new[]
-            {
-                "direct",
-                "no-release",
-                "interior",
-                "cancel",
-                "injected",
-                "other-window",
-                "process",
-                "layout",
-                "cross-monitor",
-                "no-maximize",
-                "duplicate",
-                "stop",
-            }
-        )
+        var cases = new (string Name, WindowState After, int Foreground, bool Valid)[]
+        {
+            ("direct", max, 11, true),
+            ("no-release", max, 11, false),
+            ("interior", max, 11, false),
+            ("cancel", max, 11, false),
+            ("injected", max, 11, false),
+            ("other-window", max, 12, false),
+            ("process", max with { Process = 8 }, 11, false),
+            ("layout", max with { DisplayLayout = "changed" }, 11, false),
+            ("cross-monitor", max with { Monitor = new(1920, 0, 1920, 1080) }, 11, false),
+            ("no-maximize", start, 11, false),
+            ("duplicate", max, 11, true),
+            ("stop", max, 11, false),
+        };
+        foreach (var (mode, after, foreground, valid) in cases)
             Check(
                 $"direct top maximize: {mode}",
                 () =>
@@ -257,22 +271,7 @@ internal static partial class Program
                         tracker.Key(11, start, 0x1b, false, false, 300, 0);
                     if (mode == "stop")
                         tracker.Reset(2);
-                    var after = mode switch
-                    {
-                        "process" => max with { Process = 8 },
-                        "layout" => max with { DisplayLayout = "changed" },
-                        "cross-monitor" => max with { Monitor = new(1920, 0, 1920, 1080) },
-                        "no-maximize" => start,
-                        _ => max,
-                    };
-                    var result = tracker.FinishMove(
-                        11,
-                        after,
-                        5000,
-                        mode == "other-window" ? 12 : 11,
-                        "2026-10-28"
-                    );
-                    bool valid = mode is "direct" or "duplicate";
+                    var result = tracker.FinishMove(11, after, 5000, foreground, "2026-10-28");
                     Equal(valid, result is WindowCandidate);
                     if (valid)
                     {

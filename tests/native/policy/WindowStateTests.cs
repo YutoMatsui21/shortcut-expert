@@ -84,75 +84,35 @@ internal static partial class Program
         var start = fixture.Start;
         var max = fixture.Maximized;
         var min = fixture.Minimized;
-        foreach (
-            string route in new[]
-            {
-                "win-up",
-                "win-down-restore",
-                "win-down-minimize",
-                "max-button",
-                "restore-button",
-                "min-button",
-                "double-max",
-                "double-restore",
-                "top-drag",
-            }
-        )
+        var cases = new (
+            string Route,
+            WindowState Before,
+            WindowState After,
+            string Operation,
+            string Origin,
+            string Expected
+        )[]
+        {
+            ("win-up", start, max, "maximize", "key", "W03"),
+            ("win-down-restore", max, start, "restore", "key", "W04"),
+            ("win-down-minimize", start, min, "minimize", "key", "W04"),
+            ("max-button", start, max, "maximize", "mouse", "W03"),
+            ("restore-button", max, start, "restore", "mouse", "W04"),
+            ("min-button", start, min, "minimize", "mouse", "W04"),
+            ("double-max", start, max, "maximize", "mouse", "W03"),
+            ("double-restore", max, start, "restore", "mouse", "W04"),
+            ("top-drag", start, max, "maximize", "mouse", "W03"),
+        };
+        foreach (var (route, beforeState, afterState, operation, origin, expected) in cases)
             Check(
                 $"captionless target records state operation: {route}",
                 () =>
                 {
                     var tracker = Tracker();
-                    WindowState? Read(WindowState state) =>
-                        WindowTargetPolicy.Allows(
-                            state.Process,
-                            99,
-                            0,
-                            0,
-                            false,
-                            false,
-                            "fixture-root",
-                            true
-                        )
-                            ? state with
-                            {
-                                HasCaption = false,
-                            }
-                            : null;
-                    bool restore =
-                        route is "win-down-restore" or "restore-button" or "double-restore";
-                    var before = Read(restore ? max : start);
-                    var after = Read(
-                        restore ? start
-                        : route is "win-down-minimize" or "min-button" ? min
-                        : max
-                    );
+                    var before = ReadCaptionlessTarget(beforeState);
+                    var after = ReadCaptionlessTarget(afterState);
                     Equal(true, before is not null && after is not null);
-                    if (route.StartsWith("win-"))
-                        tracker.Key(
-                            11,
-                            before,
-                            route == "win-up" ? (uint)VK_UP : (uint)VK_DOWN,
-                            true,
-                            false,
-                            0,
-                            0
-                        );
-                    else
-                    {
-                        int hit =
-                            route.StartsWith("double-") || route == "top-drag" ? HTCAPTION
-                            : route == "min-button" ? HTMINBUTTON
-                            : HTMAXBUTTON;
-                        tracker.Mouse(11, before!, hit, default, 0, 500, 0, false, true);
-                        if (route.StartsWith("double-"))
-                            tracker.Mouse(11, before!, hit, default, 100, 500, 0, false, true);
-                        if (route == "top-drag")
-                        {
-                            tracker.MoveStart(11, 100);
-                            tracker.MouseReleased(new Point { X = 900, Y = 0 }, screen, screen, 0);
-                        }
-                    }
+                    ApplyCaptionlessInput(tracker, route, before!, screen);
                     var result =
                         (
                             route == "top-drag"
@@ -168,57 +128,112 @@ internal static partial class Program
                                 )
                         ) as WindowCandidate;
                     Equal(true, result is not null);
-                    Equal(
-                        restore ? "restore"
-                            : route is "win-down-minimize" or "min-button" ? "minimize"
-                            : "maximize",
-                        result!.operation
-                    );
-                    Equal(route.StartsWith("win-") ? "key" : "mouse", result.origin);
-                    sample(result, restore || result.operation == "minimize" ? "W04" : "W03");
+                    Equal(operation, result!.operation);
+                    Equal(origin, result.origin);
+                    sample(result, expected);
                 }
             );
     }
 
+    private static WindowState? ReadCaptionlessTarget(WindowState state) =>
+        WindowTargetPolicy.Allows(state.Process, 99, 0, 0, false, false, "fixture-root", true)
+            ? state with
+            {
+                HasCaption = false,
+            }
+            : null;
+
+    private static void ApplyCaptionlessInput(
+        CandidateTracker tracker,
+        string route,
+        WindowState before,
+        MonitorBounds screen
+    )
+    {
+        if (route.StartsWith("win-"))
+        {
+            tracker.Key(
+                11,
+                before,
+                route == "win-up" ? (uint)VK_UP : (uint)VK_DOWN,
+                true,
+                false,
+                0,
+                0
+            );
+            return;
+        }
+
+        ApplyCaptionlessMouse(tracker, route, before, screen);
+    }
+
+    private static void ApplyCaptionlessMouse(
+        CandidateTracker tracker,
+        string route,
+        WindowState before,
+        MonitorBounds screen
+    )
+    {
+        int hit = route switch
+        {
+            "double-max" or "double-restore" or "top-drag" => HTCAPTION,
+            "min-button" => HTMINBUTTON,
+            _ => HTMAXBUTTON,
+        };
+        tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
+        if (route.StartsWith("double-"))
+            tracker.Mouse(11, before, hit, default, 100, 500, 0, false, true);
+        if (route == "top-drag")
+        {
+            tracker.MoveStart(11, 100);
+            tracker.MouseReleased(new Point { X = 900, Y = 0 }, screen, screen, 0);
+        }
+    }
+
+    private sealed record WindowTargetCase
+    {
+        internal uint Process { get; init; } = 7;
+        internal uint SelfProcess { get; init; } = 99;
+        internal long? Style { get; init; } = 0;
+        internal long? Extended { get; init; } = 0;
+        internal bool Owned { get; init; }
+        internal bool? Cloaked { get; init; } = false;
+        internal string? Class { get; init; } = "fixture-root";
+        internal bool Ordinary { get; init; } = true;
+
+        internal bool Allows() =>
+            WindowTargetPolicy.Allows(
+                Process,
+                SelfProcess,
+                Style!.Value,
+                Extended!.Value,
+                Owned,
+                Cloaked,
+                Class,
+                Ordinary
+            );
+    }
+
+    private static (string Name, WindowTargetCase Target)[] UnsafeCaptionlessTargets() =>
+        [
+            ("self", new() { SelfProcess = 7 }),
+            ("child", new() { Style = 0x40000000 }),
+            ("owned", new() { Owned = true }),
+            ("tool", new() { Extended = 0x80 }),
+            ("no-activate", new() { Extended = 0x08000000 }),
+            ("cloaked", new() { Cloaked = true }),
+            ("unknown-cloak", new() { Cloaked = null }),
+            ("unknown-class", new() { Class = null }),
+            ("shell", new() { Class = "Shell_TrayWnd" }),
+            ("elevated", new() { Ordinary = false }),
+        ];
+
     private static void CheckCaptionlessTargetRejections()
     {
-        foreach (
-            string mode in new[]
-            {
-                "self",
-                "child",
-                "owned",
-                "tool",
-                "no-activate",
-                "cloaked",
-                "unknown-cloak",
-                "unknown-class",
-                "shell",
-                "elevated",
-            }
-        )
+        foreach (var (name, target) in UnsafeCaptionlessTargets())
             Check(
-                $"captionless input still rejects unsafe target: {mode}",
-                () =>
-                {
-                    Equal(
-                        false,
-                        WindowTargetPolicy.Allows(
-                            7,
-                            mode == "self" ? 7u : 99u,
-                            mode == "child" ? 0x40000000 : 0,
-                            mode == "tool" ? 0x80
-                                : mode == "no-activate" ? 0x08000000
-                                : 0,
-                            mode == "owned",
-                            mode == "unknown-cloak" ? null : mode == "cloaked",
-                            mode == "unknown-class" ? null
-                                : mode == "shell" ? "Shell_TrayWnd"
-                                : "fixture-root",
-                            mode != "elevated"
-                        )
-                    );
-                }
+                $"captionless input still rejects unsafe target: {name}",
+                () => Equal(false, target.Allows())
             );
     }
 
@@ -228,25 +243,13 @@ internal static partial class Program
             "general target eligibility is independent of process names and excludes nonordinary windows",
             () =>
             {
-                bool Allowed(
-                    uint process = 42,
-                    long style = WS_CAPTION,
-                    long extended = 0,
-                    bool owned = false,
-                    bool? cloaked = false,
-                    string? windowClass = "CabinetWClass",
-                    bool ordinary = true
-                ) =>
-                    WindowTargetPolicy.Allows(
-                        process,
-                        7,
-                        style,
-                        extended,
-                        owned,
-                        cloaked,
-                        windowClass,
-                        ordinary
-                    );
+                var target = new WindowTargetCase
+                {
+                    Process = 42,
+                    SelfProcess = 7,
+                    Style = WS_CAPTION,
+                    Class = "CabinetWClass",
+                };
                 foreach (
                     string cls in new[]
                     {
@@ -256,19 +259,19 @@ internal static partial class Program
                         "custom-standard-caption",
                     }
                 )
-                    Equal(true, Allowed(windowClass: cls));
-                Equal(false, Allowed(process: 0));
-                Equal(false, Allowed(process: 7));
-                Equal(false, Allowed(ordinary: false));
-                Equal(true, Allowed(style: 0));
-                Equal(false, Allowed(style: WS_CAPTION | 0x40000000));
-                Equal(false, Allowed(extended: 0x80));
-                Equal(false, Allowed(extended: 0x08000000));
-                Equal(false, Allowed(owned: true));
-                Equal(false, Allowed(cloaked: true));
-                Equal(false, Allowed(cloaked: null));
-                Equal(false, Allowed(windowClass: null));
-                Equal(false, Allowed(windowClass: ""));
+                    Equal(true, (target with { Class = cls }).Allows());
+                Equal(false, (target with { Process = 0 }).Allows());
+                Equal(false, (target with { Process = 7 }).Allows());
+                Equal(false, (target with { Ordinary = false }).Allows());
+                Equal(true, (target with { Style = 0 }).Allows());
+                Equal(false, (target with { Style = WS_CAPTION | 0x40000000 }).Allows());
+                Equal(false, (target with { Extended = 0x80 }).Allows());
+                Equal(false, (target with { Extended = 0x08000000 }).Allows());
+                Equal(false, (target with { Owned = true }).Allows());
+                Equal(false, (target with { Cloaked = true }).Allows());
+                Equal(false, (target with { Cloaked = null }).Allows());
+                Equal(false, (target with { Class = null }).Allows());
+                Equal(false, (target with { Class = "" }).Allows());
                 foreach (
                     string cls in new[]
                     {
@@ -280,7 +283,7 @@ internal static partial class Program
                         "MultitaskingViewFrame",
                     }
                 )
-                    Equal(false, Allowed(windowClass: cls));
+                    Equal(false, (target with { Class = cls }).Allows());
             }
         );
     }

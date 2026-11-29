@@ -11,31 +11,30 @@ internal static partial class Program
         var start = fixture.Start;
         var max = fixture.Maximized;
         var min = fixture.Minimized;
-        foreach (
-            string route in new[]
-            {
-                "max-button",
-                "caption-double-click",
-                "win-down",
-                "min-normal",
-                "min-max",
-            }
-        )
+        var cases = new (
+            string Route,
+            WindowState Before,
+            WindowState After,
+            int Hit,
+            int Foreground
+        )[]
+        {
+            ("max-button", max, start, HTMAXBUTTON, 11),
+            ("caption-double-click", max, start, HTCAPTION, 11),
+            ("win-down", max, start, 0, 11),
+            ("min-normal", start, min, HTMINBUTTON, 12),
+            ("min-max", max, min, HTMINBUTTON, 12),
+        };
+        foreach (var (route, before, after, hit, foreground) in cases)
             Check(
                 $"W04 confirmed route: {route}",
                 () =>
                 {
                     var tracker = Tracker();
-                    var before = route == "min-normal" ? start : max;
-                    var after = route.StartsWith("min-") ? min : start;
                     if (route == "win-down")
                         tracker.Key(11, before, VK_DOWN, true, false, 0, 0);
                     else
                     {
-                        int hit =
-                            route.StartsWith("min-") ? HTMINBUTTON
-                            : route == "max-button" ? HTMAXBUTTON
-                            : HTCAPTION;
                         tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
                         if (route == "caption-double-click")
                             tracker.Mouse(11, before, hit, default, 100, 500, 0, false, true);
@@ -47,7 +46,7 @@ internal static partial class Program
                                 before,
                                 after,
                                 200,
-                                route.StartsWith("min-") ? 12 : 11,
+                                foreground,
                                 "2026-10-28",
                                 screen
                             )!,
@@ -189,24 +188,33 @@ internal static partial class Program
                         );
                         return;
                     }
-                    if (reason != "program")
-                        tracker.Key(
-                            reason == "wrong-target" ? 12 : 11,
-                            reason == "unknown" ? null : before,
-                            reason == "win-m" ? 0x4du
-                                : reason == "win-d" ? 0x44u
-                                : VK_DOWN,
-                            true,
-                            false,
-                            0,
-                            reason == "injected" ? LLKHF_INJECTED : 0
-                        );
+                    PressUnattributedReductionKey(tracker, before, reason);
                     sample(
                         (WindowCandidate)
                             tracker.Complete(11, before, min, 50, 12, "2026-10-28", screen)!,
                         null
                     );
                 }
+            );
+    }
+
+    private static void PressUnattributedReductionKey(
+        CandidateTracker tracker,
+        WindowState before,
+        string reason
+    )
+    {
+        if (reason != "program")
+            tracker.Key(
+                reason == "wrong-target" ? 12 : 11,
+                reason == "unknown" ? null : before,
+                reason == "win-m" ? 0x4du
+                    : reason == "win-d" ? 0x44u
+                    : VK_DOWN,
+                true,
+                false,
+                0,
+                reason == "injected" ? LLKHF_INJECTED : 0
             );
     }
 }

@@ -11,32 +11,32 @@ internal static partial class Program
         var start = fixture.Start;
         var max = fixture.Maximized;
         var min = fixture.Minimized;
-        foreach (string transition in new[] { "maximize", "restore", "min-normal", "min-max" })
+        var cases = new (
+            string Transition,
+            WindowState Before,
+            WindowState After,
+            int Foreground,
+            string Expected
+        )[]
+        {
+            ("maximize", start, max, 11, "W03"),
+            ("restore", max, start, 11, "W04"),
+            ("min-normal", start, min, 12, "W04"),
+            ("min-max", max, min, 12, "W04"),
+        };
+        foreach (var (transition, before, after, foreground, expected) in cases)
             Check(
                 $"unidentified client click fallback: {transition}",
                 () =>
                 {
                     var tracker = Tracker();
-                    var before = transition is "restore" or "min-max" ? max : start;
-                    var after =
-                        transition == "maximize" ? max
-                        : transition == "restore" ? start
-                        : min;
                     tracker.Mouse(11, before, 1, default, 0, 500, 0, false, true);
                     tracker.MouseReleased(default, screen, screen, 0);
                     var result = (WindowCandidate)
-                        tracker.Complete(
-                            11,
-                            before,
-                            after,
-                            500,
-                            transition.StartsWith("min-") ? 12 : 11,
-                            "2026-10-28",
-                            screen
-                        )!;
+                        tracker.Complete(11, before, after, 500, foreground, "2026-10-28", screen)!;
                     Equal("mouse", result.origin);
                     Equal("mouse-state-fallback", result.route);
-                    sample(result, transition == "maximize" ? "W03" : "W04");
+                    sample(result, expected);
                     // Repeated state events cannot consume the click twice, even with a stale cache.
                     var duplicate =
                         tracker.Complete(11, before, after, 501, 11, "2026-10-28", screen)
@@ -53,7 +53,6 @@ internal static partial class Program
     {
         var screen = fixture.Screen;
         var start = fixture.Start;
-        var max = fixture.Maximized;
         foreach (
             string reason in new[]
             {
@@ -85,58 +84,10 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    if (reason != "no-click")
-                        tracker.Mouse(
-                            reason == "other-window" ? 12 : 11,
-                            start,
-                            1,
-                            default,
-                            0,
-                            500,
-                            reason == "injected" ? LLMHF_INJECTED
-                                : reason == "lower-injected" ? LLMHF_LOWER_IL_INJECTED
-                                : 0,
-                            reason == "held-modifier",
-                            reason != "initial-foreground"
-                        );
-                    if (reason == "key-up")
-                        tracker.CancelMouseState(); // Observer cancels on every key event, including key-up.
-                    if (reason == "key")
-                        tracker.Key(11, start, 0x41, false, false, 10, 0);
-                    if (reason == "modifier")
-                        tracker.Key(11, start, VK_SHIFT, false, true, 10, 0);
-                    if (reason == "other-click")
-                        tracker.Mouse(12, start, 1, default, 10, 500, 0, false, true);
-                    if (reason == "drag")
-                        tracker.MoveStart(11, 10);
-                    if (reason == "move-return")
-                    {
-                        tracker.MouseMoved(new Point { X = 20 }, 0);
-                        tracker.MouseMoved(default, 0);
-                    }
-                    if (reason != "held")
-                        tracker.MouseReleased(
-                            reason == "release-moved" ? new Point { X = 20 } : default,
-                            screen,
-                            screen,
-                            reason == "release-injected" ? LLMHF_INJECTED : 0
-                        );
-                    if (reason == "stop")
-                        tracker.Reset(2);
-                    var result =
-                        tracker.Complete(
-                            11,
-                            start,
-                            reason == "unchanged" ? start
-                                : reason == "process" ? max with { Process = 8 }
-                                : max,
-                            reason == "expired" ? 501
-                                : reason == "negative-age" ? -1
-                                : 100,
-                            reason == "foreground" ? 12 : 11,
-                            "2026-10-28",
-                            screen
-                        ) as WindowCandidate;
+                    PressClientMouse(tracker, start, reason);
+                    InterruptClientClick(tracker, start, reason);
+                    ReleaseClientMouse(tracker, screen, reason);
+                    var result = CompleteRejectedClientClick(tracker, fixture, reason);
                     Equal(
                         false,
                         result
@@ -229,5 +180,86 @@ internal static partial class Program
                     sample(result, null);
                 }
             );
+    }
+
+    private static void PressClientMouse(CandidateTracker tracker, WindowState start, string reason)
+    {
+        if (reason != "no-click")
+            tracker.Mouse(
+                reason == "other-window" ? 12 : 11,
+                start,
+                1,
+                default,
+                0,
+                500,
+                reason == "injected" ? LLMHF_INJECTED
+                    : reason == "lower-injected" ? LLMHF_LOWER_IL_INJECTED
+                    : 0,
+                reason == "held-modifier",
+                reason != "initial-foreground"
+            );
+    }
+
+    private static void InterruptClientClick(
+        CandidateTracker tracker,
+        WindowState start,
+        string reason
+    )
+    {
+        if (reason == "key-up")
+            tracker.CancelMouseState(); // Observer cancels on every key event, including key-up.
+        if (reason == "key")
+            tracker.Key(11, start, 0x41, false, false, 10, 0);
+        if (reason == "modifier")
+            tracker.Key(11, start, VK_SHIFT, false, true, 10, 0);
+        if (reason == "other-click")
+            tracker.Mouse(12, start, 1, default, 10, 500, 0, false, true);
+        if (reason == "drag")
+            tracker.MoveStart(11, 10);
+        if (reason == "move-return")
+        {
+            tracker.MouseMoved(new Point { X = 20 }, 0);
+            tracker.MouseMoved(default, 0);
+        }
+    }
+
+    private static void ReleaseClientMouse(
+        CandidateTracker tracker,
+        MonitorBounds screen,
+        string reason
+    )
+    {
+        if (reason != "held")
+            tracker.MouseReleased(
+                reason == "release-moved" ? new Point { X = 20 } : default,
+                screen,
+                screen,
+                reason == "release-injected" ? LLMHF_INJECTED : 0
+            );
+        if (reason == "stop")
+            tracker.Reset(2);
+    }
+
+    private static WindowCandidate? CompleteRejectedClientClick(
+        CandidateTracker tracker,
+        WindowStateCases fixture,
+        string reason
+    )
+    {
+        var start = fixture.Start;
+        var max = fixture.Maximized;
+        return tracker.Complete(
+                11,
+                start,
+                reason == "unchanged" ? start
+                    : reason == "process" ? max with { Process = 8 }
+                    : max,
+                reason == "expired" ? 501
+                    : reason == "negative-age" ? -1
+                    : 100,
+                reason == "foreground" ? 12 : 11,
+                "2026-10-28",
+                fixture.Screen
+            ) as WindowCandidate;
     }
 }
