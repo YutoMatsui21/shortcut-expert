@@ -122,42 +122,46 @@ class TaskViewProviderProbe
         return complete && hypotheses > 0 ? "candidate-only" : "unknown";
     }
 
-    static bool Complete(
-        bool enumeration,
-        int roots,
-        int failures,
-        bool limited,
-        bool treesComplete
-    )
+    sealed class SnapshotResult
     {
-        return enumeration && roots > 0 && failures == 0 && !limited && treesComplete;
+        public int Roots,
+            Excluded,
+            Failures;
+        public bool Limit,
+            Enumerated,
+            TreesComplete = true;
+
+        public bool Complete
+        {
+            get { return Enumerated && Roots > 0 && Failures == 0 && !Limit && TreesComplete; }
+        }
+
+        public void EmitResult()
+        {
+            Emit(
+                new
+                {
+                    kind = "snapshot-end",
+                    roots = Roots,
+                    excludedRoots = Excluded,
+                    rootFailures = Failures,
+                    completed = Complete,
+                    enumerationSucceeded = Enumerated,
+                    rootLimitReached = Limit,
+                    verdict = "unknown",
+                    selectorVerified = false,
+                    originMeasured = false,
+                }
+            );
+        }
     }
 
     static void SelfTest()
     {
-        if (
-            Role("TaskViewButton") != "entrance-button"
-            || Role("TaskViewRoot") != "body-hypothesis"
-            || Role("arbitrary-private-id") != "unclassified"
-            || Verdict(true, 0) != "unknown"
-            || Verdict(false, 1) != "unknown"
-            || Verdict(true, 1) != "candidate-only"
-            || Complete(false, 1, 0, false, true)
-            || Complete(true, 0, 0, false, true)
-            || Complete(true, 1, 1, false, true)
-            || Complete(true, 1, 0, true, true)
-            || Complete(true, 1, 0, false, false)
-            || !Complete(true, 1, 0, false, true)
-            || SystemHostCategory(@"C:\Windows", @"C:\Windows\System32\fixture.exe")
-                != "windows-system32"
-            || SystemHostCategory(@"C:\Windows", @"C:\Windows\SystemApps\fixture.exe")
-                != "windows-systemapps"
-            || SystemHostCategory(@"C:\Windows", @"C:\Windows\System32-other\fixture.exe")
-                != "outside-system-directories"
-            || SystemHostCategory(@"C:\Windows", @"C:\Windows\System32\..\Temp\fixture.exe")
-                != "outside-system-directories"
-        )
-            throw new Exception("Research evidence boundary failed");
+        VerifyRoles();
+        VerifyVerdicts();
+        VerifyCompletion();
+        VerifyHostPaths();
         Emit(
             new
             {
@@ -168,126 +172,319 @@ class TaskViewProviderProbe
         );
     }
 
-    class Pending
+    static void VerifyRoles()
+    {
+        Verify(Role("TaskViewButton") == "entrance-button");
+        Verify(Role("TaskViewRoot") == "body-hypothesis");
+        Verify(Role("arbitrary-private-id") == "unclassified");
+    }
+
+    static void VerifyVerdicts()
+    {
+        Verify(Verdict(true, 0) == "unknown");
+        Verify(Verdict(false, 1) == "unknown");
+        Verify(Verdict(true, 1) == "candidate-only");
+    }
+
+    static void VerifyCompletion()
+    {
+        foreach (
+            var result in new SnapshotResult[]
+            {
+                new SnapshotResult { Roots = 1 },
+                new SnapshotResult { Enumerated = true },
+                new SnapshotResult
+                {
+                    Enumerated = true,
+                    Roots = 1,
+                    Failures = 1,
+                },
+                new SnapshotResult
+                {
+                    Enumerated = true,
+                    Roots = 1,
+                    Limit = true,
+                },
+                new SnapshotResult
+                {
+                    Enumerated = true,
+                    Roots = 1,
+                    TreesComplete = false,
+                },
+            }
+        )
+            Verify(!result.Complete);
+        Verify(new SnapshotResult { Enumerated = true, Roots = 1 }.Complete);
+    }
+
+    static void Verify(bool condition)
+    {
+        if (!condition)
+            throw new Exception("Research evidence boundary failed");
+    }
+
+    static void VerifyHostPaths()
+    {
+        Verify(
+            SystemHostCategory(@"C:\Windows", @"C:\Windows\System32\fixture.exe")
+                == "windows-system32"
+        );
+        Verify(
+            SystemHostCategory(@"C:\Windows", @"C:\Windows\SystemApps\fixture.exe")
+                == "windows-systemapps"
+        );
+        Verify(
+            SystemHostCategory(@"C:\Windows", @"C:\Windows\System32-other\fixture.exe")
+                == "outside-system-directories"
+        );
+        Verify(
+            SystemHostCategory(@"C:\Windows", @"C:\Windows\System32\..\Temp\fixture.exe")
+                == "outside-system-directories"
+        );
+    }
+
+    sealed class Pending
     {
         public AutomationElement Element;
         public int Depth,
-            Parent;
-
-        public Pending(AutomationElement element, int depth, int parent)
-        {
-            Element = element;
-            Depth = depth;
-            Parent = parent;
-        }
+            Parent,
+            Index;
     }
 
-    static bool Inspect(IntPtr window, string cls, int rootIndex, uint pid)
+    sealed class Host
     {
-        var queue = new Queue<Pending>();
-        queue.Enqueue(new Pending(AutomationElement.FromHandle(window), 0, -1));
-        int nodes = 0,
-            failures = 0,
-            hypotheses = 0,
-            excluded = 0;
-        bool truncated = false;
-        var walker = TreeWalker.RawViewWalker;
-        while (queue.Count > 0 && nodes < MaxNodes)
+        public IntPtr Window;
+        public string Category;
+        public int Index;
+        public uint Process;
+    }
+
+    sealed class ProviderScan
+    {
+        readonly Host host;
+        readonly Queue<Pending> queue = new Queue<Pending>();
+        readonly TreeWalker walker;
+        int nodes,
+            failures,
+            hypotheses,
+            excluded;
+        bool truncated;
+
+        public ProviderScan(Host host)
         {
-            var pending = queue.Dequeue();
-            int index = nodes++;
-            try
+            this.host = host;
+            queue.Enqueue(
+                new Pending { Element = AutomationElement.FromHandle(host.Window), Parent = -1 }
+            );
+            walker = TreeWalker.RawViewWalker;
+        }
+
+        public bool Run()
+        {
+            while (queue.Count > 0 && nodes < MaxNodes)
             {
-                var current = pending.Element.Current;
-                // A tree crossing into another process is not explored.
-                if (current.ProcessId != (int)pid)
+                var item = queue.Dequeue();
+                item.Index = nodes++;
+                try
                 {
-                    excluded++;
-                    Emit(
-                        new
-                        {
-                            kind = "excluded-node",
-                            root = rootIndex,
-                            index = index,
-                            reason = "different-process",
-                        }
-                    );
-                    continue;
+                    Visit(item);
                 }
-                string role = Role(current.AutomationId ?? "");
-                bool offscreen = current.IsOffscreen;
-                if (role == "body-hypothesis" && !offscreen)
-                    hypotheses++;
+                catch
+                {
+                    RecordReadFailure(item);
+                }
+            }
+            return Report();
+        }
+
+        void RecordReadFailure(Pending pending)
+        {
+            failures++;
+            Emit(
+                new
+                {
+                    kind = "read-failure",
+                    root = host.Index,
+                    index = pending.Index,
+                }
+            );
+        }
+
+        void Visit(Pending pending)
+        {
+            var current = pending.Element.Current;
+            // A tree crossing into another process is not explored.
+            if (current.ProcessId != (int)host.Process)
+            {
+                excluded++;
                 Emit(
                     new
                     {
-                        kind = "node",
-                        root = rootIndex,
-                        index = index,
-                        parent = pending.Parent,
-                        depth = pending.Depth,
-                        controlType = current.ControlType.Id,
-                        role = role,
-                        offscreen = offscreen,
+                        kind = "excluded-node",
+                        root = host.Index,
+                        index = pending.Index,
+                        reason = "different-process",
                     }
                 );
-                if (pending.Depth >= MaxDepth || nodes + queue.Count >= MaxNodes)
+                return;
+            }
+            string role = Role(current.AutomationId ?? "");
+            bool offscreen = current.IsOffscreen;
+            if (role == "body-hypothesis" && !offscreen)
+                hypotheses++;
+            Emit(
+                new
+                {
+                    kind = "node",
+                    root = host.Index,
+                    index = pending.Index,
+                    parent = pending.Parent,
+                    depth = pending.Depth,
+                    controlType = current.ControlType.Id,
+                    role = role,
+                    offscreen = offscreen,
+                }
+            );
+            VisitChildren(pending);
+        }
+
+        void VisitChildren(Pending pending)
+        {
+            if (pending.Depth >= MaxDepth || AtLimit())
+            {
+                truncated = true;
+                return;
+            }
+            var child = walker.GetFirstChild(pending.Element);
+            while (child != null)
+            {
+                if (AtLimit())
                 {
                     truncated = true;
-                    continue;
+                    break;
                 }
-                var child = walker.GetFirstChild(pending.Element);
-                while (child != null)
-                {
-                    if (nodes + queue.Count >= MaxNodes)
+                queue.Enqueue(
+                    new Pending
                     {
-                        truncated = true;
-                        break;
-                    }
-                    queue.Enqueue(new Pending(child, pending.Depth + 1, index));
-                    if (nodes + queue.Count >= MaxNodes)
-                    {
-                        truncated = true;
-                        break;
-                    }
-                    child = walker.GetNextSibling(child);
-                }
-            }
-            catch
-            {
-                failures++;
-                Emit(
-                    new
-                    {
-                        kind = "read-failure",
-                        root = rootIndex,
-                        index = index,
+                        Element = child,
+                        Depth = pending.Depth + 1,
+                        Parent = pending.Index,
                     }
                 );
+                if (AtLimit())
+                {
+                    truncated = true;
+                    break;
+                }
+                child = walker.GetNextSibling(child);
             }
         }
-        bool complete = failures == 0 && excluded == 0 && !truncated && queue.Count == 0;
-        Emit(
-            new
-            {
-                kind = "root-result",
-                root = rootIndex,
-                hostClass = cls,
-                nodes = nodes,
-                readFailures = failures,
-                truncated = truncated,
-                excludedNodes = excluded,
-                queueRemaining = queue.Count,
-                hypotheses = hypotheses,
-                verdict = Verdict(complete, hypotheses),
-                selectorVerified = false,
-                originMeasured = false,
-            }
-        );
-        return complete;
+
+        bool AtLimit()
+        {
+            return nodes + queue.Count >= MaxNodes;
+        }
+
+        bool Report()
+        {
+            bool complete = failures == 0 && excluded == 0 && !truncated && queue.Count == 0;
+            Emit(
+                new
+                {
+                    kind = "root-result",
+                    root = host.Index,
+                    hostClass = host.Category,
+                    nodes = nodes,
+                    readFailures = failures,
+                    truncated = truncated,
+                    excludedNodes = excluded,
+                    queueRemaining = queue.Count,
+                    hypotheses = hypotheses,
+                    verdict = Verdict(complete, hypotheses),
+                    selectorVerified = false,
+                    originMeasured = false,
+                }
+            );
+            return complete;
+        }
     }
 
     static void Snapshot()
+    {
+        EmitSnapshotHeader();
+        var result = new SnapshotResult();
+        result.Enumerated = EnumWindows(
+            (window, parameter) =>
+            {
+                ScanWindow(window, result);
+                return true;
+            },
+            IntPtr.Zero
+        );
+        result.EmitResult();
+    }
+
+    static void ScanWindow(IntPtr window, SnapshotResult result)
+    {
+        try
+        {
+            uint pid;
+            if (GetWindowThreadProcessId(window, out pid) == 0 || pid == 0)
+                throw new Exception("PID unavailable");
+            using (var process = Process.GetProcessById((int)pid))
+                if (!IsExplorer(process))
+                    return;
+            InspectExplorerWindow(window, pid, result);
+        }
+        catch
+        {
+            result.Failures++;
+            Emit(new { kind = "root-failure" });
+        }
+    }
+
+    static bool IsExplorer(Process process)
+    {
+        return String.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void InspectExplorerWindow(IntPtr window, uint pid, SnapshotResult result)
+    {
+        var text = new StringBuilder(256);
+        if (GetClassName(window, text, text.Capacity) == 0)
+            throw new Exception("Class unavailable");
+        string cls = text.ToString();
+        if (!AllowedClasses.Contains(cls))
+        {
+            result.Excluded++;
+            return;
+        }
+        if (result.Roots >= MaxRoots)
+        {
+            result.Limit = true;
+            return;
+        }
+        int index = result.Roots++;
+        Emit(
+            new
+            {
+                kind = "root",
+                root = index,
+                hostClass = cls,
+                visible = IsWindowVisible(window),
+            }
+        );
+        var host = new Host
+        {
+            Window = window,
+            Category = cls,
+            Index = index,
+            Process = pid,
+        };
+        result.TreesComplete = new ProviderScan(host).Run() && result.TreesComplete;
+    }
+
+    private static void EmitSnapshotHeader()
     {
         var version = new OsVersion();
         version.Size = (uint)Marshal.SizeOf(typeof(OsVersion));
@@ -305,80 +502,6 @@ class TaskViewProviderProbe
                 keysSent = false,
                 namesRead = false,
                 rawAutomationIdsSaved = false,
-                selectorVerified = false,
-                originMeasured = false,
-            }
-        );
-        int roots = 0,
-            excluded = 0,
-            failures = 0;
-        bool rootLimit = false,
-            treesComplete = true;
-        bool enumerated = EnumWindows(
-            delegate(IntPtr window, IntPtr parameter)
-            {
-                try
-                {
-                    uint pid;
-                    if (GetWindowThreadProcessId(window, out pid) == 0 || pid == 0)
-                        throw new Exception("PID unavailable");
-                    using (var process = Process.GetProcessById((int)pid))
-                    {
-                        if (
-                            !String.Equals(
-                                process.ProcessName,
-                                "explorer",
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
-                            return true;
-                    }
-                    var text = new StringBuilder(256);
-                    if (GetClassName(window, text, text.Capacity) == 0)
-                        throw new Exception("Class unavailable");
-                    string cls = text.ToString();
-                    if (!AllowedClasses.Contains(cls))
-                    {
-                        excluded++;
-                        return true;
-                    }
-                    if (roots >= MaxRoots)
-                    {
-                        rootLimit = true;
-                        return true;
-                    }
-                    int index = roots++;
-                    Emit(
-                        new
-                        {
-                            kind = "root",
-                            root = index,
-                            hostClass = cls,
-                            visible = IsWindowVisible(window),
-                        }
-                    );
-                    treesComplete = Inspect(window, cls, index, pid) && treesComplete;
-                }
-                catch
-                {
-                    failures++;
-                    Emit(new { kind = "root-failure" });
-                }
-                return true;
-            },
-            IntPtr.Zero
-        );
-        Emit(
-            new
-            {
-                kind = "snapshot-end",
-                roots = roots,
-                excludedRoots = excluded,
-                rootFailures = failures,
-                completed = Complete(enumerated, roots, failures, rootLimit, treesComplete),
-                enumerationSucceeded = enumerated,
-                rootLimitReached = rootLimit,
-                verdict = "unknown",
                 selectorVerified = false,
                 originMeasured = false,
             }
@@ -453,79 +576,7 @@ class TaskViewProviderProbe
             throw new Exception("DPI context unavailable");
         try
         {
-            int width = GetSystemMetrics(0),
-                height = GetSystemMetrics(1);
-            if (width <= 0 || height <= 0)
-                throw new Exception("Primary display unavailable");
-            var element = AutomationElement.FromPoint(
-                new System.Windows.Point(width / 2, height / 2)
-            );
-            bool reachedRoot = false;
-            int nodes = 0,
-                excluded = 0;
-            while (element != null && nodes <= MaxDepth)
-            {
-                int index = nodes++;
-                int pid = element.Current.ProcessId;
-                if (pid == 0)
-                {
-                    reachedRoot = true;
-                    break;
-                }
-                using (var process = Process.GetProcessById(pid))
-                {
-                    string host = process.ProcessName;
-                    if (ShellProcesses.Contains(host))
-                    {
-                        var current = element.Current;
-                        Emit(
-                            new
-                            {
-                                kind = "point-host",
-                                depth = index,
-                                host = host,
-                                hostClass = current.ClassName,
-                                controlType = current.ControlType.Id,
-                                role = Role(current.AutomationId ?? ""),
-                                offscreen = current.IsOffscreen,
-                                selectorVerified = false,
-                                originMeasured = false,
-                            }
-                        );
-                    }
-                    else
-                    {
-                        excluded++;
-                        Emit(
-                            new
-                            {
-                                kind = "point-exclusion",
-                                depth = index,
-                                reason = "outside-shell-scope",
-                                systemHostCategory = SystemHostCategory(process),
-                            }
-                        );
-                    }
-                }
-                if (nodes > MaxDepth)
-                    break;
-                element = TreeWalker.RawViewWalker.GetParent(element);
-                if (element == null)
-                    reachedRoot = true;
-            }
-            Emit(
-                new
-                {
-                    kind = "snapshot-end",
-                    roots = nodes,
-                    excludedRoots = excluded,
-                    completed = reachedRoot && excluded == 0,
-                    rootLimitReached = !reachedRoot,
-                    verdict = "unknown",
-                    selectorVerified = false,
-                    originMeasured = false,
-                }
-            );
+            ScanPointAncestors(ScreenCenter());
         }
         finally
         {
@@ -533,29 +584,109 @@ class TaskViewProviderProbe
         }
     }
 
+    static AutomationElement ScreenCenter()
+    {
+        int width = GetSystemMetrics(0),
+            height = GetSystemMetrics(1);
+        if (width <= 0 || height <= 0)
+            throw new Exception("Primary display unavailable");
+        return AutomationElement.FromPoint(new System.Windows.Point(width / 2, height / 2));
+    }
+
+    static void ScanPointAncestors(AutomationElement element)
+    {
+        bool reachedRoot = false;
+        int nodes = 0,
+            excluded = 0;
+        while (element != null && nodes <= MaxDepth)
+        {
+            int index = nodes++;
+            int pid = element.Current.ProcessId;
+            if (pid == 0)
+            {
+                reachedRoot = true;
+                break;
+            }
+            using (var process = Process.GetProcessById(pid))
+                if (!EmitPointNode(new Pending { Element = element, Depth = index }, process))
+                    excluded++;
+            if (nodes > MaxDepth)
+                break;
+            element = TreeWalker.RawViewWalker.GetParent(element);
+            if (element == null)
+                reachedRoot = true;
+        }
+        Emit(
+            new
+            {
+                kind = "snapshot-end",
+                roots = nodes,
+                excludedRoots = excluded,
+                completed = reachedRoot && excluded == 0,
+                rootLimitReached = !reachedRoot,
+                verdict = "unknown",
+                selectorVerified = false,
+                originMeasured = false,
+            }
+        );
+    }
+
+    static bool EmitPointNode(Pending node, Process process)
+    {
+        string host = process.ProcessName;
+        if (ShellProcesses.Contains(host))
+        {
+            var current = node.Element.Current;
+            Emit(
+                new
+                {
+                    kind = "point-host",
+                    depth = node.Depth,
+                    host = host,
+                    hostClass = current.ClassName,
+                    controlType = current.ControlType.Id,
+                    role = Role(current.AutomationId ?? ""),
+                    offscreen = current.IsOffscreen,
+                    selectorVerified = false,
+                    originMeasured = false,
+                }
+            );
+            return true;
+        }
+        else
+        {
+            Emit(
+                new
+                {
+                    kind = "point-exclusion",
+                    depth = node.Depth,
+                    reason = "outside-shell-scope",
+                    systemHostCategory = SystemHostCategory(process),
+                }
+            );
+            return false;
+        }
+    }
+
+    static readonly Dictionary<string, Action> modes = new Dictionary<string, Action>(
+        StringComparer.Ordinal
+    )
+    {
+        { "--self-test", SelfTest },
+        { "--snapshot", Snapshot },
+        { "--discover-hosts", DiscoverHosts },
+        { "--point-host", PointHost },
+    };
+
     [MTAThread]
     static int Main(string[] args)
     {
         try
         {
-            if (args.Length == 1 && args[0] == "--self-test")
+            Action run;
+            if (args.Length == 1 && modes.TryGetValue(args[0], out run))
             {
-                SelfTest();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--snapshot")
-            {
-                Snapshot();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--discover-hosts")
-            {
-                DiscoverHosts();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--point-host")
-            {
-                PointHost();
+                run();
                 return 0;
             }
             Console.Error.WriteLine(

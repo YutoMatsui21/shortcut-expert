@@ -8,6 +8,21 @@ internal sealed record SwitchCompletion(
     long SettleMs
 );
 
+internal readonly record struct SwitchShellWindow(
+    string Class,
+    uint Process,
+    uint ShellProcess,
+    bool? Visible = null
+)
+{
+    private bool ShellOwned => Process != 0 && Process == ShellProcess;
+    internal bool IsStaging => ShellOwned && Class == "ForegroundStaging";
+    internal bool IsVisibleSwitcher => Visible == true && IsSwitcher;
+    internal bool IsHiddenSwitcher => Visible == false && IsSwitcher;
+    private bool IsSwitcher =>
+        ShellOwned && Class is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame";
+}
+
 internal sealed class WindowSwitchPolicy
 {
     internal Action<WindowDiagnosticReason>? Diagnostic { get; set; }
@@ -45,9 +60,9 @@ internal sealed class WindowSwitchPolicy
     internal static bool KeysReleased(IEnumerable<int> definedKeys, Func<int, bool> released) =>
         definedKeys.All(released);
 
-    internal void Neutral(bool neutral)
+    internal void Neutral(SwitchNeutralEvent input)
     {
-        if (neutral)
+        if (input.Neutral)
         {
             ready = true;
             held.Clear();
@@ -64,284 +79,337 @@ internal sealed class WindowSwitchPolicy
         switcherWindows.Clear();
     }
 
-    internal static bool KnownSwitcherType(
-        string cls,
-        uint process,
-        uint shellProcess,
-        bool visible
-    ) =>
-        visible
-        && process != 0
-        && process == shellProcess
-        && cls is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame";
-
-    internal static bool KnownStagingType(string cls, uint process, uint shellProcess) =>
-        process != 0 && process == shellProcess && cls == "ForegroundStaging";
-
-    internal static bool KnownHiddenSwitcherType(
-        string cls,
-        uint process,
-        uint shellProcess,
-        bool visible
-    ) =>
-        !visible
-        && process != 0
-        && process == shellProcess
-        && cls is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame";
-
     internal static bool ShellHostUnchanged(uint captured, uint current) =>
         captured != 0 && captured == current;
 
     private static bool Alt(uint k) => k is 0x12 or 0xa4 or 0xa5;
 
-    internal void Key(uint k, bool down, bool injected, SwitchWindow? foreground, long at)
+    internal void Key(SwitchKeyEvent input)
     {
-        if (Alt(k) && down)
-        {
-            Diagnostic?.Invoke(WindowDiagnosticReason.W01AltDown);
-            if (!ready)
-                Diagnostic?.Invoke(WindowDiagnosticReason.W01NotReady);
-            if (foreground is null)
-                Diagnostic?.Invoke(WindowDiagnosticReason.W01StartTargetMissing);
-        }
-        bool repeat = down && !held.Add(k);
-        if (!down)
-            held.Remove(k);
-        if (injected || !ready)
+        bool altDown = Alt(input.Key) && input.Down;
+        if (altDown)
+            ReportAltDown(input.Foreground);
+        bool repeat = UpdateHeldKeys(input);
+        if (input.Injected || !ready)
         {
             Cancel();
             return;
         }
-        if (Alt(k) && down && !repeat && !Pending && held.Count == 1 && foreground is not null)
+        bool freshAlt = altDown && !repeat;
+        if (freshAlt && CanBeginKey(input.Foreground))
         {
-            if (!foreground.KeyEligible)
-            {
-                Diagnostic?.Invoke(WindowDiagnosticReason.W01StartIneligible);
-                Cancel();
-                return;
-            }
-            before = foreground;
-            started = at;
-            key = true;
-            Diagnostic?.Invoke(WindowDiagnosticReason.W01Started);
+            BeginKey(input);
             return;
         }
+        ContinueKey(input);
+    }
+
+    private bool UpdateHeldKeys(SwitchKeyEvent input)
+    {
+        if (input.Down)
+            return !held.Add(input.Key);
+        held.Remove(input.Key);
+        return false;
+    }
+
+    private void ReportAltDown(SwitchWindow? foreground)
+    {
+        Diagnostic?.Invoke(WindowDiagnosticReason.W01AltDown);
+        if (!ready)
+            Diagnostic?.Invoke(WindowDiagnosticReason.W01NotReady);
+        if (foreground is null)
+            Diagnostic?.Invoke(WindowDiagnosticReason.W01StartTargetMissing);
+    }
+
+    private bool CanBeginKey(SwitchWindow? foreground) =>
+        !Pending && held.Count == 1 && foreground is not null;
+
+    private void BeginKey(SwitchKeyEvent input)
+    {
+        var foreground = input.Foreground!;
+        if (!foreground.KeyEligible)
+        {
+            Diagnostic?.Invoke(WindowDiagnosticReason.W01StartIneligible);
+            Cancel();
+            return;
+        }
+        before = foreground;
+        started = input.At;
+        key = true;
+        Diagnostic?.Invoke(WindowDiagnosticReason.W01Started);
+    }
+
+    private void ContinueKey(SwitchKeyEvent input)
+    {
         if (!Pending)
         {
-            if (down)
+            if (input.Down)
                 Cancel();
             return;
         }
-        if (!key || at - started is < 0 or > 15000)
+        if (!key || input.At - started is < 0 or > 15000)
         {
             Cancel();
             return;
         }
-        if (k == 0x09 && !released && held.Any(Alt))
+        if (input.Key == 0x09)
         {
-            if (down)
-            {
-                tab = true;
-                Diagnostic?.Invoke(WindowDiagnosticReason.W01TabDown);
-            }
+            ContinueTab(input);
             return;
         }
-        if (k == 0x09 && !down && released)
-            return;
-        if (Alt(k) && !down && !held.Any(Alt) && tab && !released)
+        if (Alt(input.Key) && CanReleaseAlt(input))
         {
-            Diagnostic?.Invoke(WindowDiagnosticReason.W01Released);
-            released = true;
-            releasedAt = at;
-            if (confirmed != foreground)
-                confirmed = null;
-            target = confirmed;
+            ReleaseAlt(input);
             return;
         }
         // Escape, extra modifiers, mixed input and Alt re-press cannot revive a transaction.
         Cancel();
     }
 
-    internal void Mouse(
-        nint message,
-        SwitchWindow? hit,
-        SwitchWindow? foreground,
-        bool injected,
-        bool modifiers,
-        long at
-    )
+    private void ContinueTab(SwitchKeyEvent input)
     {
-        if (message == 0x200 && !injected)
+        if (!released && held.Any(Alt))
+        {
+            if (input.Down)
+            {
+                tab = true;
+                Diagnostic?.Invoke(WindowDiagnosticReason.W01TabDown);
+            }
             return;
-        if (injected || modifiers || !ready || (message != 0x201 && message != 0x202))
+        }
+        if (input.Down || !released)
+            Cancel();
+    }
+
+    private bool CanReleaseAlt(SwitchKeyEvent input) =>
+        !input.Down && !held.Any(Alt) && tab && !released;
+
+    private void ReleaseAlt(SwitchKeyEvent input)
+    {
+        Diagnostic?.Invoke(WindowDiagnosticReason.W01Released);
+        released = true;
+        releasedAt = input.At;
+        if (confirmed != input.Foreground)
+            confirmed = null;
+        target = confirmed;
+    }
+
+    internal void Mouse(SwitchMouseEvent input)
+    {
+        if (input.Message == 0x200 && !input.Injected)
+            return;
+        if (!AcceptMouseInput(input))
         {
             Cancel();
             return;
         }
-        if (message == 0x201)
+        if (input.Message == 0x201)
+            BeginMouse(input);
+        else
+            ReleaseMouse(input);
+    }
+
+    private bool AcceptMouseInput(SwitchMouseEvent input) =>
+        !input.Injected && !input.Modified && CanHandleMouseMessage(input);
+
+    private bool CanHandleMouseMessage(SwitchMouseEvent input) =>
+        ready && input.Message is 0x201 or 0x202;
+
+    private void BeginMouse(SwitchMouseEvent input)
+    {
+        var foreground = input.Foreground;
+        var hit = input.Hit;
+        if (Pending || foreground is null)
         {
-            if (Pending || foreground is null || hit is null || hit.Handle == foreground.Handle)
-            {
-                Cancel();
-                return;
-            }
-            before = foreground;
-            target = hit;
-            started = at;
-            key = false;
-            released = false;
+            Cancel();
             return;
         }
-        if (!Pending || key || hit != target || at - started is < 0 or > 1500)
+        if (hit is null || hit.Handle == foreground.Handle)
+        {
+            Cancel();
+            return;
+        }
+        before = foreground;
+        target = hit;
+        started = input.At;
+        key = false;
+        released = false;
+    }
+
+    private void ReleaseMouse(SwitchMouseEvent input)
+    {
+        bool matchingClick = Pending && !key && input.Hit == target;
+        if (!matchingClick || input.At - started is < 0 or > 1500)
         {
             Cancel();
             return;
         }
         released = true;
-        releasedAt = at;
+        releasedAt = input.At;
     }
 
-    internal void Foreground(
-        nint eventWindow,
-        nint currentWindow,
-        SwitchWindow? current,
-        long eventAt,
-        long at,
-        bool knownSwitcher = false,
-        bool knownStaging = false
-    )
+    internal void Foreground(SwitchForegroundEvent input, long eventAt)
     {
         if (!Pending)
             return;
-        if (eventWindow != currentWindow || eventAt < started || eventAt > at)
+        if (!MatchesForeground(input, eventAt))
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.W01ForegroundIgnored);
             return;
         }
         Diagnostic?.Invoke(
-            current is null
+            input.Current is null
                 ? WindowDiagnosticReason.W01ForegroundUnknown
                 : WindowDiagnosticReason.W01ForegroundConfirmed
         );
+        if (TryHandleShellForeground(input))
+            return;
+        ConfirmForeground(input.Current);
+    }
+
+    private bool MatchesForeground(SwitchForegroundEvent input, long eventAt) =>
+        input.Target == input.CurrentWindow && eventAt >= started && eventAt <= input.At;
+
+    private bool IsKeyboardSwitcher => key && tab;
+
+    private bool TryHandleShellForeground(SwitchForegroundEvent input)
+    {
+        if (!IsKeyboardSwitcher || input.Current is not null)
+            return false;
         // Shell can create a different focus-staging HWND for handoff. It is never a result.
-        if (key && tab && current is null && knownStaging)
+        if (input.KnownStaging)
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.W01KnownStaging);
             confirmed = null;
-            return;
+            return true;
         }
-        if (key && tab && current is null && knownSwitcher)
-        {
-            Diagnostic?.Invoke(WindowDiagnosticReason.W01KnownSwitcher);
-            if (!released)
-            {
-                if (!switcherWindows.Contains(currentWindow) && switcherWindows.Count == 4)
-                {
-                    Cancel();
-                    return;
-                }
-                switcherWindows.Add(currentWindow);
-                confirmed = null;
-                return;
-            }
-            if (switcherWindows.Contains(currentWindow))
-            {
-                confirmed = null;
-                return;
-            }
-        }
-        if (!key)
-        {
-            if (current != target)
-            {
-                Cancel();
-                return;
-            }
-            confirmed = current;
-        }
-        else if (!released)
-        {
-            if (current is null)
-            {
-                Cancel();
-                return;
-            }
-            confirmed = current;
-        }
-        else
-        {
-            if (current is null || (target is not null && current != target))
-            {
-                Cancel();
-                return;
-            }
-
-            target ??= current;
-            confirmed = current;
-        }
+        return input.KnownSwitcher && HandleSwitcher(input);
     }
 
-    internal void NativeForeground(
-        nint eventWindow,
-        nint currentWindow,
-        SwitchWindow? current,
-        uint inputTick,
-        uint eventTick,
-        long at,
-        bool knownSwitcher = false,
-        bool knownStaging = false
-    )
+    private bool HandleSwitcher(SwitchForegroundEvent input)
+    {
+        Diagnostic?.Invoke(WindowDiagnosticReason.W01KnownSwitcher);
+        if (released)
+        {
+            if (!switcherWindows.Contains(input.CurrentWindow))
+                return false;
+        }
+        else if (!RememberSwitcher(input))
+            return true;
+        confirmed = null;
+        return true;
+    }
+
+    private bool RememberSwitcher(SwitchForegroundEvent input)
+    {
+        if (!switcherWindows.Contains(input.CurrentWindow) && switcherWindows.Count == 4)
+        {
+            Cancel();
+            return false;
+        }
+        switcherWindows.Add(input.CurrentWindow);
+        return true;
+    }
+
+    private void ConfirmForeground(SwitchWindow? current)
+    {
+        if (!ValidForegroundTarget(current))
+        {
+            Cancel();
+            return;
+        }
+        if (key && released)
+            target ??= current;
+        confirmed = current;
+    }
+
+    private bool ValidForegroundTarget(SwitchWindow? current)
+    {
+        if (!key)
+            return current == target;
+        if (current is null)
+            return false;
+        return !released || target is null || current == target;
+    }
+
+    internal void NativeForeground(SwitchForegroundEvent input)
     {
         // Compare native message stamps directly, including DWORD wrap. Never subtract their
         // coarse tick lag from a high-resolution Stopwatch timestamp to infer input ordering.
-        if (unchecked((int)(eventTick - inputTick)) < 0)
+        if (unchecked((int)(input.EventTick - input.InputTick)) < 0)
         {
             if (Pending)
                 Diagnostic?.Invoke(WindowDiagnosticReason.W01NativeEventOld);
             return;
         }
-        Foreground(eventWindow, currentWindow, current, at, at, knownSwitcher, knownStaging);
+        Foreground(input, input.At);
     }
 
-    internal SwitchCompletion? Poll(SwitchWindow? current, long at)
+    private readonly record struct SwitchTiming(long Age, long Settle);
+
+    internal SwitchCompletion? Poll(SwitchPollEvent input)
     {
+        var current = input.Current;
+        long at = input.At;
         if (!Pending)
             return null;
-        long age = at - started,
-            settle = at - releasedAt;
-        if (
-            age < 0
-            || age > (key ? 15000 : 1500)
-            || (released && (settle < 0 || settle > (key ? 2000 : 1500)))
-        )
+        var timing = new SwitchTiming(at - started, at - releasedAt);
+        if (Expired(timing))
         {
-            Diagnostic?.Invoke(WindowDiagnosticReason.W01Expired);
-            if (confirmed is null)
-                Diagnostic?.Invoke(WindowDiagnosticReason.W01FinalUnconfirmed);
-            Cancel();
+            Expire();
             return null;
         }
-        if (!released || settle < (key ? 300 : 50))
+        if (!ReadyToComplete(timing))
             return null;
-        if (confirmed is null)
-        {
-            return null;
-        }
-        SwitchCompletion? result =
-            current is not null
-            && current != before
-            && current.Handle != before!.Handle
-            && current == confirmed
-            && current == target
-            && (!key || current.KeyEligible)
-                ? new(key ? "key" : "mouse", current, age, settle)
-                : null;
+        SwitchCompletion? result = Complete(current, timing);
+        ReportCompletion(current, result);
+        Cancel();
+        return result;
+    }
+
+    private bool ReadyToComplete(SwitchTiming timing) =>
+        released && timing.Settle >= (key ? 300 : 50) && confirmed is not null;
+
+    private void ReportCompletion(SwitchWindow? current, SwitchCompletion? result)
+    {
         Diagnostic?.Invoke(
             result is not null ? WindowDiagnosticReason.W01Completed
             : current == before ? WindowDiagnosticReason.W01FinalSame
             : WindowDiagnosticReason.W01FinalChanged
         );
-        Cancel();
-        return result;
     }
+
+    private bool Expired(SwitchTiming timing)
+    {
+        if (!WithinAge(timing))
+            return true;
+        return released && !WithinSettle(timing);
+    }
+
+    private bool WithinAge(SwitchTiming timing) =>
+        timing.Age >= 0 && timing.Age <= (key ? 15000 : 1500);
+
+    private bool WithinSettle(SwitchTiming timing) =>
+        timing.Settle >= 0 && timing.Settle <= (key ? 2000 : 1500);
+
+    private void Expire()
+    {
+        Diagnostic?.Invoke(WindowDiagnosticReason.W01Expired);
+        if (confirmed is null)
+            Diagnostic?.Invoke(WindowDiagnosticReason.W01FinalUnconfirmed);
+        Cancel();
+    }
+
+    private SwitchCompletion? Complete(SwitchWindow? current, SwitchTiming timing)
+    {
+        if (current is null || current == before)
+            return null;
+        if (current.Handle == before!.Handle || current != confirmed)
+            return null;
+        if (current != target || !EligibleResult(current))
+            return null;
+        return new(key ? "key" : "mouse", current, timing.Age, timing.Settle);
+    }
+
+    private bool EligibleResult(SwitchWindow current) => !key || current.KeyEligible;
 }
