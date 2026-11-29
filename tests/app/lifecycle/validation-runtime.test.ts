@@ -11,11 +11,14 @@ import { deferred, v2Fixture } from "../../support/fixtures.ts";
 
 type Context = Parameters<ValidationRuntime["run"]>[0];
 type StorageSmoke = typeof runStorageSmoke;
+type ShutdownSteps = Partial<
+  Record<"observer" | "repository", () => Promise<void>>
+>;
 
 function storageContext(
   runtime: ValidationRuntime,
   deliver: boolean,
-  closeRepository = async () => {},
+  shutdown: ShutdownSteps = {},
 ) {
   const done: string[] = [];
   const injected: number[] = [];
@@ -27,7 +30,7 @@ function storageContext(
   const repository = {
     saveSettings: async () => {},
     close: async () => {
-      await closeRepository();
+      await shutdown.repository?.();
       done.push("repository");
     },
   };
@@ -70,6 +73,7 @@ function storageContext(
         );
       },
       shutdown: async () => {
+        await shutdown.observer?.();
         done.push("observer");
       },
     },
@@ -146,9 +150,9 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
 async function assertStorageValidation(
   runtime: ValidationRuntime,
   deliver: boolean,
-  closeRepository?: () => Promise<void>,
+  shutdown?: ShutdownSteps,
 ) {
-  const fixture = storageContext(runtime, deliver, closeRepository);
+  const fixture = storageContext(runtime, deliver, shutdown);
   await runtime.run(fixture.context);
   assert.deepEqual(fixture.injected, [1, 2, 3]);
   await fixture.repository.saveSettings();
@@ -163,26 +167,53 @@ async function assertStorageValidation(
   );
 }
 
+function pauseShutdownStep() {
+  const started = deferred<void>();
+  const release = deferred<void>();
+  return {
+    started: started.promise,
+    release: release.resolve,
+    wait: () => {
+      started.resolve();
+      return release.promise;
+    },
+  };
+}
+
 async function assertShutdownBeforeReport(
   runtime: ValidationRuntime,
   assertNoReport: () => void,
 ) {
-  const closing = deferred<void>();
-  const release = deferred<void>();
-  const run = assertStorageValidation(runtime, true, async () => {
-    closing.resolve();
-    await release.promise;
+  const observer = pauseShutdownStep();
+  const repository = pauseShutdownStep();
+  let repositoryStarted = false;
+  const run = assertStorageValidation(runtime, true, {
+    observer: observer.wait,
+    repository: () => {
+      repositoryStarted = true;
+      return repository.wait();
+    },
   });
   try {
-    await Promise.race([closing.promise, run]);
+    await Promise.race([observer.started, run]);
+    assert.equal(
+      repositoryStarted,
+      false,
+      "repository closed while helper was still running",
+    );
+    assertNoReport();
+    observer.release();
+    await Promise.race([repository.started, run]);
     assertNoReport();
   } finally {
-    release.resolve();
+    observer.release();
+    repository.release();
     await run;
   }
 }
 
 test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 30, 12) });
   const exits: number[] = [];
   const activation = mockSmokeRunners(t, exits);
   const { ValidationRuntime } =
