@@ -1,3 +1,5 @@
+using ShortcutExpert.Detection;
+
 internal static class WindowSwitchTests
 {
     internal static List<object> Run(List<string> passed) => new Fixtures(passed).Run();

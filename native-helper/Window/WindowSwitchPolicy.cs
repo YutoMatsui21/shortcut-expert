@@ -8,19 +8,22 @@ internal sealed record SwitchCompletion(
     long SettleMs
 );
 
-internal readonly record struct SwitchShellWindow(
-    string Class,
-    uint Process,
-    uint ShellProcess,
-    bool? Visible = null
-)
+namespace ShortcutExpert.Detection
 {
-    private bool ShellOwned => Process != 0 && Process == ShellProcess;
-    internal bool IsStaging => ShellOwned && Class == "ForegroundStaging";
-    internal bool IsVisibleSwitcher => Visible == true && IsSwitcher;
-    internal bool IsHiddenSwitcher => Visible == false && IsSwitcher;
-    private bool IsSwitcher =>
-        ShellOwned && Class is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame";
+    internal readonly record struct SwitchShellWindow(
+        string Class,
+        uint Process,
+        uint ShellProcess,
+        bool? Visible = null
+    )
+    {
+        private bool ShellOwned => Process != 0 && Process == ShellProcess;
+        internal bool IsStaging => ShellOwned && Class == "ForegroundStaging";
+        internal bool IsVisibleSwitcher => Visible == true && IsSwitcher;
+        internal bool IsHiddenSwitcher => Visible == false && IsSwitcher;
+        private bool IsSwitcher =>
+            ShellOwned && Class is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame";
+    }
 }
 
 internal sealed class WindowSwitchPolicy

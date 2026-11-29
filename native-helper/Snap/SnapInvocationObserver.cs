@@ -8,9 +8,11 @@ using Point = NativeMethods.Point;
 internal sealed class SnapInvocationObserver(
     CandidateSink protocol,
     Func<int> transaction,
-    Func<long> now
+    Func<long> now,
+    Func<SnapSettings>? readSettings = null
 ) : IDisposable
 {
+    private readonly Func<SnapSettings> settingsReader = readSettings ?? ReadSettings;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
     private SnapKeys keys = new();
     private readonly SnapDwell dwell = new();
@@ -64,7 +66,7 @@ internal sealed class SnapInvocationObserver(
     {
         Stop();
         generation = epoch;
-        settings = ReadSettings();
+        settings = settingsReader();
         settingsAt = now();
         keys.ObserveNeutral(neutralKeys.All(key => GetAsyncKeyState(key) >= 0));
         timer.Tick += Tick;
@@ -100,7 +102,7 @@ internal sealed class SnapInvocationObserver(
         long at = now();
         if (settings.Key != true || at - settingsAt > 200)
             return;
-        if (!Eligible(new(window), out uint pid))
+        if (EligibleProcess(new(window)) is not uint pid)
             return;
         if (ModifiersReleased())
             pending = new(window, pid, at, transaction(), settings);
@@ -190,20 +192,28 @@ internal sealed class SnapInvocationObserver(
         return (style & (child | required)) == required;
     }
 
-    private static bool Eligible(SnapWindow target, out uint pid)
+    private static uint? EligibleProcess(SnapWindow target)
     {
-        pid = 0;
         if (target.Handle == 0 || !IsVisibleRoot(target))
-            return false;
+            return null;
         if (WindowClass(target) is not { } name || shellClasses.Contains(name))
-            return false;
+            return null;
         if (!HasMaximizeStyle(target))
-            return false;
-        GetWindowThreadProcessId(target.Handle, out pid);
-        return pid != 0 && pid != Environment.ProcessId && Observer.OrdinaryProcess(pid);
+            return null;
+        return ReadCandidateProcess(target);
     }
 
-    private void Tick(object? sender, EventArgs args)
+    private static uint? ReadCandidateProcess(SnapWindow target) =>
+        GetWindowThreadProcessId(target.Handle, out uint pid) != 0
+        && pid != 0
+        && pid != Environment.ProcessId
+        && Observer.OrdinaryProcess(pid)
+            ? pid
+            : null;
+
+    private void Tick(object? sender, EventArgs args) => Sample();
+
+    internal void Sample()
     {
         if (generation == 0)
             return;
@@ -223,7 +233,7 @@ internal sealed class SnapInvocationObserver(
 
     private SnapSettings RefreshSettings()
     {
-        SnapSettings current = ReadSettings();
+        SnapSettings current = settingsReader();
         if (current != settings)
         {
             pending = null;
@@ -242,9 +252,9 @@ internal sealed class SnapInvocationObserver(
             return;
         if (key.Settings != current || current.Key != true)
             return;
-        if (!Eligible(new(key.Window), out uint pid) || pid != key.Process)
+        if (EligibleProcess(new(key.Window)) != key.Process)
             return;
-        if (ReadSettings() != current)
+        if (settingsReader() != current)
             return;
         protocol.Invocation(
             generation,
@@ -277,7 +287,7 @@ internal sealed class SnapInvocationObserver(
         if (!GetPhysicalCursorPos(out Point point))
             return default;
         nint window = GetAncestor(WindowFromPoint(point), GA_ROOT);
-        if (!Eligible(new(window), out uint pid) || !GetWindowRect(window, out Rect bounds))
+        if (EligibleProcess(new(window)) is not uint pid || !GetWindowRect(window, out Rect bounds))
             return new(0, 0, null, KnownOutside(window));
         if (!WindowCaption.Read(window, out TitleInfo title))
             return new(0, 0, null, KnownOutside(window));
@@ -320,7 +330,7 @@ internal sealed class SnapInvocationObserver(
             return false;
         if (!GetWindowRect(window, out Rect end) || !geometry.Bounds.Equals(end))
             return false;
-        if (!Eligible(new(window), out uint pid) || geometry.Process != pid)
+        if (EligibleProcess(new(window)) != geometry.Process)
             return false;
         return geometry.Source == "title-rect"
             ? SnapGeometry.Contains(geometry.Button, geometry.Point)
@@ -335,7 +345,7 @@ internal sealed class SnapInvocationObserver(
             return true;
         if (!physicalMouse || current.Hover != true)
             return true;
-        return ReadSettings() == current;
+        return settingsReader() == current;
     }
 
     private void SampleHover(SnapSettings current, HoverTarget target)

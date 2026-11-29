@@ -59,6 +59,8 @@ internal static partial class Program
         MouseEvents();
         KeyAndWindowEvents();
         InactiveCaptionCancellation();
+        SnapInvocationFixtures();
+        SwitchProcessLookupFailure();
         Console.WriteLine("Observer fixtures passed.");
     }
 

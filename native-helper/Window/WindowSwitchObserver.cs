@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
@@ -101,8 +102,8 @@ internal sealed class WindowSwitchObserver(
             return read.Reject(WindowDiagnosticReason.W01ReadClassRejected);
         if (!HasCandidateStyle(read))
             return read.Reject(WindowDiagnosticReason.W01ReadStyleRejected);
-        GetWindowThreadProcessId(read.Window, out uint pid);
-        if (!IsCandidateProcess(pid))
+        uint thread = GetWindowThreadProcessId(read.Window, out uint pid);
+        if (thread == 0 || !IsCandidateProcess(pid))
             return read.Reject(WindowDiagnosticReason.W01ReadProcessRejected);
         return ReadProcessWindow(read, pid);
     }
