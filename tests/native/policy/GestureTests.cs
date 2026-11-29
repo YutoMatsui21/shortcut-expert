@@ -1,3 +1,4 @@
+using ShortcutExpert.Detection;
 using static NativeMethods;
 
 internal static partial class Program
@@ -28,7 +29,7 @@ internal static partial class Program
                 tracker.Key(11, normal, VK_LWIN, true, false, 20, 0);
                 tracker.Key(11, normal, VK_UP, true, false, 30, 0);
                 var key = tracker.Gestures.Current!;
-                tracker.MouseReleased(default, null, null, 0, releasedAt: 40);
+                ReleaseGestureMouse(tracker, 40);
                 Equal(GestureManager.Phase.Observing, key.State);
             }
         );
@@ -156,7 +157,7 @@ internal static partial class Program
                 Equal(10L, click.Start.At);
                 Equal(normal, click.Start.State);
                 Equal("caption", click.Source);
-                tracker.MouseReleased(default, null, null, 0, releasedAt: 20);
+                ReleaseGestureMouse(tracker, 20);
                 Equal(GestureManager.Phase.AwaitingResult, click.State);
                 Equal<long?>(20, click.ReleasedAt);
                 Complete(tracker, at: 35);
@@ -184,7 +185,7 @@ internal static partial class Program
                     tracker.Complete(11, normal, normal, 30, 11, "2026-11-11", null)
                 );
                 Equal(GestureManager.Phase.Observing, drag.State);
-                tracker.MouseReleased(default, null, null, 0, releasedAt: 50);
+                ReleaseGestureMouse(tracker, 50);
                 Equal(GestureManager.Phase.AwaitingResult, drag.State);
                 // A rejected operation still terminates this input; no later END can revive it.
                 Equal<object?>(null, tracker.FinishMove(11, normal, 60, 11, "2026-11-11"));
@@ -205,13 +206,7 @@ internal static partial class Program
                 tracker.Mouse(11, start, HTCAPTION, default, 10, 500, 0, false, true);
                 var gesture = tracker.Gestures.Current!;
                 tracker.MoveStart(11, 20);
-                tracker.MouseReleased(
-                    new Point { X = 500, Y = 0 },
-                    start.Monitor,
-                    start.Work,
-                    0,
-                    releasedAt: 100
-                );
+                ReleaseGestureMouse(tracker, 100, new Point { X = 500, Y = 0 }, start);
                 var end = start with { Show = SW_SHOWMAXIMIZED };
                 Equal(true, tracker.FinishMove(11, end, 110, 11, "2026-11-11") is WindowCandidate);
                 Equal(GestureManager.Phase.Completed, gesture.State);
@@ -309,4 +304,19 @@ internal static partial class Program
             }
         );
     }
+
+    private static void ReleaseGestureMouse(
+        CandidateTracker tracker,
+        long at,
+        Point point = default,
+        WindowState? releaseWindow = null
+    ) =>
+        tracker.MouseReleased(
+            new PointerRelease(point, 0)
+            {
+                Monitor = releaseWindow?.Monitor,
+                Work = releaseWindow?.Work,
+                At = at,
+            }
+        );
 }

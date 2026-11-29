@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ShortcutExpert.Detection;
 using static NativeMethods;
 
 internal static partial class Program
@@ -29,7 +30,7 @@ internal static partial class Program
                         tracker.Key(11, left, VK_DOWN, true, false, 0, 0);
                     else
                         tracker.Mouse(11, left, HTMINBUTTON, default, 0, 500, 0, false, true);
-                    var result = Complete(tracker, foreground: 12, before: left, after: minimized);
+                    var result = Complete(tracker, foreground: 12, states: (left, minimized));
                     Equal("minimize", result.GetProperty("operation").GetString());
                     Equal(true, result.GetProperty("targetMatched").GetBoolean());
                     samples.Add(result);
@@ -49,7 +50,7 @@ internal static partial class Program
                         tracker.Key(11, before, VK_DOWN, true, false, 0, 0);
                     else
                         tracker.Mouse(11, before, HTMAXBUTTON, default, 0, 500, 0, false, true);
-                    var result = Complete(tracker, before: before, after: left);
+                    var result = Complete(tracker, states: (before, left));
                     Equal("restore", result.GetProperty("operation").GetString());
                     samples.Add(result);
                 }
@@ -91,7 +92,7 @@ internal static partial class Program
                 {
                     tracker.Key(11, left, VK_RIGHT, true, false, 0, 0, shiftDown: true);
                     tracker.KeyReleased(VK_RIGHT);
-                    result = Complete(tracker, before: left, after: right);
+                    result = Complete(tracker, states: (left, right));
                 }
                 else
                 {
@@ -196,7 +197,7 @@ internal static partial class Program
                     tracker.Complete(11, before, left, 30, 11, "2026-10-11", null)
                 );
                 tracker.KeyReleased(VK_RIGHT);
-                var result = Complete(tracker, before: left, after: right);
+                var result = Complete(tracker, states: (left, right));
                 Equal("monitor-move", result.GetProperty("operation").GetString());
             }
         );
@@ -237,12 +238,21 @@ internal static partial class Program
             "only supported exact key combinations create routes",
             () =>
             {
-                Equal<string?>(null, CandidateTracker.KeyRoute(VK_DOWN, true, true, false, false));
-                Equal<string?>(null, CandidateTracker.KeyRoute(VK_F4, true, false, true, false));
-                Equal<string?>(null, CandidateTracker.KeyRoute(VK_RIGHT, true, true, false, true));
+                Equal<string?>(
+                    null,
+                    new KeyChord(VK_DOWN, (true, true, false, false)).ResolveRoute()
+                );
+                Equal<string?>(
+                    null,
+                    new KeyChord(VK_F4, (true, false, true, false)).ResolveRoute()
+                );
+                Equal<string?>(
+                    null,
+                    new KeyChord(VK_RIGHT, (true, true, false, true)).ResolveRoute()
+                );
                 Equal(
                     "win-shift-left",
-                    CandidateTracker.KeyRoute(VK_LEFT, true, true, false, false)
+                    new KeyChord(VK_LEFT, (true, true, false, false)).ResolveRoute()
                 );
             }
         );

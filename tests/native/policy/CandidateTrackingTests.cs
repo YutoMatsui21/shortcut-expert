@@ -63,7 +63,7 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    Mouse(tracker, flags: flags);
+                    Mouse(tracker, context: (flags, false, true));
                     var result = Complete(tracker);
                     Equal(true, result.GetProperty("injected").GetBoolean());
                     samples.Add(result);
@@ -237,7 +237,7 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                Mouse(tracker, foreground: false);
+                Mouse(tracker, context: (0, false, false));
                 Equal(false, Complete(tracker).GetProperty("targetMatched").GetBoolean());
             }
         );
@@ -414,11 +414,7 @@ internal static partial class Program
                     Complete(
                             tracker,
                             101,
-                            before: replacement,
-                            after: replacement with
-                            {
-                                Show = SW_SHOWMAXIMIZED,
-                            }
+                            states: (replacement, replacement with { Show = SW_SHOWMAXIMIZED })
                         )
                         .GetProperty("origin")
                         .GetString()

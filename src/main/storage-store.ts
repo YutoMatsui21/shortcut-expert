@@ -41,35 +41,181 @@ function validateSettings(settings: Settings): void {
       typeof settings.opened === "boolean" &&
       Array.isArray(settings.muted) &&
       settings.muted.every((id) => ids.includes(id)) &&
-      new Set(settings.muted).size === settings.muted.length &&
-      Object.keys(settings).every((k) =>
-        [
-          "muted",
-          "opened",
-          "states",
-          "normalBounds",
-          "recordingEnabled",
-        ].includes(k),
-      ) &&
-      (settings.recordingEnabled === undefined ||
-        typeof settings.recordingEnabled === "boolean") &&
-      (settings.normalBounds === undefined ||
-        isNormalBounds(settings.normalBounds)),
+      new Set(settings.muted).size === settings.muted.length,
     "INVALID_SETTINGS",
   );
-  if (settings.states !== undefined)
-    check(
-      settings.states &&
-        typeof settings.states === "object" &&
-        !Array.isArray(settings.states) &&
-        Object.entries(settings.states).every(
-          ([id, state]) =>
-            ids.includes(id) &&
-            ["learning", "mastered", "excluded"].includes(state),
-        ),
-      "INVALID_STATES",
-    );
+  validateSettingsOptions(settings);
+  if (settings.states !== undefined) validateLearningStates(settings.states);
 }
+
+function validateSettingsOptions(settings: Settings): void {
+  check(
+    Object.keys(settings).every((key) =>
+      [
+        "muted",
+        "opened",
+        "states",
+        "normalBounds",
+        "recordingEnabled",
+      ].includes(key),
+    ),
+    "INVALID_SETTINGS",
+  );
+  check(
+    settings.recordingEnabled === undefined ||
+      typeof settings.recordingEnabled === "boolean",
+    "INVALID_SETTINGS",
+  );
+  check(
+    settings.normalBounds === undefined ||
+      isNormalBounds(settings.normalBounds),
+    "INVALID_SETTINGS",
+  );
+}
+
+function validateLearningStates(states: NonNullable<Settings["states"]>): void {
+  check(
+    states &&
+      typeof states === "object" &&
+      !Array.isArray(states) &&
+      Object.entries(states).every(
+        ([id, state]) =>
+          ids.includes(id) &&
+          ["learning", "mastered", "excluded"].includes(state),
+      ),
+    "INVALID_STATES",
+  );
+}
+function validCheckpoint(value: RecordMutation): boolean {
+  return (
+    integer(value.epoch) &&
+    value.epoch > 0 &&
+    integer(value.sequence) &&
+    value.sequence > 0 &&
+    typeof value.writeSession === "string" &&
+    /^[a-zA-Z0-9-]{1,80}$/.test(value.writeSession)
+  );
+}
+
+function validateCoverage(value: RecordMutation): void {
+  check(
+    Array.isArray(value.coverage) &&
+      value.coverage.length <= 2 * recordOperations.length,
+    "INVALID_COVERAGE",
+  );
+  for (const row of value.coverage) {
+    validateCoverageRow(row, value.today);
+  }
+}
+
+function validateCoverageRow(
+  row: RecordMutation["coverage"][number],
+  today: string,
+): void {
+  check(
+    validDate(row.day) &&
+      row.day <= today &&
+      ids.includes(row.operation) &&
+      integer(row.value.activeMs) &&
+      ["observed", "not-observed", "legacy-unknown"].includes(
+        row.value.knowledge,
+      ) &&
+      validCoverageMetadata(row.value),
+    "INVALID_COVERAGE",
+  );
+}
+
+function validCoverageMetadata(value: Coverage): boolean {
+  return (
+    typeof value.gap === "boolean" &&
+    typeof value.capabilityRevision === "string" &&
+    value.capabilityRevision.length <= 80 &&
+    (value.knowledge === "observed" || value.activeMs === 0)
+  );
+}
+
+function isIndependentCounts(
+  counts: NonNullable<RecordMutation["counts"]>,
+): boolean {
+  const first = counts[0];
+  return (
+    new Set(counts.map((count) => count.operation)).size === counts.length &&
+    counts.every(
+      (count) =>
+        recordOperations.includes(count.operation) &&
+        count.day === first.day &&
+        count.origin === first.origin,
+    )
+  );
+}
+
+function validateRecordCounts(value: RecordMutation) {
+  check(
+    value.counts === undefined ||
+      (Array.isArray(value.counts) &&
+        value.count === undefined &&
+        isIndependentCounts(value.counts)),
+    "INVALID_COUNTS",
+  );
+  const counts = value.counts ?? (value.count ? [value.count] : []);
+  for (const count of counts) validateCountRow(count, value.today);
+  return counts;
+}
+
+function validateCountRow(
+  c: NonNullable<RecordMutation["count"]>,
+  today: string,
+): void {
+  check(
+    validDate(c.day) &&
+      c.day <= today &&
+      ids.includes(c.operation) &&
+      ["mouse", "key"].includes(c.origin),
+    "INVALID_COUNT",
+  );
+}
+
+type LegacyCountRow = {
+  day: string;
+  operation: string;
+  mouse: number;
+  key: number;
+};
+
+function matchesLegacyCoverage(
+  row: ReturnType<ReturnType<DatabaseSync["prepare"]>["all"]>[number],
+  expected: LegacyCountRow,
+): boolean {
+  return (
+    row.day === expected.day &&
+    row.operation === expected.operation &&
+    row.knowledge === "legacy-unknown" &&
+    row.activeMs === 0 &&
+    row.gap === 1 &&
+    row.capabilityRevision === "legacy-v1"
+  );
+}
+
+function purgeLegacyFiles(root: string): void {
+  for (const name of [
+    "counts.json",
+    "settings.json",
+    "counts.json.tmp",
+    "settings.json.tmp",
+  ]) {
+    try {
+      unlinkSync(join(root, name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  // Only the fixed migration directory produced by prepareStorage; never caller supplied paths.
+  rmSync(join(root, "migration-v1"), {
+    recursive: true,
+    force: true,
+  });
+}
+
 export class StorageStore {
   private db: DatabaseSync;
   private root: string;
@@ -308,6 +454,12 @@ export class StorageStore {
         (a, b) =>
           a.day.localeCompare(b.day) || a.operation.localeCompare(b.operation),
       );
+    this.verifyLegacyCounts(expected);
+    this.verifyLegacyCoverage(expected);
+    this.verifyLegacySettingsAndMeta(source);
+  }
+
+  private verifyLegacyCounts(expected: LegacyCountRow[]): void {
     const actual = this.db
       .prepare(
         "SELECT day,operation,mouse,key FROM counts ORDER BY day,operation",
@@ -317,22 +469,20 @@ export class StorageStore {
       JSON.stringify(actual) === JSON.stringify(expected),
       "MIGRATION_COUNTS",
     );
+  }
+
+  private verifyLegacyCoverage(expected: LegacyCountRow[]): void {
     const coverage = this.db
       .prepare("SELECT * FROM coverage ORDER BY day,operation")
       .all();
     check(
       coverage.length === expected.length &&
-        coverage.every(
-          (row, i) =>
-            row.day === expected[i].day &&
-            row.operation === expected[i].operation &&
-            row.knowledge === "legacy-unknown" &&
-            row.activeMs === 0 &&
-            row.gap === 1 &&
-            row.capabilityRevision === "legacy-v1",
-        ),
+        coverage.every((row, i) => matchesLegacyCoverage(row, expected[i])),
       "MIGRATION_COVERAGE",
     );
+  }
+
+  private verifyLegacySettingsAndMeta(source: LegacyImport): void {
     check(
       this.db.prepare("SELECT value FROM settings WHERE id=1").get()?.value ===
         JSON.stringify(this.legacySettings(source.settings)),
@@ -360,23 +510,7 @@ export class StorageStore {
         1
     )
       return;
-    for (const name of [
-      "counts.json",
-      "settings.json",
-      "counts.json.tmp",
-      "settings.json.tmp",
-    ]) {
-      try {
-        unlinkSync(join(dirname(this.root), name));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-    }
-    // Only the fixed migration directory produced by prepareStorage; never caller supplied paths.
-    rmSync(join(dirname(this.root), "migration-v1"), {
-      recursive: true,
-      force: true,
-    });
+    purgeLegacyFiles(dirname(this.root));
     this.transaction(() => {
       this.db.prepare("UPDATE migration SET purge=2 WHERE id=1").run();
       if (pending)
@@ -444,60 +578,9 @@ export class StorageStore {
     return result;
   }
   commit(value: RecordMutation): void {
-    check(
-      validDate(value.today) &&
-        integer(value.epoch) &&
-        value.epoch > 0 &&
-        integer(value.sequence) &&
-        value.sequence > 0 &&
-        typeof value.writeSession === "string" &&
-        /^[a-zA-Z0-9-]{1,80}$/.test(value.writeSession),
-      "INVALID_WRITE",
-    );
-    check(
-      Array.isArray(value.coverage) &&
-        value.coverage.length <= 2 * recordOperations.length,
-      "INVALID_COVERAGE",
-    );
-    for (const row of value.coverage) {
-      check(
-        validDate(row.day) &&
-          row.day <= value.today &&
-          ids.includes(row.operation) &&
-          integer(row.value.activeMs) &&
-          ["observed", "not-observed", "legacy-unknown"].includes(
-            row.value.knowledge,
-          ) &&
-          typeof row.value.gap === "boolean" &&
-          typeof row.value.capabilityRevision === "string" &&
-          row.value.capabilityRevision.length <= 80 &&
-          (row.value.knowledge === "observed" || row.value.activeMs === 0),
-        "INVALID_COVERAGE",
-      );
-    }
-    check(
-      value.counts === undefined ||
-        (Array.isArray(value.counts) &&
-          value.count === undefined &&
-          new Set(value.counts.map((c) => c.operation)).size ===
-            value.counts.length &&
-          value.counts.every(
-            (c) =>
-              recordOperations.includes(c.operation) &&
-              c.day === value.counts![0].day &&
-              c.origin === value.counts![0].origin,
-          )),
-      "INVALID_COUNTS",
-    );
-    const counts = value.counts ?? (value.count ? [value.count] : []);
-    for (const c of counts)
-      check(
-        validDate(c.day) &&
-          c.day <= value.today &&
-          ids.includes(c.operation) &&
-          ["mouse", "key"].includes(c.origin),
-        "INVALID_COUNT",
-      );
+    check(validDate(value.today) && validCheckpoint(value), "INVALID_WRITE");
+    validateCoverage(value);
+    const counts = validateRecordCounts(value);
     check(value.reset === undefined || value.reset === true, "INVALID_RESET");
     const hash = createHash("sha256")
       .update(JSON.stringify(value))
@@ -512,70 +595,11 @@ export class StorageStore {
         check(meta.hash === hash, "WRITE_CONFLICT");
         return;
       }
-      check(meta.epoch === value.epoch, "STALE_EPOCH");
-      check(
-        meta.session === "" || meta.session === value.writeSession,
-        "STALE_SESSION",
-      );
-      check(value.sequence === Number(meta.sequence) + 1, "WRITE_SEQUENCE");
-      if (!value.reset) {
-        check(String(meta.highWater) <= value.today, "CLOCK_BACKWARD");
-        const future = this.db
-          .prepare("SELECT day FROM counts WHERE day>? LIMIT 1")
-          .get(value.today);
-        check(!future, "FUTURE_RECORDS");
-      }
-      if (value.reset)
-        this.db
-          .exec(`DELETE FROM counts; DELETE FROM coverage; DELETE FROM legacy_days;
-        UPDATE migration SET purge=1 WHERE id=1;
-        CREATE TABLE IF NOT EXISTS deletion_cleanup (id INTEGER PRIMARY KEY CHECK(id=1), pending INTEGER NOT NULL) STRICT;
-        INSERT INTO deletion_cleanup VALUES (1,1) ON CONFLICT(id) DO UPDATE SET pending=1;`);
+      this.requireNextWrite(value, meta);
+      if (value.reset) this.deleteRecords();
       else {
-        for (const c of counts) {
-          this.db
-            .prepare(
-              `INSERT INTO counts VALUES (?,?,?,?) ON CONFLICT(day,operation) DO UPDATE SET
-            mouse=mouse+excluded.mouse,key=key+excluded.key`,
-            )
-            .run(
-              c.day,
-              c.operation,
-              c.origin === "mouse" ? 1 : 0,
-              c.origin === "key" ? 1 : 0,
-            );
-          const saved = this.db
-            .prepare("SELECT mouse,key FROM counts WHERE day=? AND operation=?")
-            .get(c.day, c.operation)!;
-          check(
-            integer(Number(saved.mouse)) && integer(Number(saved.key)),
-            "COUNTER_OVERFLOW",
-          );
-        }
-        for (const row of value.coverage) {
-          const v = row.value;
-          this.db
-            .prepare(
-              `INSERT INTO coverage VALUES (?,?,?,?,?,?) ON CONFLICT(day,operation) DO UPDATE SET
-            knowledge=CASE WHEN coverage.knowledge='observed' OR excluded.knowledge='observed' THEN 'observed' ELSE excluded.knowledge END,
-            activeMs=activeMs+excluded.activeMs,gap=gap OR excluded.gap OR capabilityRevision<>excluded.capabilityRevision,
-            capabilityRevision=excluded.capabilityRevision`,
-            )
-            .run(
-              row.day,
-              row.operation,
-              v.knowledge,
-              v.activeMs,
-              Number(v.gap),
-              v.capabilityRevision,
-            );
-          const saved = this.db
-            .prepare(
-              "SELECT activeMs FROM coverage WHERE day=? AND operation=?",
-            )
-            .get(row.day, row.operation)!;
-          check(integer(Number(saved.activeMs)), "COVERAGE_OVERFLOW");
-        }
+        this.incrementCounts(counts);
+        this.addCoverage(value.coverage);
       }
       this.db
         .prepare(
@@ -591,6 +615,81 @@ export class StorageStore {
     });
     this.purgeLegacy();
   }
+  private requireNextWrite(
+    value: RecordMutation,
+    meta: ReturnType<StorageStore["meta"]>,
+  ): void {
+    check(meta.epoch === value.epoch, "STALE_EPOCH");
+    check(
+      meta.session === "" || meta.session === value.writeSession,
+      "STALE_SESSION",
+    );
+    check(value.sequence === Number(meta.sequence) + 1, "WRITE_SEQUENCE");
+    if (!value.reset) {
+      check(String(meta.highWater) <= value.today, "CLOCK_BACKWARD");
+      const future = this.db
+        .prepare("SELECT day FROM counts WHERE day>? LIMIT 1")
+        .get(value.today);
+      check(!future, "FUTURE_RECORDS");
+    }
+  }
+
+  private deleteRecords(): void {
+    this.db
+      .exec(`DELETE FROM counts; DELETE FROM coverage; DELETE FROM legacy_days;
+    UPDATE migration SET purge=1 WHERE id=1;
+    CREATE TABLE IF NOT EXISTS deletion_cleanup (id INTEGER PRIMARY KEY CHECK(id=1), pending INTEGER NOT NULL) STRICT;
+    INSERT INTO deletion_cleanup VALUES (1,1) ON CONFLICT(id) DO UPDATE SET pending=1;`);
+  }
+
+  private incrementCounts(counts: NonNullable<RecordMutation["counts"]>): void {
+    for (const c of counts) {
+      this.db
+        .prepare(
+          `INSERT INTO counts VALUES (?,?,?,?) ON CONFLICT(day,operation) DO UPDATE SET
+        mouse=mouse+excluded.mouse,key=key+excluded.key`,
+        )
+        .run(
+          c.day,
+          c.operation,
+          c.origin === "mouse" ? 1 : 0,
+          c.origin === "key" ? 1 : 0,
+        );
+      const saved = this.db
+        .prepare("SELECT mouse,key FROM counts WHERE day=? AND operation=?")
+        .get(c.day, c.operation)!;
+      check(
+        integer(Number(saved.mouse)) && integer(Number(saved.key)),
+        "COUNTER_OVERFLOW",
+      );
+    }
+  }
+
+  private addCoverage(coverage: RecordMutation["coverage"]): void {
+    for (const row of coverage) {
+      const v = row.value;
+      this.db
+        .prepare(
+          `INSERT INTO coverage VALUES (?,?,?,?,?,?) ON CONFLICT(day,operation) DO UPDATE SET
+        knowledge=CASE WHEN coverage.knowledge='observed' OR excluded.knowledge='observed' THEN 'observed' ELSE excluded.knowledge END,
+        activeMs=activeMs+excluded.activeMs,gap=gap OR excluded.gap OR capabilityRevision<>excluded.capabilityRevision,
+        capabilityRevision=excluded.capabilityRevision`,
+        )
+        .run(
+          row.day,
+          row.operation,
+          v.knowledge,
+          v.activeMs,
+          Number(v.gap),
+          v.capabilityRevision,
+        );
+      const saved = this.db
+        .prepare("SELECT activeMs FROM coverage WHERE day=? AND operation=?")
+        .get(row.day, row.operation)!;
+      check(integer(Number(saved.activeMs)), "COVERAGE_OVERFLOW");
+    }
+  }
+
   claim(session: string): void {
     check(/^[a-zA-Z0-9-]{1,80}$/.test(session), "INVALID_SESSION");
     this.transaction(() =>

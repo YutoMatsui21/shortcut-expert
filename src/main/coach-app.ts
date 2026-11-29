@@ -86,15 +86,7 @@ export async function runCoach(
     validation?.naturalControl?.observe(snapshot);
     coachWindow.publish(withStartup(snapshot));
     if (tray) {
-      tray.setToolTip(
-        snapshot.error
-          ? "確認が必要です"
-          : snapshot.observing
-            ? snapshot.notificationsPaused
-              ? "記録中・通知停止"
-              : "記録中"
-            : "全停止",
-      );
+      tray.setToolTip(observationTooltip(snapshot));
       tray.setContextMenu(
         Menu.buildFromTemplate(
           coachTrayMenu(snapshot, command, showCoach, quit),
@@ -160,13 +152,7 @@ export async function runCoach(
     if (validation && !validation.canStartObservation) return;
     if (exitRequested) return;
     const snapshot = coach.snapshot();
-    if (
-      snapshot.observing ||
-      snapshot.pendingSave ||
-      snapshot.error ||
-      snapshot.settings.recordingEnabled === false
-    )
-      return;
+    if (cannotStartObservation(snapshot)) return;
     try {
       const generation = await observer.start();
       errorStop = false;
@@ -174,11 +160,7 @@ export async function runCoach(
       publish(coach.snapshot());
     } catch (error) {
       validation?.startFailed(error);
-      coach.fault(
-        error instanceof Error && error.message === "arranged-api-unavailable"
-          ? "最大化判定に必要なWindows機能を取得できません。"
-          : "Windowsの観測を開始できません。再開してください。",
-      );
+      coach.fault(observationStartupError(error));
     }
   };
   const stopObservation = async () => {
@@ -189,49 +171,46 @@ export async function runCoach(
       coach.fault("観測の解除を確認できませんでした。再開時に初期化します。");
     }
   };
+  const startRecording = async () => {
+    if (coach.snapshot().pendingSave) return;
+    if (coach.snapshot().error) await coach.initialize();
+    if (coach.snapshot().error) return;
+    await coach.setRecordingEnabled(true);
+    await startObservation();
+  };
+  const stopRecording = async () => {
+    await stopObservation();
+    await coach.setRecordingEnabled(false);
+  };
+  const setStartup = (enabled: boolean) => {
+    loginStartup.set(enabled);
+    publish(coach.snapshot());
+  };
+  const retryRecordingSave = async () => {
+    await coach.retrySave();
+    if (deleteResume === null) return;
+    if (coach.snapshot().error || coach.snapshot().pendingSave) return;
+    const resume = deleteResume;
+    deleteResume = null;
+    if (resume) await startObservation();
+  };
+  const commands = new Map<string, () => void | Promise<void>>([
+    ["pause-notifications", () => coach.pauseNotifications(true)],
+    ["resume-notifications", () => coach.pauseNotifications(false)],
+    ["stop", stopRecording],
+    ["start", startRecording],
+    ["enable-startup", () => setStartup(true)],
+    ["disable-startup", () => setStartup(false)],
+    ["retry-save", retryRecordingSave],
+    ["quit", () => {}],
+  ]);
   const command = (value: string) =>
     control.run(async () => {
       if (exitRequested) return currentSnapshot();
-      switch (value) {
-        case "pause-notifications":
-          coach.pauseNotifications(true);
-          break;
-        case "resume-notifications":
-          coach.pauseNotifications(false);
-          break;
-        case "stop":
-          await stopObservation();
-          await coach.setRecordingEnabled(false);
-          break;
-        case "start":
-          if (coach.snapshot().pendingSave) break;
-          if (coach.snapshot().error) await coach.initialize();
-          if (coach.snapshot().error) break;
-          await coach.setRecordingEnabled(true);
-          await startObservation();
-          break;
-        case "enable-startup":
-        case "disable-startup":
-          loginStartup.set(value === "enable-startup");
-          publish(coach.snapshot());
-          break;
-        case "retry-save":
-          await coach.retrySave();
-          if (
-            deleteResume !== null &&
-            !coach.snapshot().error &&
-            !coach.snapshot().pendingSave
-          ) {
-            const resume = deleteResume;
-            deleteResume = null;
-            if (resume) await startObservation();
-          }
-          break;
-        case "quit":
-          break;
-        default:
-          throw new Error("Unknown command.");
-      }
+      const execute = commands.get(value);
+      if (!execute) throw new Error("Unknown command.");
+      const pending = execute();
+      if (pending) await pending;
       return currentSnapshot();
     });
   const performQuit = async () => {
@@ -436,4 +415,23 @@ export async function runCoach(
       return exitRequested;
     },
   });
+}
+
+function observationTooltip(snapshot: Snapshot): string {
+  if (snapshot.error) return "確認が必要です";
+  if (!snapshot.observing) return "全停止";
+  return snapshot.notificationsPaused ? "記録中・通知停止" : "記録中";
+}
+
+function cannotStartObservation(snapshot: Snapshot): boolean {
+  if (snapshot.observing) return true;
+  if (snapshot.pendingSave) return true;
+  if (snapshot.error) return true;
+  return snapshot.settings.recordingEnabled === false;
+}
+
+function observationStartupError(error: unknown): string {
+  return error instanceof Error && error.message === "arranged-api-unavailable"
+    ? "最大化判定に必要なWindows機能を取得できません。"
+    : "Windowsの観測を開始できません。再開してください。";
 }

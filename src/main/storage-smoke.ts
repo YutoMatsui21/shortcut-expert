@@ -4,6 +4,12 @@ import { join } from "node:path";
 import { app, screen, powerMonitor, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import { DurableCoach } from "../core/durable-coach";
+import type {
+  CandidateV2,
+  Counts,
+  Evidence,
+  OperationId,
+} from "../shared/coach";
 import { daysBefore } from "../shared/storage";
 import {
   runLearningSmoke,
@@ -42,16 +48,67 @@ export async function runStorageSmoke({
   repository: unknown;
   workerPath: string;
   verifyPendingExit?: () => Promise<void>;
-  verifyNotifications?: (
-    sample: import("../shared/coach").CandidateV2,
-  ) => Promise<void>;
+  verifyNotifications?: (sample: CandidateV2) => Promise<void>;
 }) {
   assert.ok(repository instanceof SqliteRepository);
   assert.equal(coach.snapshot().observing, true);
   const today = localDate();
-  const sample: import("../shared/coach").CandidateV2 & {
-    evidence: Extract<import("../shared/coach").Evidence, { kind: "window" }>;
-  } = {
+  const sample = maximizeSample(today);
+  const oldDay = daysBefore(today, 120);
+  const fixture = { coach, observer, window, repository, today, sample };
+  await seedStorage(fixture, oldDay);
+  await verifySettingsRecovery(fixture);
+  await verifyInitialRecords(window, oldDay);
+  await verifyRetainedOperations(fixture);
+  const placementGeneration = await verifyPlacement(fixture);
+  await verifyCloseRecords(fixture, placementGeneration);
+  await verifyQueryRecovery(fixture);
+  await verifyMaskedQueryRecovery(fixture);
+  await verifyPendingExit?.();
+  await verifyNotifications?.(sample);
+  await verifyCompoundRecords(fixture);
+  await verifyReopenedStorage(fixture, workerPath, oldDay);
+  return {
+    fixtureOnly: true,
+    sqliteWorker: true,
+    renderer: true,
+    mouse: verifyNotifications ? 5 : 2,
+    key: 1,
+    sevenDayRenderer: true,
+    retained120Days: true,
+    standardToastRequests: verifyNotifications ? 5 : 2,
+    compoundRecords: true,
+    osToastDisplayVerified: false,
+    reopened: true,
+    boundedIpc: true,
+    eightOperationRecords: true,
+    placementRecords: true,
+    summaryQueryRecovered: true,
+    stoppedSuspendPreserved: true,
+    learningStateFailureRecovered: true,
+    saveErrorWidths: [800, 920, 1120, 1360],
+    pendingStartBlocked: true,
+    pendingExitRecovered: !!verifyPendingExit,
+    electron: process.versions.electron,
+    node: process.versions.node,
+    naturalInputVerified: false,
+  };
+}
+
+type WindowSmokeSample = CandidateV2 & {
+  evidence: Extract<Evidence, { kind: "window" }>;
+};
+type StorageSmokeFixture = {
+  coach: DurableCoach;
+  observer: ObserverClient;
+  window: BrowserWindow;
+  repository: SqliteRepository;
+  today: string;
+  sample: WindowSmokeSample;
+};
+
+function maximizeSample(today: string): WindowSmokeSample {
+  return {
     type: "candidate",
     protocolVersion: 2,
     generation: 1,
@@ -82,6 +139,12 @@ export async function runStorageSmoke({
       },
     },
   };
+}
+
+async function seedStorage(
+  { coach, observer, window, today, sample }: StorageSmokeFixture,
+  oldDay: string,
+) {
   coach.pauseNotifications(true);
   await observer.inject(sample);
   await observer.inject({
@@ -91,7 +154,6 @@ export async function runStorageSmoke({
     origin: "mouse",
     route: "max-button",
   });
-  const oldDay = daysBefore(today, 120);
   await observer.inject({
     ...sample,
     sequence: 3,
@@ -102,6 +164,13 @@ export async function runStorageSmoke({
   assert.equal(coach.snapshot().counts[today].W03?.key, 1);
   assert.equal(coach.snapshot().counts[today].W03?.mouse, 1);
   await runLearningSmoke(window);
+}
+
+async function verifySettingsRecovery({
+  coach,
+  window,
+  repository,
+}: StorageSmokeFixture) {
   const saveSettings = repository.saveSettings.bind(repository);
   repository.saveSettings = async () => {
     throw new Error("fixture settings failure");
@@ -118,64 +187,7 @@ export async function runStorageSmoke({
   );
   assert.equal(coach.snapshot().pendingSave, true);
   assert.equal(coach.snapshot().observing, false);
-  const layouts = [];
-  for (const width of [800, 920, 1120, 1360]) {
-    window.setContentSize(width, 600);
-    await waitFor(
-      window,
-      `Math.abs(innerWidth - ${width}) <= 1`,
-      "save-error-width",
-    );
-    const actual = await window.webContents.executeJavaScript("innerWidth");
-    if (actual !== width)
-      window.setSize(window.getSize()[0] + width - actual, window.getSize()[1]);
-    await waitFor(window, `innerWidth === ${width}`, "save-error-exact-width");
-    for (const [page, frame] of [
-      ["ショートカット一覧", ".page-frame"],
-      ["記録", ".records-page"],
-    ] as const) {
-      await selectPage(window, page);
-      const result = await window.webContents.executeJavaScript(`(() => {
-        const frame = document.querySelector('${frame}');
-        const header = frame.querySelector('header').getBoundingClientRect();
-        const banner = frame.querySelector('.save-error-banner'); const box = banner.getBoundingClientRect();
-        const scroll = frame.querySelector('main'); const body = scroll.getBoundingClientRect();
-        const button = banner.querySelector('button').getBoundingClientRect();
-        const icon = banner.querySelector('img'); const iconBox = icon.getBoundingClientRect();
-        scroll.scrollTop = 200;
-        return {width:innerWidth,page:'${page}',height:box.height,headerGap:box.top-header.bottom,
-          bodyGap:body.top-box.bottom,fixed:banner.getBoundingClientRect().top === box.top,
-          buttonInside:button.right <= box.right && button.left >= box.left && button.bottom <= box.bottom,
-          buttonWidth:button.width,buttonHeight:button.height,iconWidth:iconBox.width,iconHeight:iconBox.height,
-          iconLoaded:icon.complete && icon.naturalWidth > 0,alert:banner.getAttribute('role'),
-          noOverflow:document.documentElement.scrollWidth === innerWidth};
-      })()`);
-      assert.equal(result.height, 52);
-      assert.equal(result.headerGap, 0);
-      assert.equal(result.bodyGap, 0);
-      assert.equal(result.fixed, true);
-      assert.equal(result.buttonInside, true);
-      assert.equal(result.noOverflow, true);
-      assert.equal(result.buttonWidth, 92);
-      assert.equal(result.buttonHeight, 32);
-      assert.equal(result.iconWidth, 18);
-      assert.equal(result.iconHeight, 18);
-      assert.equal(result.iconLoaded, true);
-      assert.equal(result.alert, "alert");
-      layouts.push(result);
-      await writeFile(
-        join(
-          app.getPath("userData"),
-          `save-error-${width}-${frame === ".page-frame" ? "learning" : "records"}.png`,
-        ),
-        (await window.webContents.capturePage()).toPNG(),
-      );
-    }
-  }
-  await writeFile(
-    join(app.getPath("userData"), "save-error-layout.json"),
-    JSON.stringify(layouts),
-  );
+  await verifySaveErrorLayouts(window);
   await selectPage(window, "ショートカット一覧");
   await window.webContents.executeJavaScript(`window.coach.command('start')`);
   assert.equal(
@@ -196,6 +208,79 @@ export async function runStorageSmoke({
     `window.coach.setLearningState('W03', 'learning')`,
   );
   await window.webContents.executeJavaScript(`window.coach.command('start')`);
+}
+
+async function verifySaveErrorLayouts(window: BrowserWindow) {
+  const layouts = [];
+  for (const width of [800, 920, 1120, 1360]) {
+    window.setContentSize(width, 600);
+    await waitFor(
+      window,
+      `Math.abs(innerWidth - ${width}) <= 1`,
+      "save-error-width",
+    );
+    const actual = await window.webContents.executeJavaScript("innerWidth");
+    if (actual !== width)
+      window.setSize(window.getSize()[0] + width - actual, window.getSize()[1]);
+    await waitFor(window, `innerWidth === ${width}`, "save-error-exact-width");
+    for (const [page, frame] of [
+      ["ショートカット一覧", ".page-frame"],
+      ["記録", ".records-page"],
+    ] as const) {
+      await selectPage(window, page);
+      const result = await readSaveErrorLayout(window, page, frame);
+      layouts.push(result);
+      await writeFile(
+        join(
+          app.getPath("userData"),
+          `save-error-${width}-${frame === ".page-frame" ? "learning" : "records"}.png`,
+        ),
+        (await window.webContents.capturePage()).toPNG(),
+      );
+    }
+  }
+  await writeFile(
+    join(app.getPath("userData"), "save-error-layout.json"),
+    JSON.stringify(layouts),
+  );
+}
+
+async function readSaveErrorLayout(
+  window: BrowserWindow,
+  page: string,
+  frame: string,
+) {
+  const result = await window.webContents.executeJavaScript(`(() => {
+    const frame = document.querySelector('${frame}');
+    const header = frame.querySelector('header').getBoundingClientRect();
+    const banner = frame.querySelector('.save-error-banner'); const box = banner.getBoundingClientRect();
+    const scroll = frame.querySelector('main'); const body = scroll.getBoundingClientRect();
+    const button = banner.querySelector('button').getBoundingClientRect();
+    const icon = banner.querySelector('img'); const iconBox = icon.getBoundingClientRect();
+    scroll.scrollTop = 200;
+    return {width:innerWidth,page:'${page}',height:box.height,headerGap:box.top-header.bottom,
+      bodyGap:body.top-box.bottom,fixed:banner.getBoundingClientRect().top === box.top,
+      buttonInside:button.right <= box.right && button.left >= box.left && button.bottom <= box.bottom,
+      buttonWidth:button.width,buttonHeight:button.height,iconWidth:iconBox.width,iconHeight:iconBox.height,
+      iconLoaded:icon.complete && icon.naturalWidth > 0,alert:banner.getAttribute('role'),
+      noOverflow:document.documentElement.scrollWidth === innerWidth};
+  })()`);
+  assert.equal(result.height, 52);
+  assert.equal(result.headerGap, 0);
+  assert.equal(result.bodyGap, 0);
+  assert.equal(result.fixed, true);
+  assert.equal(result.buttonInside, true);
+  assert.equal(result.noOverflow, true);
+  assert.equal(result.buttonWidth, 92);
+  assert.equal(result.buttonHeight, 32);
+  assert.equal(result.iconWidth, 18);
+  assert.equal(result.iconHeight, 18);
+  assert.equal(result.iconLoaded, true);
+  assert.equal(result.alert, "alert");
+  return result;
+}
+
+async function verifyInitialRecords(window: BrowserWindow, oldDay: string) {
   await selectPage(window, "記録");
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     const end = Date.now() + 3000; const timer = setInterval(() => {
@@ -219,18 +304,14 @@ export async function runStorageSmoke({
     Object.keys(window.coach).sort().join(',') === 'cancelDelete,command,deleteCounts,getLearning,getRecordSummary,getRecords,getSnapshot,requestDelete,setLearningState,subscribe,windowCommand'`),
     true,
   );
-  await observer.stop();
-  coach.stop();
-  const eightGeneration = await observer.start();
-  coach.begin(eightGeneration);
+}
+
+function retainedOperationFixtures(
+  sample: WindowSmokeSample,
+): RetainedOperationFixture[] {
   const monitor = sample.evidence.result.monitor!;
   const endMonitor = { ...monitor, x: monitor.x + monitor.width };
-  const entries: {
-    operation: import("../shared/coach").OperationId;
-    mouse: string;
-    key: string;
-    evidence: import("../shared/coach").Evidence;
-  }[] = [
+  return [
     {
       operation: "W04",
       mouse: "min-button",
@@ -262,6 +343,21 @@ export async function runStorageSmoke({
         },
       },
     },
+    ...taskbarAndSwitchFixtures(monitor),
+  ];
+}
+
+type RetainedOperationFixture = {
+  operation: OperationId;
+  mouse: string;
+  key: string;
+  evidence: Evidence;
+};
+
+function taskbarAndSwitchFixtures(
+  monitor: NonNullable<WindowSmokeSample["evidence"]["result"]["monitor"]>,
+): RetainedOperationFixture[] {
+  return [
     {
       operation: "W12",
       mouse: "taskbar-click",
@@ -293,10 +389,25 @@ export async function runStorageSmoke({
       },
     },
   ];
+}
+
+async function verifyRetainedOperations({
+  coach,
+  observer,
+  window,
+  repository,
+  today,
+  sample,
+}: StorageSmokeFixture) {
+  await observer.stop();
+  coach.stop();
+  const eightGeneration = await observer.start();
+  coach.begin(eightGeneration);
+  const entries = retainedOperationFixtures(sample);
   let sequence = 100;
   for (const entry of entries) {
     for (const origin of ["mouse", "key"] as const) {
-      const value: import("../shared/coach").CandidateV2 = {
+      const value: CandidateV2 = {
         type: "candidate",
         protocolVersion: 2,
         generation: eightGeneration,
@@ -331,6 +442,16 @@ export async function runStorageSmoke({
     );
   }
   await selectPage(window, "記録");
+}
+
+async function verifyPlacement({
+  coach,
+  observer,
+  window,
+  repository,
+  today,
+  sample,
+}: StorageSmokeFixture) {
   // Isolated placement transport -> strict Main parse -> SQLite -> actual renderer/IPC.
   await observer.stop();
   coach.stop();
@@ -342,7 +463,7 @@ export async function runStorageSmoke({
   ] as const) {
     for (const [index, origin] of ["mouse", "key"].entries()) {
       const id = 1000 + offset + index;
-      const value: import("../shared/coach").CandidateV2 = {
+      const value: CandidateV2 = {
         type: "candidate",
         protocolVersion: 2,
         generation: placementGeneration,
@@ -382,10 +503,17 @@ export async function runStorageSmoke({
     );
     await selectPage(window, "記録");
   }
+  return placementGeneration;
+}
+
+async function verifyCloseRecords(
+  { coach, observer, window, repository, today, sample }: StorageSmokeFixture,
+  placementGeneration: number,
+) {
   // W11's typed production evidence reaches both real pages through Main/IPC/SQLite.
   for (const [index, origin] of ["mouse", "key"].entries()) {
     const id = 1100 + index;
-    const value: import("../shared/coach").CandidateV2 = {
+    const value: CandidateV2 = {
       type: "candidate",
       protocolVersion: 2,
       generation: placementGeneration,
@@ -425,6 +553,14 @@ export async function runStorageSmoke({
     `document.querySelector('[data-learning-operation="W11"] select')?.value === 'learning'`,
   );
   await selectPage(window, "記録");
+}
+
+async function verifyQueryRecovery({
+  coach,
+  window,
+  repository,
+  today,
+}: StorageSmokeFixture) {
   const query = repository.query.bind(repository);
   let failQuery = true;
   repository.query = async (from, to) => {
@@ -465,6 +601,14 @@ export async function runStorageSmoke({
   );
   await window.webContents.executeJavaScript(`window.coach.command('start')`);
   repository.query = query;
+}
+
+async function verifyMaskedQueryRecovery({
+  coach,
+  window,
+  repository,
+}: StorageSmokeFixture) {
+  const query = repository.query.bind(repository);
   coach.fault("fixture independent observer fault");
   repository.query = async () => {
     throw new Error("fixture concurrent read failure");
@@ -494,49 +638,33 @@ export async function runStorageSmoke({
     "masked-read-recovery-rows",
   );
   await window.webContents.executeJavaScript(`window.coach.command('start')`);
-  await verifyPendingExit?.();
-  await verifyNotifications?.(sample);
+}
+
+async function verifyCompoundRecords({
+  coach,
+  observer,
+  window,
+  repository,
+  today,
+}: StorageSmokeFixture) {
   await observer.stop();
   coach.stop();
   const compoundGeneration = await observer.start();
   coach.begin(compoundGeneration);
-  for (const [index, terminal] of ["maximized", "right-bottom"].entries()) {
+  for (const [index, terminal] of (
+    ["maximized", "right-bottom"] as const
+  ).entries()) {
     const operation = terminal === "maximized" ? "W03" : "W07";
-    const before: import("../shared/coach").Counts[string] = (
-      await repository.query(today, today)
-    ).counts[today];
+    const before: Counts[string] = (await repository.query(today, today))
+      .counts[today];
     const id = 1200 + index;
-    const value: import("../shared/coach").CandidateV2 = {
-      type: "candidate",
-      protocolVersion: 2,
-      generation: compoundGeneration,
-      sequence: id,
-      transaction: id,
-      date: today,
-      origin: "mouse",
-      route: "compound-caption-drag",
-      injected: false,
-      conflicted: false,
-      evidence: {
-        kind: "compound-drag",
-        profile: "compound-drag-v1",
-        terminal: terminal as "maximized" | "right-bottom",
-        targetMatched: true,
-        released: true,
-        layoutStable: true,
-        terminalEquivalent: true,
-        inputAgeMs: 100,
-        fromMonitor: { x: -1920, y: 0, width: 1920, height: 1080 },
-        toMonitor: { x: 0, y: 0, width: 1920, height: 1080 },
-        moveDirection: "right",
-      },
-    };
+    const value = compoundDragSample(compoundGeneration, id, today, terminal);
     await observer.inject(value);
     await observer.inject(value);
     await coach.idle();
-    const saved: import("../shared/coach").Counts[string] = (
-      await repository.query(today, today)
-    ).counts[today];
+    const saved: Counts[string] = (await repository.query(today, today)).counts[
+      today
+    ];
     for (const id of ["W02", operation] as const) {
       const expected: number = (before[id]?.mouse ?? 0) + 1;
       assert.equal(saved[id]?.mouse, expected);
@@ -553,6 +681,46 @@ export async function runStorageSmoke({
       );
     }
   }
+}
+
+function compoundDragSample(
+  compoundGeneration: number,
+  id: number,
+  today: string,
+  terminal: "maximized" | "right-bottom",
+): CandidateV2 {
+  return {
+    type: "candidate",
+    protocolVersion: 2,
+    generation: compoundGeneration,
+    sequence: id,
+    transaction: id,
+    date: today,
+    origin: "mouse",
+    route: "compound-caption-drag",
+    injected: false,
+    conflicted: false,
+    evidence: {
+      kind: "compound-drag",
+      profile: "compound-drag-v1",
+      terminal,
+      targetMatched: true,
+      released: true,
+      layoutStable: true,
+      terminalEquivalent: true,
+      inputAgeMs: 100,
+      fromMonitor: { x: -1920, y: 0, width: 1920, height: 1080 },
+      toMonitor: { x: 0, y: 0, width: 1920, height: 1080 },
+      moveDirection: "right",
+    },
+  };
+}
+
+async function verifyReopenedStorage(
+  { coach, observer, repository, today }: StorageSmokeFixture,
+  workerPath: string,
+  oldDay: string,
+) {
   await observer.stop();
   coach.stop();
   powerMonitor.emit("suspend");
@@ -584,29 +752,4 @@ export async function runStorageSmoke({
   } finally {
     await reopened.close();
   }
-  return {
-    fixtureOnly: true,
-    sqliteWorker: true,
-    renderer: true,
-    mouse: verifyNotifications ? 5 : 2,
-    key: 1,
-    sevenDayRenderer: true,
-    retained120Days: true,
-    standardToastRequests: verifyNotifications ? 5 : 2,
-    compoundRecords: true,
-    osToastDisplayVerified: false,
-    reopened: true,
-    boundedIpc: true,
-    eightOperationRecords: true,
-    placementRecords: true,
-    summaryQueryRecovered: true,
-    stoppedSuspendPreserved: true,
-    learningStateFailureRecovered: true,
-    saveErrorWidths: [800, 920, 1120, 1360],
-    pendingStartBlocked: true,
-    pendingExitRecovered: !!verifyPendingExit,
-    electron: process.versions.electron,
-    node: process.versions.node,
-    naturalInputVerified: false,
-  };
 }

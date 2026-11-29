@@ -9,23 +9,16 @@ import {
 import { candidateV2 } from "./observer-candidate.ts";
 import { protocolId, record } from "./observer-fields.ts";
 import { parseObserverMessage } from "./observer-json.ts";
+import { ObserverLineBuffer } from "./observer-line-buffer.ts";
+import { ObserverRequests } from "./observer-requests.ts";
 
 export { candidateV2 } from "./observer-candidate.ts";
 export { parseObserverMessage } from "./observer-json.ts";
-
-const responseTypes: Record<string, string> = {
-  start: "started",
-  stop: "stopped",
-  shutdown: "stopped",
-  fixtureCandidate: "injected",
-  fixtureFocus: "focus",
-};
 
 export class ObserverClient {
   private child: ChildProcessWithoutNullStreams | null = null;
   private processes = new Map<ChildProcessWithoutNullStreams, Promise<void>>();
   private generation = 0;
-  private requestId = 0;
   private fixture: boolean;
   private onCandidate: (candidate: ObserverCandidate) => void;
   private onFault: () => void;
@@ -38,15 +31,7 @@ export class ObserverClient {
   private active = false;
   private closing = false;
   private arrangedAvailable = false;
-  private pending = new Map<
-    number,
-    {
-      type: string;
-      resolve(value: Record<string, unknown>): void;
-      reject(error: Error): void;
-      timer: NodeJS.Timeout;
-    }
-  >();
+  private requests = new ObserverRequests();
 
   constructor(
     onCandidate: (candidate: ObserverCandidate) => void,
@@ -130,24 +115,18 @@ export class ObserverClient {
   }
 
   private listenForLines(child: ChildProcessWithoutNullStreams): void {
-    let buffered = "";
+    const lines = new ObserverLineBuffer();
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (text: string) => {
       if (this.child !== child) return;
-      const parts = text.split("\n");
-      for (let index = 0; index < parts.length; index++) {
-        const part = parts[index];
-        if (buffered.length + part.length > 16384) {
-          buffered = "";
-          this.failed();
-          return;
-        }
-        buffered += part;
-        if (index === parts.length - 1) return;
-        this.receive(buffered.replace(/\r$/, ""));
-        buffered = "";
-        if (this.child !== child) return;
-      }
+      lines.feed(
+        text,
+        (line) => {
+          this.receive(line);
+          return this.child === child;
+        },
+        () => this.failed(),
+      );
     });
   }
 
@@ -233,29 +212,7 @@ export class ObserverClient {
   ): Promise<Record<string, unknown>> {
     if (!this.child || this.child.stdin.destroyed)
       return Promise.reject(new Error("helper-unavailable"));
-    const requestId = ++this.requestId;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(requestId);
-        reject(new Error("helper-request-timeout"));
-      }, 2500);
-      this.pending.set(requestId, {
-        type: responseTypes[command],
-        resolve,
-        reject,
-        timer,
-      });
-      this.child!.stdin.write(
-        JSON.stringify({ command, requestId, ...extra }) + "\n",
-        (error) => {
-          if (error) {
-            clearTimeout(timer);
-            this.pending.delete(requestId);
-            reject(error);
-          }
-        },
-      );
-    });
+    return this.requests.send(this.child.stdin, command, extra);
   }
 
   private receive(line: string): void {
@@ -297,21 +254,8 @@ export class ObserverClient {
   }
 
   private receiveResponse(message: Record<string, unknown>): void {
-    this.settleRequest(message);
+    this.requests.settle(message);
     if (message.type === "fault") this.failed();
-  }
-
-  private settleRequest(message: Record<string, unknown>): void {
-    const { requestId } = message;
-    if (typeof requestId !== "number") return;
-    const pending = this.pending.get(requestId);
-    if (!pending) return;
-    if (message.type !== "fault" && message.type !== pending.type)
-      throw new Error("response-type");
-    clearTimeout(pending.timer);
-    this.pending.delete(requestId);
-    if (message.type === "fault") pending.reject(new Error("helper-fault"));
-    else pending.resolve(message);
   }
 
   private failed(): void {
@@ -324,11 +268,7 @@ export class ObserverClient {
       this.ready.reject(new Error("helper-failed"));
       this.ready = null;
     }
-    for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error("helper-failed"));
-    }
-    this.pending.clear();
+    this.requests.rejectAll();
     if (child && !this.closing) this.onFault();
   }
 }

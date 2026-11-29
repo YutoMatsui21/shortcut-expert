@@ -335,18 +335,7 @@ test("one writer; stale epochs and sessions; constant checkpoint; ACK loss retry
       () => store.commit({ ...batch, epoch: 2, sequence: 3 }),
       /STALE_SESSION/,
     );
-    const metaDb = new DatabaseSync(
-      join(h.root, "records-v1", "records.sqlite"),
-      { readOnly: true },
-    );
-    try {
-      assert.equal(
-        metaDb.prepare("SELECT count(*) AS n FROM meta").get()!.n,
-        1,
-      );
-    } finally {
-      metaDb.close();
-    }
+    assertSingleDurableCheckpoint(h.root);
   } finally {
     store.close();
   }
@@ -388,6 +377,17 @@ test("delete drains an in-flight durable write, discards queued old candidates a
     await reopened.close();
   }
 });
+
+function assertSingleDurableCheckpoint(root: string): void {
+  const metaDb = new DatabaseSync(join(root, "records-v1", "records.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    assert.equal(metaDb.prepare("SELECT count(*) AS n FROM meta").get()!.n, 1);
+  } finally {
+    metaDb.close();
+  }
+}
 
 test("retry completes confirmed deletion after an earlier pending record write keeps failing", async (t) => {
   const h = await fixture(t),

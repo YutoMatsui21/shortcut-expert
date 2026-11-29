@@ -123,7 +123,9 @@ internal sealed partial class CandidateTracker
         }
         foreach (var drag in gestures.Drags.Values)
             drag.Probe?.Sample(point, flags);
-        if (MouseStateTarget is not null && (injected || MovedBeforeClickRelease(point)))
+        if (MouseStateTarget is null)
+            return;
+        if (injected || MovedBeforeClickRelease(point))
             CancelMouseState();
     }
 
@@ -296,23 +298,43 @@ internal sealed partial class CandidateTracker
         Point point,
         MonitorBounds? monitor,
         MonitorBounds? work,
-        uint flags,
-        Point? physicalBefore = null,
-        Point? physicalAfter = null,
-        long? releasedAt = null
-    )
+        uint flags
+    ) => MouseReleased(new PointerRelease(point, flags) { Monitor = monitor, Work = work });
+
+    internal void MouseReleased(MouseReleaseEvent release) =>
+        MouseReleased(
+            new PointerRelease(release.Point, release.Flags)
+            {
+                Monitor = release.Monitor,
+                Work = release.Work,
+                Physical = (release.PhysicalBefore, release.PhysicalAfter),
+                At = release.At,
+            }
+        );
+
+    internal void MouseReleased(PointerRelease release)
     {
-        if (IsInjectedMouse(flags))
+        if (IsInjectedMouse(release.Flags))
         {
             ClearInput();
             return;
         }
         gestures.Press = null;
-        MouseMoved(point, flags);
+        MouseMoved(release.Point, release.Flags);
         clickReleased = true;
         if (gestures.Current?.Source == "caption")
-            gestures.AwaitResult(gestures.Current, releasedAt);
-        if (!HasDrag || monitor is null || work is null)
+            gestures.AwaitResult(gestures.Current, release.At);
+        RecordDragRelease(release);
+    }
+
+    private void RecordDragRelease(PointerRelease release)
+    {
+        if (!HasDrag)
+        {
+            gestures.Release = null;
+            return;
+        }
+        if (release.Monitor is not { } monitor || release.Work is not { } work)
         {
             gestures.Release = null;
             return;
@@ -320,8 +342,15 @@ internal sealed partial class CandidateTracker
         if (Diagnostic is { } diagnostic)
             gestures
                 .Drags.Values.First()
-                .Probe?.Record(point, monitor, work, physicalBefore, physicalAfter, diagnostic);
-        gestures.Release = HasDrag ? (monitor, work, point) : null;
+                .Probe?.Record(
+                    release.Point,
+                    monitor,
+                    work,
+                    release.Physical.Before,
+                    release.Physical.After,
+                    diagnostic
+                );
+        gestures.Release = HasDrag ? (monitor, work, release.Point) : null;
     }
 
     internal static bool IsModifier(uint key) =>
@@ -435,7 +464,10 @@ internal sealed partial class CandidateTracker
         gestures.Release = null;
         bool conflict = MouseInputConflict(input.At);
         bool injected = (input.Flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
-        string? route = KeyRoute(input.Key, input.Win, input.Shift, input.Alt, input.Modified);
+        string? route = new KeyChord(
+            input.Key,
+            (input.Win, input.Shift, input.Alt, input.Modified)
+        ).ResolveRoute();
         var keyPress = new KeySequenceInput(input.Key, injected, route);
         ObserveKeyEpoch(keyPress);
         TrackMaximizeModifiers(keyPress);
@@ -599,21 +631,6 @@ internal sealed partial class CandidateTracker
         && !conflict
         && !gestures.Moving.Contains(input.Target)
         && !Placement.Cancelled;
-
-    internal static string? KeyRoute(uint key, bool win, bool shift, bool alt, bool other) =>
-        other
-            ? null
-            : (key, win, shift, alt) switch
-            {
-                (VK_UP, true, false, false) => "win-up",
-                (VK_DOWN, true, false, false) => "win-down",
-                (VK_LEFT, true, false, false) => "win-left",
-                (VK_RIGHT, true, false, false) => "win-right",
-                (VK_LEFT, true, true, false) => "win-shift-left",
-                (VK_RIGHT, true, true, false) => "win-shift-right",
-                (VK_F4, false, false, true) => "alt-f4",
-                _ => null,
-            };
 
     internal static string State(uint show) =>
         show switch

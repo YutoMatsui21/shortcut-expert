@@ -109,13 +109,13 @@ export class DurableCoach {
     }
     this.stop();
   }
+  private canBeginObservation(): boolean {
+    if (this.observerError) return false;
+    if (this.data.settings.recordingEnabled === false) return false;
+    return this.canSaveRecords();
+  }
   begin(generation: number): void {
-    if (
-      !this.canSaveRecords() ||
-      this.data.settings.recordingEnabled === false ||
-      this.observerError
-    )
-      return;
+    if (!this.canBeginObservation()) return;
     this.generation = generation;
     this.candidateOrder.reset();
     this.observing = true;
@@ -255,19 +255,23 @@ export class DurableCoach {
         await this.deps.repository.reconnect();
       if (this.pending) await this.persist(this.pending);
       if (this.pendingSettings) await this.settings(this.pendingSettings);
-      if (this.needsStorageReload()) {
-        try {
-          this.applyLoaded(await this.deps.repository.load(this.deps.date()));
-        } catch {
-          this.failLoad();
-        }
-      }
-      const reset = this.deleting ? this.prepareReset() : null;
-      if (reset) await this.persist(reset);
-      const coverage = this.loaded ? this.prepareCoverage() : null;
-      if (coverage) await this.persist(coverage);
+      if (this.needsStorageReload()) await this.reloadAfterStorageFault();
+      await this.persistRecoveredCoverage();
       this.publish();
     });
+  }
+  private async reloadAfterStorageFault(): Promise<void> {
+    try {
+      this.applyLoaded(await this.deps.repository.load(this.deps.date()));
+    } catch {
+      this.failLoad();
+    }
+  }
+  private async persistRecoveredCoverage(): Promise<void> {
+    const reset = this.deleting ? this.prepareReset() : null;
+    if (reset) await this.persist(reset);
+    const coverage = this.loaded ? this.prepareCoverage() : null;
+    if (coverage) await this.persist(coverage);
   }
   private async settings(value: Settings, publish = true): Promise<void> {
     const notify = publish || this.pendingSettings !== null;
