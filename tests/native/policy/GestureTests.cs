@@ -28,7 +28,7 @@ internal static partial class Program
                 tracker.Key(11, normal, VK_LWIN, true, false, 20, 0);
                 tracker.Key(11, normal, VK_UP, true, false, 30, 0);
                 var key = tracker.Gestures.Current!;
-                tracker.MouseReleased(default, null, null, 0, releasedAt: 40);
+                tracker.MouseReleased(new PointerRelease(default, 0) { At = 40 });
                 Equal(GestureManager.Phase.Observing, key.State);
             }
         );
@@ -156,7 +156,7 @@ internal static partial class Program
                 Equal(10L, click.Start.At);
                 Equal(normal, click.Start.State);
                 Equal("caption", click.Source);
-                tracker.MouseReleased(default, null, null, 0, releasedAt: 20);
+                tracker.MouseReleased(new PointerRelease(default, 0) { At = 20 });
                 Equal(GestureManager.Phase.AwaitingResult, click.State);
                 Equal<long?>(20, click.ReleasedAt);
                 Complete(tracker, at: 35);
@@ -184,7 +184,7 @@ internal static partial class Program
                     tracker.Complete(11, normal, normal, 30, 11, "2026-11-11", null)
                 );
                 Equal(GestureManager.Phase.Observing, drag.State);
-                tracker.MouseReleased(default, null, null, 0, releasedAt: 50);
+                tracker.MouseReleased(new PointerRelease(default, 0) { At = 50 });
                 Equal(GestureManager.Phase.AwaitingResult, drag.State);
                 // A rejected operation still terminates this input; no later END can revive it.
                 Equal<object?>(null, tracker.FinishMove(11, normal, 60, 11, "2026-11-11"));
@@ -206,11 +206,12 @@ internal static partial class Program
                 var gesture = tracker.Gestures.Current!;
                 tracker.MoveStart(11, 20);
                 tracker.MouseReleased(
-                    new Point { X = 500, Y = 0 },
-                    start.Monitor,
-                    start.Work,
-                    0,
-                    releasedAt: 100
+                    new PointerRelease(new Point { X = 500, Y = 0 }, 0)
+                    {
+                        Monitor = start.Monitor,
+                        Work = start.Work,
+                        At = 100,
+                    }
                 );
                 var end = start with { Show = SW_SHOWMAXIMIZED };
                 Equal(true, tracker.FinishMove(11, end, 110, 11, "2026-11-11") is WindowCandidate);

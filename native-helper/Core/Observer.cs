@@ -113,7 +113,7 @@ internal sealed class Observer : IDisposable
         mouseCallback = OnMouse;
         keyCallback = OnKey;
         eventCallback = (_, kind, window, obj, child, thread, time) =>
-            OnEvent(new(kind, window, obj, child, thread, time));
+            OnEvent(new(kind, window, (obj, child), (thread, time)));
         maximizeTimer.Tick += (_, _) => PollMaximize();
     }
 
@@ -556,7 +556,7 @@ internal sealed class Observer : IDisposable
         );
         if (
             pressForeground != target
-            && ConsumeInactiveCaptionPress(target, before, hit, mouse, pressForeground)
+            && ConsumeInactiveCaptionPress(new(target, before, hit), mouse, pressForeground)
         )
             return false;
         DispatchMousePress(target, before, hit, mouse);
@@ -582,18 +582,18 @@ internal sealed class Observer : IDisposable
         return before;
     }
 
+    private readonly record struct CaptionPressTarget(nint Window, WindowState State, int Hit);
+
     private bool ConsumeInactiveCaptionPress(
-        nint target,
-        WindowState before,
-        int hit,
+        CaptionPressTarget target,
         MouseData mouse,
         nint pressForeground
     )
     {
-        ReportInactiveCaptionPress(before, hit);
-        if (hit is not (HTMINBUTTON or HTMAXBUTTON or 1 or 0 or -1))
+        ReportInactiveCaptionPress(target.State, target.Hit);
+        if (target.Hit is not (HTMINBUTTON or HTMAXBUTTON or 1 or 0 or -1))
             return false;
-        if (!TryStartCaptionPress(target, before, hit, mouse, pressForeground))
+        if (!TryStartCaptionPress(target, mouse, pressForeground))
             return false;
         BeginCaptionResults();
         windowDiagnostic?.Invoke(WindowDiagnosticReason.CaptionStartAccepted);
@@ -620,16 +620,14 @@ internal sealed class Observer : IDisposable
     }
 
     private bool TryStartCaptionPress(
-        nint target,
-        WindowState before,
-        int hit,
+        CaptionPressTarget target,
         MouseData mouse,
         nint pressForeground
     ) =>
         captionClick.Start(
-            target,
-            before,
-            hit,
+            target.Window,
+            target.State,
+            target.Hit,
             mouse.Point,
             clock.ElapsedMilliseconds,
             mouse.Time,
@@ -637,8 +635,8 @@ internal sealed class Observer : IDisposable
             InactiveCaptionPolicy.EligiblePress(
                 switching.CaptionPressReady,
                 WindowSwitchObserver.Read(pressForeground, requireCaption: false),
-                WindowSwitchObserver.Read(target, requireCaption: false),
-                before.Process
+                WindowSwitchObserver.Read(target.Window, requireCaption: false),
+                target.State.Process
             ),
             (mouse.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) == 0,
             CaptionModifiers()
@@ -750,7 +748,7 @@ internal sealed class Observer : IDisposable
         bool shift = GetAsyncKeyState(VK_SHIFT) < 0,
             alt = GetAsyncKeyState(VK_MENU) < 0;
         bool modifiers = GetAsyncKeyState(VK_CONTROL) < 0;
-        string? route = CandidateTracker.KeyRoute(key.Key, win, shift, alt, modifiers);
+        string? route = new KeyChord(key.Key, (win, shift, alt, modifiers)).ResolveRoute();
         WindowState? before = ReadKeyPressTarget(target, route);
         router.Dispatch(
             new KeyPressEvent(
@@ -848,13 +846,12 @@ internal sealed class Observer : IDisposable
     private readonly record struct WindowEvent(
         uint Kind,
         nint Window,
-        int ObjectId,
-        int ChildId,
-        uint Thread,
-        uint Time
+        (int Id, int Child) Object,
+        (uint Thread, uint Time) Source
     )
     {
-        internal bool IsWindow => ObjectId == OBJID_WINDOW && ChildId == CHILDID_SELF;
+        internal bool IsWindow => Object is (OBJID_WINDOW, CHILDID_SELF);
+        internal uint Time => Source.Time;
     }
 
     private void OnEvent(WindowEvent notification)
@@ -863,10 +860,11 @@ internal sealed class Observer : IDisposable
             return;
         try
         {
-            var (kind, window, obj, child, thread, time) = notification;
-            var foreground = ObserveForeground(kind, window, time);
+            var (kind, window, obj, source) = notification;
+            var time = source.Time;
+            var foreground = ObserveForeground(notification);
             UpdateCaptionFromEvent(notification);
-            closing.Event(kind, window, obj, child, thread, time);
+            closing.Event(kind, window, obj.Id, obj.Child, source.Thread, time);
             if (foreground is not null)
             {
                 router.Dispatch(foreground);
@@ -911,7 +909,7 @@ internal sealed class Observer : IDisposable
         || (
             notification.Kind == EVENT_OBJECT_DESTROY
             && notification.Window == captionClick.Target
-            && notification.ObjectId == OBJID_WINDOW
+            && notification.Object.Id == OBJID_WINDOW
         );
 
     private void ObserveWindowEvent(WindowEvent notification)
@@ -968,7 +966,7 @@ internal sealed class Observer : IDisposable
 
     private void ObserveWindowState(WindowEvent notification)
     {
-        var (kind, window, _, _, _, time) = notification;
+        var (kind, window, _, _) = notification;
         if (!notification.IsWindow && !CarriesWindowState(kind))
             return;
         states.TryGetValue(window, out WindowState? previous);
@@ -981,7 +979,7 @@ internal sealed class Observer : IDisposable
         states[window] = after;
         if (captionClick.Target == window)
             return;
-        DispatchMinimizeStart(kind, window, after.Process, time);
+        DispatchMinimizeStart(notification, after);
         router.Dispatch(
             new StateObservedEvent(
                 epoch,
@@ -1010,14 +1008,14 @@ internal sealed class Observer : IDisposable
                 or EVENT_SYSTEM_MINIMIZEEND
             );
 
-    private ForegroundObservedEvent? ObserveForeground(uint kind, nint window, uint time) =>
-        kind == EVENT_SYSTEM_FOREGROUND
+    private ForegroundObservedEvent? ObserveForeground(WindowEvent notification) =>
+        notification.Kind == EVENT_SYSTEM_FOREGROUND
             ? new(
                 epoch,
-                window,
+                notification.Window,
                 clock.ElapsedMilliseconds,
-                time,
-                ReadDisplacedMinimizedWindow(window)
+                notification.Time,
+                ReadDisplacedMinimizedWindow(notification.Window)
             )
             : null;
 
@@ -1034,11 +1032,17 @@ internal sealed class Observer : IDisposable
             : null;
     }
 
-    private void DispatchMinimizeStart(uint kind, nint window, uint process, uint time)
+    private void DispatchMinimizeStart(WindowEvent notification, WindowState state)
     {
-        if (kind == EVENT_SYSTEM_MINIMIZESTART)
+        if (notification.Kind == EVENT_SYSTEM_MINIMIZESTART)
             router.Dispatch(
-                new MinimizeStartedEvent(epoch, window, clock.ElapsedMilliseconds, process, time)
+                new MinimizeStartedEvent(
+                    epoch,
+                    notification.Window,
+                    clock.ElapsedMilliseconds,
+                    state.Process,
+                    notification.Time
+                )
             );
     }
 

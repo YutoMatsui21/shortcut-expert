@@ -33,6 +33,28 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
     sender: notice,
     senderFrame: notice.mainFrame,
   } as Electron.IpcMainInvokeEvent;
+  const requests = requestMocks();
+  const window = Object.assign(new EventEmitter(), {
+    webContents: contents,
+  }) as Electron.BrowserWindow;
+  registerCoachIpc(() => window, requests);
+  assert.equal(handlers.has("coach:get-notice"), false);
+  assert.equal(handlers.has("coach:set-muted"), false);
+  assert.equal(handlers.size, 10);
+  await verifySenderBoundaries(event, noticeEvent);
+  await verifyDeletionConfirmation(window, event, noticeEvent, requests);
+  verifyCommandArguments(event, requests);
+  await verifyRecordArguments(event, requests);
+  await verifyLearningAndStartupCommands(event, requests);
+});
+
+const invoke = (
+  channel: string,
+  from: Electron.IpcMainInvokeEvent,
+  ...args: unknown[]
+) => handlers.get(channel)!(from, ...args);
+
+function requestMocks() {
   const snapshot: Snapshot = {
     counts: {},
     settings: { muted: [], opened: true },
@@ -41,7 +63,7 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
     error: null,
     pendingSave: false,
   };
-  const requests = {
+  return {
     getRecordSummary: mock.fn(async () => ({
       query: {
         period: 7 as const,
@@ -95,32 +117,32 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
     ),
     deleteCounts: mock.fn(async () => snapshot),
   };
-  const window = Object.assign(new EventEmitter(), {
-    webContents: contents,
-  }) as Electron.BrowserWindow;
-  registerCoachIpc(() => window, requests);
-  assert.equal(handlers.has("coach:get-notice"), false);
-  assert.equal(handlers.has("coach:set-muted"), false);
-  assert.equal(handlers.size, 10);
-  const invoke = (
-    channel: string,
-    from: Electron.IpcMainInvokeEvent,
-    ...args: unknown[]
-  ) => handlers.get(channel)!(from, ...args);
+}
+
+function validCommandArgs(channel: string): unknown[] {
+  switch (channel) {
+    case "coach:set-learning-state":
+      return ["W04", "mastered"];
+    case "coach:window":
+      return ["hide"];
+    case "coach:command":
+      return ["stop"];
+    case "coach:get-records":
+      return ["2026-10-01", "2026-10-19"];
+    default:
+      return [];
+  }
+}
+
+async function verifySenderBoundaries(
+  event: Electron.IpcMainInvokeEvent,
+  noticeEvent: Electron.IpcMainInvokeEvent,
+) {
   for (const channel of handlers.keys()) {
     if (channel === "coach:delete" || channel === "coach:cancel-delete")
       continue;
     const sender = event;
-    const args =
-      channel === "coach:set-learning-state"
-        ? ["W04", "mastered"]
-        : channel === "coach:window"
-          ? ["hide"]
-          : channel === "coach:command"
-            ? ["stop"]
-            : channel === "coach:get-records"
-              ? ["2026-10-01", "2026-10-19"]
-              : [];
+    const args = validCommandArgs(channel);
     assert.throws(
       () =>
         invoke(
@@ -136,6 +158,14 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
     );
     await invoke(channel, sender, ...args);
   }
+}
+
+async function verifyDeletionConfirmation(
+  window: Electron.BrowserWindow,
+  event: Electron.IpcMainInvokeEvent,
+  noticeEvent: Electron.IpcMainInvokeEvent,
+  requests: ReturnType<typeof requestMocks>,
+) {
   for (const channel of ["coach:delete", "coach:cancel-delete"]) {
     for (const invalid of [undefined, null, {}, true, "", "fake"])
       assert.throws(() => invoke(channel, event, invalid), /confirmation/);
@@ -164,6 +194,12 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
   const hidden = await invoke("coach:request-delete", event);
   window.emit("hide");
   assert.throws(() => invoke("coach:delete", event, hidden), /confirmation/);
+}
+
+function verifyCommandArguments(
+  event: Electron.IpcMainInvokeEvent,
+  requests: ReturnType<typeof requestMocks>,
+) {
   for (const value of [null, {}, "unknown", 1])
     assert.throws(
       () => invoke("coach:command", event, value),
@@ -177,6 +213,12 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
   assert.equal(requests.windowCommand.mock.callCount(), 1);
   assert.equal(requests.getLearning.mock.callCount(), 1);
   assert.equal(requests.getRecordSummary.mock.callCount(), 1);
+}
+
+async function verifyRecordArguments(
+  event: Electron.IpcMainInvokeEvent,
+  requests: ReturnType<typeof requestMocks>,
+) {
   for (const value of [
     null,
     [],
@@ -211,6 +253,12 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
       /Invalid range/,
     );
   }
+}
+
+async function verifyLearningAndStartupCommands(
+  event: Electron.IpcMainInvokeEvent,
+  requests: ReturnType<typeof requestMocks>,
+) {
   assert.equal(requests.command.mock.callCount(), 1);
   for (const args of [
     ["W09", "learning"],
@@ -237,4 +285,4 @@ test("正規の要求だけ実行し、別ウィンドウ・子frame・不正な
     requests.command.mock.calls.slice(-2).map((call) => call.arguments),
     [["enable-startup"], ["disable-startup"]],
   );
-});
+}

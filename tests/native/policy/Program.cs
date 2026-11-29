@@ -39,14 +39,13 @@ internal static partial class Program
         CandidateTracker tracker,
         long at = 135,
         nint foreground = 11,
-        WindowState? before = null,
-        WindowState? after = null
+        (WindowState Before, WindowState After)? states = null
     ) =>
         JsonSerializer.SerializeToElement(
             tracker.Complete(
                 11,
-                before ?? normal,
-                after ?? maximized,
+                states?.Before ?? normal,
+                states?.After ?? maximized,
                 at,
                 foreground,
                 "2026-10-11",
@@ -58,9 +57,7 @@ internal static partial class Program
         CandidateTracker tracker,
         int hit = HTMAXBUTTON,
         long at = 0,
-        uint flags = 0,
-        bool modifiers = false,
-        bool foreground = true
+        (uint Flags, bool Modifiers, bool Foreground)? context = null
     ) =>
         tracker.Mouse(
             11,
@@ -69,9 +66,9 @@ internal static partial class Program
             new Point { X = -100, Y = 20 },
             at,
             500,
-            flags,
-            modifiers,
-            foreground
+            context?.Flags ?? 0,
+            context?.Modifiers ?? false,
+            context?.Foreground ?? true
         );
 
     private static void CheckSessionAllocator()

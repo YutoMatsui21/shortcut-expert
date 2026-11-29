@@ -42,15 +42,7 @@ internal sealed class LegacyTrackerEventAdapter(
                 tracker.MouseMoved(e.Point, e.Flags);
                 break;
             case MouseReleaseEvent e:
-                tracker.MouseReleased(
-                    e.Point,
-                    e.Monitor,
-                    e.Work,
-                    e.Flags,
-                    e.PhysicalBefore,
-                    e.PhysicalAfter,
-                    e.At
-                );
+                tracker.MouseReleased(e);
                 break;
             case MousePressEvent e:
                 tracker.Mouse(e);

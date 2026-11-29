@@ -171,12 +171,12 @@ internal static partial class Program
                         tracker.MoveStart(11, 100);
                         tracker.MouseMoved(default, 0);
                         tracker.MouseReleased(
-                            new Point { X = distance, Y = 0 },
-                            monitor,
-                            work,
-                            0,
-                            default(Point),
-                            default(Point)
+                            new PointerRelease(new Point { X = distance, Y = 0 }, 0)
+                            {
+                                Monitor = monitor,
+                                Work = work,
+                                Physical = (default(Point), default(Point)),
+                            }
                         );
                         Equal(diagnostics, reasons.Contains(WindowDiagnosticReason.ReleaseSampled));
                         var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
