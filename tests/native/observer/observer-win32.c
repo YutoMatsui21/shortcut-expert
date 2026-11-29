@@ -30,6 +30,7 @@ static int win_pressed, root_title_fails, child_reparents;
 static int thread_lookup_fails;
 static int snap_style;
 static Point cursor = { 10, 10 };
+static int cursor_reads;
 static InputHook mouse_hook, key_hook;
 static EventHook event_hook;
 static unsigned tick;
@@ -55,7 +56,11 @@ EXPORT void FixtureState(unsigned window_state, int win) {
     win_pressed = win;
 }
 
-EXPORT void FixturePointer(int x, int y) { cursor = (Point){ x, y }; }
+EXPORT void FixturePointer(int x, int y) {
+    cursor = (Point){ x, y };
+    cursor_reads = 0;
+}
+EXPORT int FixturePointerReads(void) { return cursor_reads; }
 EXPORT void FixtureSnapStyle(int enabled) { snap_style = enabled; }
 EXPORT void FixtureThreadLookupFails(int fails) { thread_lookup_fails = fails; }
 
@@ -126,6 +131,7 @@ EXPORT uint32_t GetDoubleClickTime(void) { return 500; }
 EXPORT short GetAsyncKeyState(int key) { return key == 0x5b && win_pressed ? (short)0x8000 : 0; }
 
 EXPORT int GetPhysicalCursorPos(Point *point) {
+    ++cursor_reads;
     *point = cursor;
     return 1;
 }

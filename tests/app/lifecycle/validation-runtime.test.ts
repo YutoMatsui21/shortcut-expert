@@ -7,12 +7,16 @@ import type { runActivationSmoke } from "../../../src/main/activation-smoke.ts";
 import { startupMode } from "../../../src/main/startup-mode.ts";
 import type { runStorageSmoke } from "../../../src/main/storage-smoke.ts";
 import type { ValidationRuntime } from "../../../src/main/validation-runtime.ts";
-import { v2Fixture } from "../../support/fixtures.ts";
+import { deferred, v2Fixture } from "../../support/fixtures.ts";
 
 type Context = Parameters<ValidationRuntime["run"]>[0];
 type StorageSmoke = typeof runStorageSmoke;
 
-function storageContext(runtime: ValidationRuntime, deliver: boolean) {
+function storageContext(
+  runtime: ValidationRuntime,
+  deliver: boolean,
+  closeRepository = async () => {},
+) {
   const done: string[] = [];
   const injected: number[] = [];
   const state = {
@@ -23,6 +27,7 @@ function storageContext(runtime: ValidationRuntime, deliver: boolean) {
   const repository = {
     saveSettings: async () => {},
     close: async () => {
+      await closeRepository();
       done.push("repository");
     },
   };
@@ -58,7 +63,11 @@ function storageContext(runtime: ValidationRuntime, deliver: boolean) {
         assert.equal(candidate.generation, 2);
         injected.push(candidate.sequence);
         state.counts[localDate()]!.W03.mouse++;
-        if (deliver) deliverNotice(runtime, String(candidate.transaction));
+        deliverNotice(
+          runtime,
+          String(candidate.transaction),
+          deliver || candidate.sequence !== 3,
+        );
       },
       shutdown: async () => {
         done.push("observer");
@@ -75,10 +84,10 @@ function storageContext(runtime: ValidationRuntime, deliver: boolean) {
   return { context, done, injected, repository, state };
 }
 
-function deliverNotice(runtime: ValidationRuntime, id: string) {
+function deliverNotice(runtime: ValidationRuntime, id: string, shown: boolean) {
   runtime.notificationResult({ id, status: "requested" });
   runtime.notificationResult({ id, status: "api-returned" });
-  runtime.notificationResult({ id, status: "show-event" });
+  if (shown) runtime.notificationResult({ id, status: "show-event" });
 }
 
 function mockBundledImports(t: TestContext) {
@@ -137,8 +146,9 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
 async function assertStorageValidation(
   runtime: ValidationRuntime,
   deliver: boolean,
+  closeRepository?: () => Promise<void>,
 ) {
-  const fixture = storageContext(runtime, deliver);
+  const fixture = storageContext(runtime, deliver, closeRepository);
   await runtime.run(fixture.context);
   assert.deepEqual(fixture.injected, [1, 2, 3]);
   await fixture.repository.saveSettings();
@@ -153,6 +163,25 @@ async function assertStorageValidation(
   );
 }
 
+async function assertShutdownBeforeReport(
+  runtime: ValidationRuntime,
+  assertNoReport: () => void,
+) {
+  const closing = deferred<void>();
+  const release = deferred<void>();
+  const run = assertStorageValidation(runtime, true, async () => {
+    closing.resolve();
+    await release.promise;
+  });
+  try {
+    await Promise.race([closing.promise, run]);
+    assertNoReport();
+  } finally {
+    release.resolve();
+    await run;
+  }
+}
+
 test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
   const exits: number[] = [];
   const activation = mockSmokeRunners(t, exits);
@@ -161,10 +190,12 @@ test("fixture startup runs the selected validation and reports its result after 
   const successLog = t.mock.method(console, "log", () => {});
   const errorLog = t.mock.method(console, "error", () => {});
 
-  for (const deliver of [true, false]) {
-    const runtime = new ValidationRuntime(startupMode(["--storage-smoke"]));
-    await assertStorageValidation(runtime, deliver);
-  }
+  const storage = startupMode(["--storage-smoke"]);
+  await assertShutdownBeforeReport(new ValidationRuntime(storage), () => {
+    assert.deepEqual(exits, []);
+    assert.equal(successLog.mock.callCount(), 0);
+  });
+  await assertStorageValidation(new ValidationRuntime(storage), false);
 
   const activationMode = startupMode([
     "--coach-smoke",

@@ -8,6 +8,9 @@ internal static partial class Program
     private static partial void FixturePointer(int x, int y);
 
     [System.Runtime.InteropServices.LibraryImport(Library)]
+    private static partial int FixturePointerReads();
+
+    [System.Runtime.InteropServices.LibraryImport(Library)]
     private static partial void FixtureSnapStyle(int enabled);
 
     [System.Runtime.InteropServices.LibraryImport(Library)]
@@ -42,12 +45,7 @@ internal static partial class Program
         var settings = new SnapSettings(true, true);
         using var snap = new SnapInvocationObserver(sink, () => 1, () => clock, () => settings);
         snap.Start(3);
-        // An unavailable thread ID invalidates the target even if a PID was written.
-        FixtureThreadLookupFails(1);
-        PressWinZ(snap);
-        snap.Sample();
-        Equal(0, routes.Count);
-        FixtureThreadLookupFails(0);
+        RejectFailedSnapLookup(snap, routes);
 
         PressWinZ(snap);
         settings = new SnapSettings(false, false);
@@ -66,6 +64,22 @@ internal static partial class Program
         clock += 50;
         snap.Sample();
         Equal("win-z", routes.Single());
+    }
+
+    private static void RejectFailedSnapLookup(SnapInvocationObserver snap, List<string> routes)
+    {
+        // An unavailable thread ID invalidates the target even if a PID was written.
+        FixtureThreadLookupFails(1);
+        PressWinZ(snap);
+        FixtureThreadLookupFails(0);
+        snap.Sample();
+        Equal(0, routes.Count);
+
+        PressWinZ(snap);
+        FixtureThreadLookupFails(1);
+        snap.Sample();
+        FixtureThreadLookupFails(0);
+        Equal(0, routes.Count);
     }
 
     private static void SnapHoverEvidence()
@@ -110,18 +124,23 @@ internal static partial class Program
     {
         List<string> routes = [];
         long clock = 0;
-        var on = new SnapSettings(true, true);
-        var reads = 0;
         using var snap = new SnapInvocationObserver(
             RecordingSnapRoutes(routes),
             () => 1,
             () => clock,
-            () => ++reads % 2 == 0 ? on : new SnapSettings(true, null)
+            () => new SnapSettings(true, FixturePointerReads() == 0 ? true : null)
         );
+        FixturePointer(740, 10);
         snap.Start(3);
         snap.Mouse(MouseMove, 0);
-        FixturePointer(740, 10);
-        SampleDwell(snap, ref clock);
+        // The setting is enabled at the start of each poll. It becomes unknown
+        // while reading hover geometry, before any evidence may be emitted.
+        for (int sample = 0; sample < 6; sample++)
+        {
+            FixturePointer(740, 10);
+            snap.Sample();
+            clock += 100;
+        }
         Equal(0, routes.Count);
 
         FixtureTargets(Root, GetShellWindow(), GetShellWindow());
