@@ -12,6 +12,7 @@
       Link="OperationObservation.cs"
     />
     <Compile Include="../../../native-helper/Core/ObservedEvent.cs" Link="ObservedEvent.cs" />
+    <Compile Include="../../../native-helper/Core/SwitchFactsEvent.cs" Link="SwitchFactsEvent.cs" />
     <Compile
       Include="../../../native-helper/Core/CandidateTracker.InputFacts.cs"
       Link="CandidateTracker.InputFacts.cs"

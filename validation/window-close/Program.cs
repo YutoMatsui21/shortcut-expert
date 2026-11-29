@@ -32,7 +32,7 @@ internal sealed class Panel : Form
     private readonly string output;
     private Form? a,
         b;
-    private string trial = "";
+    private Trial trial = casesByIndex[0];
     private int request,
         generation,
         countdown,
@@ -48,21 +48,91 @@ internal sealed class Panel : Form
         done;
     private TaskCompletionSource? stopped;
     private Dictionary<string, int>? diagnostics;
-    private static readonly string[] caseIds =
+
+    private enum CloseBehavior
     {
-        "mouse-close",
-        "key-close",
-        "cancel",
-        "hide",
-        "other-destroy",
-        "program",
-        "delay-confirm",
-        "tab-close",
+        Proceed,
+        Confirm,
+        Hide,
+        CloseOther,
+        RemoveTab,
+    }
+
+    private enum FinishReason
+    {
+        Manual,
+        TrialTimeout,
+        SessionTimeout,
+    }
+
+    private enum HelperCommand
+    {
+        Start,
+        Stop,
+        Shutdown,
+    }
+
+    private sealed record Trial(
+        string Id,
+        string Instruction,
+        CloseBehavior Behavior = CloseBehavior.Proceed
+    );
+
+    private readonly record struct TrialStop(
+        FinishReason Reason,
+        bool Acknowledged,
+        bool Terminated
+    );
+
+    private static readonly Trial[] casesByIndex =
+    {
+        new("mouse-close", "4秒待つ → このAウィンドウの右上の通常の×をクリック → Aが閉じたらF8。"),
+        new(
+            "key-close",
+            "4秒待つ → このAウィンドウでAltを押しながらF4 → 両方離す → Aが閉じたらF8。"
+        ),
+        new(
+            "cancel",
+            "4秒待つ → A右上の通常の× → 確認で「いいえ/No」 → Aが残ったらF8。",
+            CloseBehavior.Confirm
+        ),
+        new(
+            "hide",
+            "4秒待つ → A右上の通常の× → Aが非表示になったらF8。閉鎖とは数えません。",
+            CloseBehavior.Hide
+        ),
+        new(
+            "other-destroy",
+            "4秒待つ → A右上の通常の× → Bだけが閉じ、Aが残ったらF8。",
+            CloseBehavior.CloseOther
+        ),
+        new(
+            "program",
+            "4秒待つ → 下のPROGRAM CLOSEをクリック（右上×は使わない） → Aが閉じたらF8。"
+        ),
+        new(
+            "delay-confirm",
+            "4秒待つ → A右上の通常の× → 確認で2秒以上待つ → 「はい/Yes」 → Aが閉じたらF8。",
+            CloseBehavior.Confirm
+        ),
+        new(
+            "tab-close",
+            "4秒待つ → 下のTAB Xをクリック（右上×は使わない） → ボタンだけ消えたらF8。",
+            CloseBehavior.RemoveTab
+        ),
     };
 
-    internal Panel(string helperPath, string outputPath)
+    internal Panel(ValidationPaths paths)
     {
-        output = outputPath;
+        output = paths.Output;
+        BuildPanel();
+        helper = CreateHelper(paths);
+        StartHelper();
+        ConnectPanelEvents();
+    }
+
+    private void BuildPanel()
+    {
         Text = "W11 manual validation — F8 FINISH";
         Width = 680;
         Height = 480;
@@ -74,7 +144,7 @@ internal sealed class Panel : Form
             FlowDirection = FlowDirection.TopDown,
         };
         Controls.Add(layout);
-        cases.Items.AddRange(caseIds);
+        cases.Items.AddRange(casesByIndex.Select(item => item.Id).ToArray());
         cases.SelectedIndex = 0;
         layout.Controls.Add(cases);
         layout.Controls.Add(arm);
@@ -83,9 +153,13 @@ internal sealed class Panel : Form
         layout.Controls.Add(results);
         status.Text =
             "Helper starting. Select case, ARM, wait 4 seconds, then operate A manually. F8 finishes.\nNo automatic input. Session stops after 15 minutes.";
-        helper = new Process
+    }
+
+    private static Process CreateHelper(ValidationPaths paths)
+    {
+        return new Process
         {
-            StartInfo = new(helperPath, "--close-validation-consented")
+            StartInfo = new(paths.Helper, "--close-validation-consented")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -94,67 +168,86 @@ internal sealed class Panel : Form
                 RedirectStandardError = true,
             },
         };
+    }
+
+    private void StartHelper()
+    {
         _ = Handle;
-        helper.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is { } line)
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    var value = doc.RootElement.Clone();
-                    BeginInvoke(() => Receive(value));
-                }
-                catch
-                {
-                    BeginInvoke(() => status.Text = "Invalid helper message; trial unknown.");
-                }
-            }
-        };
+        helper.OutputDataReceived += ReceiveHelperLine;
         helper.ErrorDataReceived += (_, _) => { };
         helper.Start();
         helper.BeginOutputReadLine();
         helper.BeginErrorReadLine();
+    }
+
+    private void ReceiveHelperLine(object sender, DataReceivedEventArgs args)
+    {
+        if (args.Data is not { } line)
+            return;
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var value = doc.RootElement.Clone();
+            BeginInvoke(() => Receive(value));
+        }
+        catch
+        {
+            BeginInvoke(() => status.Text = "Invalid helper message; trial unknown.");
+        }
+    }
+
+    private void ConnectPanelEvents()
+    {
         arm.Click += (_, _) => Arm();
         finish.Click += async (_, _) => await Finish();
-        timer.Tick += async (_, _) =>
-        {
-            if (++seconds >= 900)
-            {
-                await Finish("session-timeout");
-                Close();
-                return;
-            }
-            if (countdown > 0 && --countdown == 0)
-            {
-                mouse = key = switches = destroyedA = destroyedB = 0;
-                active = true;
-                Send("start", ++generation);
-                status.Text = "RUNNING: operate A. F8 FINISH within 30 seconds.";
-            }
-            else if (active && ++trialSeconds >= 30)
-                await Finish("trial-timeout");
-        };
-        Shown += (_, _) =>
-        {
-            if (!RegisterHotKey(Handle, 39, 0x4000, 0x77))
-            {
-                status.Text = "F8 unavailable; close panel and retry after freeing F8.";
-                arm.Enabled = false;
-            }
-            timer.Start();
-        };
+        timer.Tick += async (_, _) => await Tick();
+        Shown += (_, _) => RegisterFinishKey();
         FormClosing += (_, _) => Cleanup();
+    }
+
+    private void RegisterFinishKey()
+    {
+        if (!RegisterHotKey(Handle, 39, 0x4000, 0x77))
+        {
+            status.Text = "F8 unavailable; close panel and retry after freeing F8.";
+            arm.Enabled = false;
+        }
+        timer.Start();
+    }
+
+    private async Task Tick()
+    {
+        if (++seconds >= 900)
+        {
+            await Finish(FinishReason.SessionTimeout);
+            Close();
+            return;
+        }
+        if (countdown > 0 && --countdown == 0)
+        {
+            StartTrial();
+            return;
+        }
+        if (active && ++trialSeconds >= 30)
+            await Finish(FinishReason.TrialTimeout);
+    }
+
+    private void StartTrial()
+    {
+        mouse = key = switches = destroyedA = destroyedB = 0;
+        active = true;
+        Send(HelperCommand.Start, ++generation);
+        status.Text = "RUNNING: operate A. F8 FINISH within 30 seconds.";
     }
 
     private int trialSeconds;
 
-    private void Send(string command, int epoch = 0) =>
+    private void Send(HelperCommand command, int epoch = 0) =>
         helper.StandardInput.WriteLine(
             JsonSerializer.Serialize(
                 new
                 {
-                    command,
+                    command = command.ToString().ToLowerInvariant(),
                     requestId = ++request,
                     generation = epoch,
                     protocolVersion = 2,
@@ -182,33 +275,50 @@ internal sealed class Panel : Form
                 arm.Enabled = false;
                 break;
             case "candidate" when active:
-                if (value.TryGetProperty("evidence", out var evidence))
-                {
-                    if (evidence.GetProperty("kind").GetString() == "window-close")
-                    {
-                        if (value.GetProperty("origin").GetString() == "mouse")
-                            mouse++;
-                        else
-                            key++;
-                    }
-                    else if (evidence.GetProperty("kind").GetString() == "window-switch")
-                        switches++;
-                }
+                CountCandidate(value);
                 break;
         }
     }
 
+    private void CountCandidate(JsonElement value)
+    {
+        if (!value.TryGetProperty("evidence", out var evidence))
+            return;
+        string? kind = evidence.GetProperty("kind").GetString();
+        if (kind == "window-close")
+        {
+            if (value.GetProperty("origin").GetString() == "mouse")
+                mouse++;
+            else
+                key++;
+        }
+        else if (kind == "window-switch")
+            switches++;
+    }
+
+    private bool CanArm() => ready && !active && countdown <= 0 && !done;
+
     private void Arm()
     {
-        if (!ready || active || countdown > 0 || done)
+        if (!CanArm())
             return;
-        cleaning = true;
-        a?.Dispose();
-        b?.Dispose();
-        cleaning = false;
-        trial = caseIds[cases.SelectedIndex];
+        DisposeTargets();
+        trial = casesByIndex[cases.SelectedIndex];
         trialSeconds = 0;
         diagnostics = null;
+        CreateTargets();
+        b!.Show();
+        a!.Show();
+        a.Activate();
+        countdown = 4;
+        arm.Enabled = false;
+        cases.Enabled = false;
+        status.Text =
+            "COUNTDOWN 4 seconds: keep A active and release all input. Then follow A instructions.";
+    }
+
+    private void CreateTargets()
+    {
         b = new Form
         {
             Text = "W11 B",
@@ -219,72 +329,13 @@ internal sealed class Panel : Form
         };
         a = new Form
         {
-            Text = "W11 A — " + trial,
+            Text = "W11 A — " + trial.Id,
             Width = 560,
             Height = 320,
             StartPosition = FormStartPosition.Manual,
             Location = new(740, 50),
         };
-        var instruction = new Label
-        {
-            Dock = DockStyle.Top,
-            Height = 90,
-            Text = trial switch
-            {
-                "key-close" =>
-                    "4秒待つ → このAウィンドウでAltを押しながらF4 → 両方離す → Aが閉じたらF8。",
-                "cancel" => "4秒待つ → A右上の通常の× → 確認で「いいえ/No」 → Aが残ったらF8。",
-                "hide" => "4秒待つ → A右上の通常の× → Aが非表示になったらF8。閉鎖とは数えません。",
-                "other-destroy" => "4秒待つ → A右上の通常の× → Bだけが閉じ、Aが残ったらF8。",
-                "program" =>
-                    "4秒待つ → 下のPROGRAM CLOSEをクリック（右上×は使わない） → Aが閉じたらF8。",
-                "delay-confirm" =>
-                    "4秒待つ → A右上の通常の× → 確認で2秒以上待つ → 「はい/Yes」 → Aが閉じたらF8。",
-                "tab-close" =>
-                    "4秒待つ → 下のTAB Xをクリック（右上×は使わない） → ボタンだけ消えたらF8。",
-                _ => "4秒待つ → このAウィンドウの右上の通常の×をクリック → Aが閉じたらF8。",
-            },
-        };
-        a.Controls.Add(instruction);
-        var button = new Button
-        {
-            Text = trial == "tab-close" ? "TAB X" : "PROGRAM CLOSE",
-            Location = new(100, 120),
-            Width = 180,
-        };
-        a.Controls.Add(button);
-        button.Click += (_, _) =>
-        {
-            if (trial == "tab-close")
-                button.Visible = false;
-            else
-                a.Close();
-        };
-        bool program = false;
-        button.MouseDown += (_, _) => program = true;
-        a.FormClosing += (_, e) =>
-        {
-            if (cleaning || !active || program)
-                return;
-            if (trial is "cancel" or "delay-confirm")
-            {
-                if (
-                    MessageBox.Show(a, "Close A?", "W11 confirmation", MessageBoxButtons.YesNo)
-                    != DialogResult.Yes
-                )
-                    e.Cancel = true;
-            }
-            else if (trial == "hide")
-            {
-                e.Cancel = true;
-                a.Hide();
-            }
-            else if (trial == "other-destroy")
-            {
-                e.Cancel = true;
-                b?.Close();
-            }
-        };
+        AddTrialControls(a);
         a.FormClosed += (_, _) =>
         {
             if (active)
@@ -295,83 +346,150 @@ internal sealed class Panel : Form
             if (active)
                 destroyedB++;
         };
-        b.Show();
-        a.Show();
-        a.Activate();
-        countdown = 4;
-        arm.Enabled = false;
-        cases.Enabled = false;
-        status.Text =
-            "COUNTDOWN 4 seconds: keep A active and release all input. Then follow A instructions.";
     }
 
-    private async Task Finish(string reason = "manual-finish")
+    private void AddTrialControls(Form target)
+    {
+        var instruction = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 90,
+            Text = trial.Instruction,
+        };
+        target.Controls.Add(instruction);
+        var button = new Button
+        {
+            Text = trial.Behavior == CloseBehavior.RemoveTab ? "TAB X" : "PROGRAM CLOSE",
+            Location = new(100, 120),
+            Width = 180,
+        };
+        target.Controls.Add(button);
+        button.Click += (_, _) =>
+        {
+            if (trial.Behavior == CloseBehavior.RemoveTab)
+                button.Visible = false;
+            else
+                target.Close();
+        };
+        bool program = false;
+        button.MouseDown += (_, _) => program = true;
+        target.FormClosing += (_, e) => HandleTrialClose(e, program);
+    }
+
+    private bool ObservingClose => !cleaning && active;
+
+    private void HandleTrialClose(FormClosingEventArgs e, bool program)
+    {
+        if (!ObservingClose || program)
+            return;
+        if (trial.Behavior == CloseBehavior.Confirm)
+        {
+            if (
+                MessageBox.Show(a, "Close A?", "W11 confirmation", MessageBoxButtons.YesNo)
+                != DialogResult.Yes
+            )
+                e.Cancel = true;
+        }
+        else if (trial.Behavior == CloseBehavior.Hide)
+        {
+            e.Cancel = true;
+            a!.Hide();
+        }
+        else if (trial.Behavior == CloseBehavior.CloseOther)
+        {
+            e.Cancel = true;
+            b?.Close();
+        }
+    }
+
+    private void DisposeTargets()
+    {
+        cleaning = true;
+        a?.Dispose();
+        b?.Dispose();
+        cleaning = false;
+    }
+
+    private async Task Finish(FinishReason reason = FinishReason.Manual)
     {
         if (countdown > 0 && !active)
         {
-            countdown = 0;
-            arm.Enabled = true;
-            cases.Enabled = true;
-            status.Text = "開始前に取消しました。実入力の観測は開始していません。";
-            cleaning = true;
-            a?.Dispose();
-            b?.Dispose();
-            cleaning = false;
+            CancelCountdown();
             return;
         }
         if (!active || done)
             return;
         done = true;
         stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Send("stop");
+        Send(HelperCommand.Stop);
         bool acknowledged = await Task.WhenAny(stopped.Task, Task.Delay(3000)) == stopped.Task;
-        bool terminated = false;
-        if (!acknowledged)
-        {
-            try
-            {
-                helper.Kill(true);
-                terminated = helper.WaitForExit(3000);
-            }
-            catch
-            {
-                terminated = helper.HasExited;
-            }
-        }
+        bool terminated = !acknowledged && TerminateHelper();
         active = false;
+        RecordTrial(new(reason, acknowledged, terminated));
+        DisposeTargets();
+        arm.Enabled = acknowledged;
+        cases.Enabled = true;
+        done = false;
+    }
+
+    private void CancelCountdown()
+    {
+        countdown = 0;
+        arm.Enabled = true;
+        cases.Enabled = true;
+        status.Text = "開始前に取消しました。実入力の観測は開始していません。";
+        DisposeTargets();
+    }
+
+    private bool TerminateHelper()
+    {
+        try
+        {
+            helper.Kill(true);
+            return helper.WaitForExit(3000);
+        }
+        catch
+        {
+            return helper.HasExited;
+        }
+    }
+
+    private void RecordTrial(TrialStop stop)
+    {
         var record = new
         {
             kind = "trial",
-            caseId = trial,
+            caseId = trial.Id,
             mouse,
             key,
             w01 = switches,
             destroyedA,
             destroyedB,
-            stopped = acknowledged,
-            terminated,
-            finishReason = reason,
+            stopped = stop.Acknowledged,
+            terminated = stop.Terminated,
+            finishReason = FinishLabel(stop.Reason),
             operationDisposition = "participant-confirmation-required",
             diagnostics,
             rawInputSaved = false,
         };
         File.AppendAllText(output, JsonSerializer.Serialize(record) + Environment.NewLine);
         results.Items.Add(
-            $"{trial}: mouse={mouse} key={key} W01={switches} A.destroy={destroyedA} B.destroy={destroyedB} stop={acknowledged}"
+            $"{trial.Id}: mouse={mouse} key={key} W01={switches} A.destroy={destroyedA} B.destroy={destroyedB} stop={stop.Acknowledged}"
         );
         status.Text =
-            acknowledged
+            stop.Acknowledged
                 ? "停止確認済み。次のケースを選んでARM。操作できたかどうかは別途確認します。"
-            : terminated ? "停止応答なし。helperを強制終了しました。この試行は未確証です。"
+            : stop.Terminated ? "停止応答なし。helperを強制終了しました。この試行は未確証です。"
             : "停止を確認できません。このパネルを閉じ、状況を報告してください。";
-        cleaning = true;
-        a?.Dispose();
-        b?.Dispose();
-        cleaning = false;
-        arm.Enabled = acknowledged;
-        cases.Enabled = true;
-        done = false;
     }
+
+    private static string FinishLabel(FinishReason reason) =>
+        reason switch
+        {
+            FinishReason.SessionTimeout => "session-timeout",
+            FinishReason.TrialTimeout => "trial-timeout",
+            _ => "manual-finish",
+        };
 
     private void Cleanup()
     {
@@ -383,7 +501,7 @@ internal sealed class Panel : Form
         b?.Dispose();
         try
         {
-            Send("shutdown");
+            Send(HelperCommand.Shutdown);
             if (!helper.WaitForExit(3000))
                 helper.Kill(true);
         }
@@ -400,6 +518,8 @@ internal sealed class Panel : Form
     }
 }
 
+internal sealed record ValidationPaths(string Helper, string Output);
+
 internal static class Program
 {
     [STAThread]
@@ -409,6 +529,6 @@ internal static class Program
             return;
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
-        Application.Run(new Panel(Path.GetFullPath(args[1]), Path.GetFullPath(args[2])));
+        Application.Run(new Panel(new(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]))));
     }
 }

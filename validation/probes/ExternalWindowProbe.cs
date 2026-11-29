@@ -131,7 +131,11 @@ class ExternalWindowProbe
         moveHook,
         mouseHook,
         keyHook;
-    static WinEvent eventCallback = OnEvent;
+    static WinEvent eventCallback = (hook, kind, window, objectId, childId, thread, time) =>
+    {
+        if (objectId == 0 && childId == 0)
+            ObserveTargetEvent(new WindowNotification { Window = window, Kind = kind });
+    };
     static InputHook mouseCallback = OnMouse,
         keyCallback = OnKey;
     static Stopwatch clock = Stopwatch.StartNew();
@@ -169,29 +173,45 @@ class ExternalWindowProbe
         return monitors[handle];
     }
 
-    static void OnEvent(IntPtr h, uint e, IntPtr w, int obj, int child, uint thread, uint time)
+    enum ObservationPhase
     {
-        if (closing || target == IntPtr.Zero || w != target || obj != 0 || child != 0)
+        StateChange,
+        MoveSizeEnd,
+    }
+
+    struct WindowNotification
+    {
+        public IntPtr Window;
+        public uint Kind;
+    }
+
+    static void ObserveTargetEvent(WindowNotification notification)
+    {
+        if (closing || !HasTarget())
             return;
-        if (e == 0x000A)
+        if (notification.Window != target)
+            return;
+        if (notification.Kind == 0x000A)
         {
             sequence.BeginMoveSize();
             origin.BeginMoveSize(clock.ElapsedMilliseconds);
             return;
         }
-        if (e == 0x000B)
+        if (notification.Kind == 0x000B)
         {
             sequence.EndMoveSize();
-            Observe("move-size-end");
+            Observe(ObservationPhase.MoveSizeEnd);
             origin.EndMoveSize();
             return;
         }
         Observe();
     }
 
-    static void Observe(string phase = "state-change")
+    static void Observe(ObservationPhase phase = ObservationPhase.StateChange)
     {
-        if (closing || target == IntPtr.Zero || !IsWindow(target))
+        if (closing || !HasTarget())
+            return;
+        if (!IsWindow(target))
             return;
         // Do not count intermediate monitor crossings of one drag as operations.
         if (sequence.IsMoving)
@@ -201,9 +221,19 @@ class ExternalWindowProbe
         if (!GetWindowPlacement(target, ref p))
             return;
         int currentMonitor = MonitorIndex(MonitorFromWindow(target, 2));
-        WindowTransition transition = sequence.Observe(p.show, currentMonitor, phase);
+        WindowTransition transition = sequence.Observe(p.show, currentMonitor, PhaseLabel(phase));
         if (transition == null)
             return;
+        RecordTransition(transition, phase);
+    }
+
+    static string PhaseLabel(ObservationPhase phase)
+    {
+        return phase == ObservationPhase.MoveSizeEnd ? "move-size-end" : "state-change";
+    }
+
+    static void RecordTransition(WindowTransition transition, ObservationPhase phase)
+    {
         string operation = transition.Operation;
         long now = clock.ElapsedMilliseconds;
         bool recent = now - inputAt >= 0 && now - inputAt <= 1000;
@@ -215,7 +245,7 @@ class ExternalWindowProbe
             "{\"probeVersion\":1,\"app\":\""
             + app
             + "\",\"observationPhase\":\""
-            + phase
+            + PhaseLabel(phase)
             + "\",\"expectedLabel\":\""
             + expected
             + "\",\"operation\":\""
@@ -227,7 +257,7 @@ class ExternalWindowProbe
             + ",\"beforeMonitor\":"
             + transition.BeforeMonitor
             + ",\"afterMonitor\":"
-            + currentMonitor
+            + transition.AfterMonitor
             + ",\"originCandidate\":\""
             + candidate
             + "\",\"shortcutCandidate\":\""
@@ -243,72 +273,108 @@ class ExternalWindowProbe
 
     static IntPtr OnMouse(int c, IntPtr w, IntPtr l)
     {
-        if (c >= 0 && target != IntPtr.Zero && w.ToInt64() == 0x201)
+        if (c >= 0 && w.ToInt64() == 0x201)
         {
-            MouseData d = (MouseData)Marshal.PtrToStructure(l, typeof(MouseData));
-            if (GetAncestor(WindowFromPoint(d.point), 2) == target)
-            {
-                long packed = (uint)((d.point.y & 0xffff) << 16) | (uint)(d.point.x & 0xffff);
-                UIntPtr result;
-                // Read-only non-client hit test; abandon unresponsive targets within 20ms.
-                if (
-                    SendMessageTimeoutW(
-                        target,
-                        0x84,
-                        IntPtr.Zero,
-                        new IntPtr(packed),
-                        2,
-                        20,
-                        out result
-                    ) == IntPtr.Zero
-                )
-                    return CallNextHookEx(IntPtr.Zero, c, w, l);
-                int hit = unchecked((int)result.ToUInt64());
-                // Only target's caption, maximize/minimize, and resizing borders.
-                if (hit == 2 || hit == 8 || hit == 9 || (hit >= 10 && hit <= 17))
-                {
-                    inputAt = clock.ElapsedMilliseconds;
-                    inputAction = "none";
-                    injected = (d.flags & 1) != 0;
-                    inputExpected = Convert.ToString(label.SelectedItem);
-                    origin.MouseDown(inputAt, injected, hit == 2);
-                }
-            }
+            if (HasTarget())
+                ObserveMouse((MouseData)Marshal.PtrToStructure(l, typeof(MouseData)));
         }
         return CallNextHookEx(IntPtr.Zero, c, w, l);
     }
 
+    static bool IsWindowControl(int hit)
+    {
+        return hit == 2 || hit == 8 || hit == 9 || (hit >= 10 && hit <= 17);
+    }
+
+    static void ObserveMouse(MouseData d)
+    {
+        if (GetAncestor(WindowFromPoint(d.point), 2) != target)
+            return;
+        long packed = (uint)((d.point.y & 0xffff) << 16) | (uint)(d.point.x & 0xffff);
+        UIntPtr result;
+        // Read-only non-client hit test; abandon unresponsive targets within 20ms.
+        if (
+            SendMessageTimeoutW(target, 0x84, IntPtr.Zero, new IntPtr(packed), 2, 20, out result)
+            == IntPtr.Zero
+        )
+            return;
+        int hit = unchecked((int)result.ToUInt64());
+        // Only target's caption, maximize/minimize, and resizing borders.
+        if (IsWindowControl(hit))
+        {
+            inputAt = clock.ElapsedMilliseconds;
+            inputAction = "none";
+            injected = (d.flags & 1) != 0;
+            inputExpected = Convert.ToString(label.SelectedItem);
+            origin.MouseDown(inputAt, injected, hit == 2);
+        }
+    }
+
+    static bool HasTarget()
+    {
+        return target != IntPtr.Zero;
+    }
+
+    static bool IsKeyDown(IntPtr message)
+    {
+        return message.ToInt64() == 0x100 || message.ToInt64() == 0x104;
+    }
+
     static IntPtr OnKey(int c, IntPtr w, IntPtr l)
     {
-        if (
-            c >= 0
-            && target != IntPtr.Zero
-            && GetForegroundWindow() == target
-            && (w.ToInt64() == 0x100 || w.ToInt64() == 0x104)
-        )
+        if (c >= 0 && HasTarget())
         {
-            KeyData d = (KeyData)Marshal.PtrToStructure(l, typeof(KeyData));
-            bool win = GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0;
-            bool shift = GetAsyncKeyState(0x10) < 0;
-            string action = "none";
-            if (win && d.key == 0x26)
-                action = "Win+Up";
-            if (win && d.key == 0x28)
-                action = shift ? "Win+Shift+Down" : "Win+Down";
-            if (win && shift && d.key == 0x25)
-                action = "Win+Shift+Left";
-            if (win && shift && d.key == 0x27)
-                action = "Win+Shift+Right";
-            if (action != "none")
-            {
-                inputAt = clock.ElapsedMilliseconds;
-                inputAction = action;
-                injected = (d.flags & 0x10) != 0;
-                inputExpected = Convert.ToString(label.SelectedItem);
-                origin.KeyDown(inputAt, injected);
-            }
+            if (GetForegroundWindow() == target && IsKeyDown(w))
+                ObserveKey((KeyData)Marshal.PtrToStructure(l, typeof(KeyData)));
         }
         return CallNextHookEx(IntPtr.Zero, c, w, l);
+    }
+
+    static void ObserveKey(KeyData d)
+    {
+        string action = ClassifyWinArrow(d, ReadModifiers());
+        if (action == "none")
+            return;
+        inputAt = clock.ElapsedMilliseconds;
+        inputAction = action;
+        injected = (d.flags & 0x10) != 0;
+        inputExpected = Convert.ToString(label.SelectedItem);
+        origin.KeyDown(inputAt, injected);
+    }
+
+    struct Modifiers
+    {
+        public bool Win,
+            Shift;
+    }
+
+    static Modifiers ReadModifiers()
+    {
+        return new Modifiers
+        {
+            Win = GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0,
+            Shift = GetAsyncKeyState(0x10) < 0,
+        };
+    }
+
+    static string ClassifyWinArrow(KeyData data, Modifiers modifiers)
+    {
+        if (!modifiers.Win)
+            return "none";
+        return ClassifyArrow(data, modifiers);
+    }
+
+    static string ClassifyArrow(KeyData data, Modifiers modifiers)
+    {
+        if (data.key == 0x26)
+            return "Win+Up";
+        if (data.key == 0x28)
+            return modifiers.Shift ? "Win+Shift+Down" : "Win+Down";
+        if (!modifiers.Shift)
+            return "none";
+        if (data.key == 0x25)
+            return "Win+Shift+Left";
+        return data.key == 0x27 ? "Win+Shift+Right" : "none";
     }
 
     static Button Button(string text, int top, EventHandler action)
@@ -340,13 +406,7 @@ class ExternalWindowProbe
             Log("対象を取得できません。再選択してください。");
             return;
         }
-        if (
-            name != "chrome"
-            && name != "obsidian"
-            && name != "code"
-            && name != "chatgpt"
-            && name != "codex"
-        )
+        if (Array.IndexOf(new[] { "chrome", "obsidian", "code", "chatgpt", "codex" }, name) < 0)
         {
             Log("Chrome / Obsidian / VS Code / ChatGPT / Codexを手前にして再選択してください。");
             return;
@@ -358,6 +418,12 @@ class ExternalWindowProbe
             Log("対象の状態読取に失敗。別の通常権限ウィンドウで再選択してください。");
             return;
         }
+        TrackTarget(selected, pid, name, p);
+        RecordTargetSelection();
+    }
+
+    static void TrackTarget(IntPtr selected, uint pid, string name, Placement p)
+    {
         if (eventHook != IntPtr.Zero)
             UnhookWinEvent(eventHook);
         if (moveHook != IntPtr.Zero)
@@ -373,6 +439,10 @@ class ExternalWindowProbe
         sequence.Observe(p.show, MonitorIndex(MonitorFromWindow(target, 2)), "baseline");
         eventHook = SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, eventCallback, pid, 0, 0);
         moveHook = SetWinEventHook(0x000A, 0x000B, IntPtr.Zero, eventCallback, pid, 0, 0);
+    }
+
+    static void RecordTargetSelection()
+    {
         string metadata =
             "{\"kind\":\"target-selected\",\"app\":\""
             + app
@@ -389,12 +459,7 @@ class ExternalWindowProbe
             + "}";
         evidence.Add(metadata);
         Log(metadata);
-        if (
-            eventHook == IntPtr.Zero
-            || moveHook == IntPtr.Zero
-            || mouseHook == IntPtr.Zero
-            || keyHook == IntPtr.Zero
-        )
+        if (!EventHooksReady() || !InputHooksReady())
             Log("初期化失敗あり。合格試験として使わないでください。");
     }
 
@@ -402,6 +467,31 @@ class ExternalWindowProbe
     static void Main()
     {
         Application.EnableVisualStyles();
+        BuildPanel();
+        BindCaptureControls();
+        panel.Shown += delegate
+        {
+            StartInputHooks();
+        };
+        System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+        poll.Interval = 100;
+        poll.Tick += delegate
+        {
+            Observe();
+        };
+        poll.Start();
+        panel.FormClosed += delegate
+        {
+            CloseProbe(poll);
+        };
+        Application.Run(panel);
+        GC.KeepAlive(eventCallback);
+        GC.KeepAlive(mouseCallback);
+        GC.KeepAlive(keyCallback);
+    }
+
+    private static void BuildPanel()
+    {
         panel = new Form();
         panel.Text = "OSS external window probe - controller";
         panel.Width = 850;
@@ -441,6 +531,10 @@ class ExternalWindowProbe
         trace.ScrollBars = ScrollBars.Both;
         trace.ReadOnly = true;
         panel.Controls.Add(trace);
+    }
+
+    private static void BindCaptureControls()
+    {
         capture = new System.Windows.Forms.Timer();
         capture.Interval = 5000;
         capture.Tick += delegate
@@ -467,47 +561,48 @@ class ExternalWindowProbe
                 Log("保存しました。");
             }
         );
-        panel.Shown += delegate
-        {
-            mouseHook = SetWindowsHookExW(14, mouseCallback, GetModuleHandleW(null), 0);
-            keyHook = SetWindowsHookExW(13, keyCallback, GetModuleHandleW(null), 0);
-            string metadata =
-                "{\"kind\":\"session\",\"probeVersion\":1,\"mouseHook\":"
-                + (mouseHook != IntPtr.Zero ? "true" : "false")
-                + ",\"keyHook\":"
-                + (keyHook != IntPtr.Zero ? "true" : "false")
-                + "}";
-            evidence.Add(metadata);
-            Log(metadata);
-            if (mouseHook == IntPtr.Zero || keyHook == IntPtr.Zero)
-                Log("入力hookの初期化失敗。終了してください。");
-        };
-        System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
-        poll.Interval = 100;
-        poll.Tick += delegate
-        {
-            Observe();
-        };
-        poll.Start();
-        panel.FormClosed += delegate
-        {
-            closing = true;
-            poll.Stop();
-            capture.Stop();
-            if (eventHook != IntPtr.Zero)
-                UnhookWinEvent(eventHook);
-            if (moveHook != IntPtr.Zero)
-                UnhookWinEvent(moveHook);
-            if (mouseHook != IntPtr.Zero)
-                UnhookWindowsHookEx(mouseHook);
-            if (keyHook != IntPtr.Zero)
-                UnhookWindowsHookEx(keyHook);
-            Save();
-        };
-        Application.Run(panel);
-        GC.KeepAlive(eventCallback);
-        GC.KeepAlive(mouseCallback);
-        GC.KeepAlive(keyCallback);
+    }
+
+    private static void StartInputHooks()
+    {
+        mouseHook = SetWindowsHookExW(14, mouseCallback, GetModuleHandleW(null), 0);
+        keyHook = SetWindowsHookExW(13, keyCallback, GetModuleHandleW(null), 0);
+        string metadata =
+            "{\"kind\":\"session\",\"probeVersion\":1,\"mouseHook\":"
+            + (mouseHook != IntPtr.Zero ? "true" : "false")
+            + ",\"keyHook\":"
+            + (keyHook != IntPtr.Zero ? "true" : "false")
+            + "}";
+        evidence.Add(metadata);
+        Log(metadata);
+        if (mouseHook == IntPtr.Zero || keyHook == IntPtr.Zero)
+            Log("入力hookの初期化失敗。終了してください。");
+    }
+
+    static bool EventHooksReady()
+    {
+        return eventHook != IntPtr.Zero && moveHook != IntPtr.Zero;
+    }
+
+    static bool InputHooksReady()
+    {
+        return mouseHook != IntPtr.Zero && keyHook != IntPtr.Zero;
+    }
+
+    private static void CloseProbe(Timer poll)
+    {
+        closing = true;
+        poll.Stop();
+        capture.Stop();
+        if (eventHook != IntPtr.Zero)
+            UnhookWinEvent(eventHook);
+        if (moveHook != IntPtr.Zero)
+            UnhookWinEvent(moveHook);
+        if (mouseHook != IntPtr.Zero)
+            UnhookWindowsHookEx(mouseHook);
+        if (keyHook != IntPtr.Zero)
+            UnhookWindowsHookEx(keyHook);
+        Save();
     }
 
     static void Save()

@@ -122,12 +122,13 @@ class SnapLayoutProbe
         }
     }
 
-    static bool OwnerMatches(IntPtr window, IntPtr target)
+    static bool OwnerMatches(Root root, FixtureWindow target)
     {
+        IntPtr window = root.Window;
         for (int i = 0; i < 8 && window != IntPtr.Zero; i++)
         {
             window = GetWindow(window, 4);
-            if (window != IntPtr.Zero && window == target)
+            if (window != IntPtr.Zero && window == target.Handle)
                 return true;
         }
         return false;
@@ -147,86 +148,160 @@ class SnapLayoutProbe
         }
     }
 
-    static void Uia(IntPtr window, uint pid, int root)
+    sealed class Root
     {
-        var queue = new Queue<Pending>();
-        queue.Enqueue(new Pending(AutomationElement.FromHandle(window), 0, -1));
-        int nodes = 0,
-            failures = 0,
-            excluded = 0;
-        bool limited = false;
-        var walker = TreeWalker.RawViewWalker;
-        while (queue.Count > 0 && nodes < 256)
-        {
-            var item = queue.Dequeue();
-            int index = nodes++;
-            try
-            {
-                var current = item.Element.Current;
-                if (current.ProcessId != (int)pid)
-                {
-                    excluded++;
-                    continue;
-                }
-                Emit(
-                    new
-                    {
-                        kind = "uia-node",
-                        root = root,
-                        index = index,
-                        parent = item.Parent,
-                        depth = item.Depth,
-                        controlType = current.ControlType.Id,
-                        role = Role(current.AutomationId ?? ""),
-                        offscreen = current.IsOffscreen,
-                    }
-                );
-                if (item.Depth >= 8 || nodes + queue.Count >= 256)
-                {
-                    limited = true;
-                    continue;
-                }
-                var child = walker.GetFirstChild(item.Element);
-                while (child != null)
-                {
-                    if (nodes + queue.Count >= 256)
-                    {
-                        limited = true;
-                        break;
-                    }
-                    queue.Enqueue(new Pending(child, item.Depth + 1, index));
-                    if (nodes + queue.Count >= 256)
-                    {
-                        limited = true;
-                        break;
-                    }
-                    child = walker.GetNextSibling(child);
-                }
-            }
-            catch
-            {
-                failures++;
-            }
-        }
-        Emit(
-            new
-            {
-                kind = "uia-end",
-                root = root,
-                nodes = nodes,
-                failures = failures,
-                excluded = excluded,
-                limited = limited,
-                completed = failures == 0 && excluded == 0 && !limited && queue.Count == 0,
-            }
-        );
+        public IntPtr Window;
+        public uint Process;
+        public int Index;
     }
 
-    static void Msaa(IntPtr window, uint pid, int root)
+    enum ProviderKind
+    {
+        Uia,
+        Msaa,
+    }
+
+    struct TraversalSummary
+    {
+        public ProviderKind Kind;
+        public int Excluded;
+    }
+
+    abstract class ProviderTraversal<TNode>
+    {
+        protected readonly Root target;
+        protected readonly Queue<TNode> queue = new Queue<TNode>();
+        protected int nodes,
+            failures;
+        protected bool limited;
+        readonly int limit;
+
+        protected ProviderTraversal(Root target, int limit)
+        {
+            this.target = target;
+            this.limit = limit;
+        }
+
+        public void Run()
+        {
+            while (queue.Count > 0 && nodes < limit)
+            {
+                var item = queue.Dequeue();
+                int index = nodes++;
+                try
+                {
+                    Visit(item, index);
+                }
+                catch
+                {
+                    failures++;
+                }
+            }
+            EmitEnd();
+        }
+
+        protected void Report(TraversalSummary summary)
+        {
+            bool uia = summary.Kind == ProviderKind.Uia;
+            var record = new System.Collections.Specialized.OrderedDictionary
+            {
+                { "kind", uia ? "uia-end" : "msaa-end" },
+                { "root", target.Index },
+            };
+            if (!uia)
+                record.Add("available", true);
+            record.Add("nodes", nodes);
+            record.Add("failures", failures);
+            if (uia)
+                record.Add("excluded", summary.Excluded);
+            record.Add("limited", limited);
+            bool complete = failures == 0 && summary.Excluded == 0 && !limited && queue.Count == 0;
+            record.Add("completed", complete);
+            Emit(record);
+        }
+
+        protected abstract void Visit(TNode item, int index);
+        protected abstract void EmitEnd();
+    }
+
+    sealed class UiaScan : ProviderTraversal<Pending>
+    {
+        const int Limit = 256;
+        readonly TreeWalker walker;
+        int excluded;
+
+        public UiaScan(Root target)
+            : base(target, Limit)
+        {
+            queue.Enqueue(new Pending(AutomationElement.FromHandle(target.Window), 0, -1));
+            walker = TreeWalker.RawViewWalker;
+        }
+
+        protected override void Visit(Pending item, int index)
+        {
+            var current = item.Element.Current;
+            if (current.ProcessId != (int)target.Process)
+            {
+                excluded++;
+                return;
+            }
+            Emit(
+                new
+                {
+                    kind = "uia-node",
+                    root = target.Index,
+                    index = index,
+                    parent = item.Parent,
+                    depth = item.Depth,
+                    controlType = current.ControlType.Id,
+                    role = Role(current.AutomationId ?? ""),
+                    offscreen = current.IsOffscreen,
+                }
+            );
+            VisitChildren(item, index);
+        }
+
+        void VisitChildren(Pending item, int index)
+        {
+            if (item.Depth >= 8 || AtLimit())
+            {
+                limited = true;
+                return;
+            }
+            var child = walker.GetFirstChild(item.Element);
+            while (child != null)
+            {
+                if (AtLimit())
+                {
+                    limited = true;
+                    break;
+                }
+                queue.Enqueue(new Pending(child, item.Depth + 1, index));
+                if (AtLimit())
+                {
+                    limited = true;
+                    break;
+                }
+                child = walker.GetNextSibling(child);
+            }
+        }
+
+        bool AtLimit()
+        {
+            return nodes + queue.Count >= Limit;
+        }
+
+        protected override void EmitEnd()
+        {
+            Report(new TraversalSummary { Kind = ProviderKind.Uia, Excluded = excluded });
+        }
+    }
+
+    static void Msaa(Root target)
     {
         Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
         object value;
-        int hr = AccessibleObjectFromWindow(window, 0xFFFFFFFC, ref iid, out value);
+        int hr = AccessibleObjectFromWindow(target.Window, 0xFFFFFFFC, ref iid, out value);
         var accessible = value as IAccessible;
         if (hr < 0 || accessible == null)
         {
@@ -234,102 +309,147 @@ class SnapLayoutProbe
                 new
                 {
                     kind = "msaa-end",
-                    root = root,
+                    root = target.Index,
                     available = false,
                     completed = false,
                 }
             );
             return;
         }
-        int nodes = 0,
-            failures = 0;
-        bool limited = false;
-        var queue = new Queue<Tuple<IAccessible, object, int, int>>();
-        queue.Enqueue(Tuple.Create(accessible, (object)0, 0, -1));
-        while (queue.Count > 0 && nodes < 128)
-        {
-            var item = queue.Dequeue();
-            int index = nodes++;
-            try
-            {
-                IntPtr hostWindow;
-                uint hostPid;
-                if (
-                    WindowFromAccessibleObject(item.Item1, out hostWindow) < 0
-                    || hostWindow == IntPtr.Zero
-                    || GetWindowThreadProcessId(hostWindow, out hostPid) == 0
-                    || hostPid != pid
-                )
-                {
-                    failures++;
-                    continue;
-                }
-                object role = item.Item1.get_accRole(item.Item2),
-                    state = item.Item1.get_accState(item.Item2);
-                bool full = item.Item2 is int && (int)item.Item2 == 0;
-                int count = full ? item.Item1.accChildCount : 0;
-                Emit(
-                    new
-                    {
-                        kind = "msaa-node",
-                        root = root,
-                        index = index,
-                        parent = item.Item4,
-                        depth = item.Item3,
-                        role = role is int ? (int)role : -1,
-                        state = state is int ? (int)state : -1,
-                        childCount = count,
-                    }
-                );
-                if (count <= 0)
-                    continue;
-                if (item.Item3 >= 6)
-                {
-                    limited = true;
-                    continue;
-                }
-                int take = Math.Min(count, 128 - nodes - queue.Count);
-                if (take < count)
-                    limited = true;
-                if (take <= 0)
-                    continue;
-                var children = new object[take];
-                int obtained;
-                int result = AccessibleChildren(item.Item1, 0, take, children, out obtained);
-                if (result < 0 || obtained != take)
-                    failures++;
-                for (int i = 0; i < Math.Max(0, Math.Min(obtained, take)); i++)
-                {
-                    var child = children[i] as IAccessible;
-                    if (child != null)
-                        queue.Enqueue(Tuple.Create(child, (object)0, item.Item3 + 1, index));
-                    else if (children[i] is int)
-                        queue.Enqueue(Tuple.Create(item.Item1, children[i], item.Item3 + 1, index));
-                    else
-                        failures++;
-                }
-            }
-            catch
-            {
-                failures++;
-            }
-        }
-        Emit(
-            new
-            {
-                kind = "msaa-end",
-                root = root,
-                available = true,
-                nodes = nodes,
-                failures = failures,
-                limited = limited,
-                completed = failures == 0 && !limited && queue.Count == 0,
-            }
-        );
+        new MsaaScan(target, accessible).Run();
     }
 
-    // Three fixed points beneath our fixture's maximize button; no cursor or text reads.
-    static void PointHosts(IntPtr target, int targetPid)
+    sealed class MsaaNode
+    {
+        public IAccessible Accessible;
+        public object ChildId;
+        public int Depth,
+            Index,
+            Parent;
+    }
+
+    sealed class MsaaScan : ProviderTraversal<MsaaNode>
+    {
+        const int Limit = 128;
+
+        public MsaaScan(Root target, IAccessible accessible)
+            : base(target, Limit)
+        {
+            queue.Enqueue(
+                new MsaaNode
+                {
+                    Accessible = accessible,
+                    ChildId = 0,
+                    Parent = -1,
+                }
+            );
+        }
+
+        bool IsSameProcess(IAccessible accessible)
+        {
+            IntPtr window;
+            if (WindowFromAccessibleObject(accessible, out window) < 0 || window == IntPtr.Zero)
+                return false;
+            uint process;
+            return GetWindowThreadProcessId(window, out process) != 0 && process == target.Process;
+        }
+
+        protected override void Visit(MsaaNode item, int index)
+        {
+            item.Index = index;
+            if (!IsSameProcess(item.Accessible))
+            {
+                failures++;
+                return;
+            }
+            object role = item.Accessible.get_accRole(item.ChildId),
+                state = item.Accessible.get_accState(item.ChildId);
+            bool full = item.ChildId is int && (int)item.ChildId == 0;
+            int count = full ? item.Accessible.accChildCount : 0;
+            Emit(
+                new
+                {
+                    kind = "msaa-node",
+                    root = target.Index,
+                    index = item.Index,
+                    parent = item.Parent,
+                    depth = item.Depth,
+                    role = role is int ? (int)role : -1,
+                    state = state is int ? (int)state : -1,
+                    childCount = count,
+                }
+            );
+            if (count > 0)
+                VisitChildren(item, count);
+        }
+
+        void VisitChildren(MsaaNode item, int count)
+        {
+            if (item.Depth >= 6)
+            {
+                limited = true;
+                return;
+            }
+            int take = Math.Min(count, Limit - nodes - queue.Count);
+            if (take < count)
+                limited = true;
+            if (take <= 0)
+                return;
+            var children = new object[take];
+            int obtained;
+            int result = AccessibleChildren(item.Accessible, 0, take, children, out obtained);
+            if (result < 0 || obtained != take)
+                failures++;
+            for (int i = 0; i < Math.Max(0, Math.Min(obtained, take)); i++)
+                AddChild(item, children[i]);
+        }
+
+        void AddChild(MsaaNode item, object value)
+        {
+            var child = value as IAccessible;
+            if (child != null)
+                queue.Enqueue(
+                    new MsaaNode
+                    {
+                        Accessible = child,
+                        ChildId = 0,
+                        Depth = item.Depth + 1,
+                        Parent = item.Index,
+                    }
+                );
+            else if (value is int)
+                queue.Enqueue(
+                    new MsaaNode
+                    {
+                        Accessible = item.Accessible,
+                        ChildId = value,
+                        Depth = item.Depth + 1,
+                        Parent = item.Index,
+                    }
+                );
+            else
+                failures++;
+        }
+
+        protected override void EmitEnd()
+        {
+            Report(new TraversalSummary { Kind = ProviderKind.Msaa });
+        }
+    }
+
+    sealed class SnapshotRequest
+    {
+        public int TargetPid;
+        public bool XamlOnly;
+    }
+
+    sealed class FixtureWindow
+    {
+        public IntPtr Handle;
+        public SnapshotRequest Request;
+    }
+
+    static void PointHosts(FixtureWindow target)
     {
         IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
         if (previous == IntPtr.Zero)
@@ -340,96 +460,12 @@ class SnapLayoutProbe
         try
         {
             Rect rect;
-            if (!GetWindowRect(target, out rect))
+            if (!GetWindowRect(target.Handle, out rect))
             {
                 Emit(new { kind = "point-failure", stage = "target-bounds" });
                 return;
             }
-            for (int point = 0; point < 3; point++)
-            {
-                try
-                {
-                    var element = AutomationElement.FromPoint(
-                        new System.Windows.Point(
-                            rect.Right - 80 - point * 100,
-                            rect.Top + 100 + point * 40
-                        )
-                    );
-                    for (int depth = 0; depth < 8 && element != null; depth++)
-                    {
-                        int pid = element.Current.ProcessId;
-                        if (pid == targetPid)
-                        {
-                            Emit(
-                                new
-                                {
-                                    kind = "point-exclusion",
-                                    point = point,
-                                    depth = depth,
-                                    reason = "fixture",
-                                }
-                            );
-                            break;
-                        }
-                        if (pid <= 0)
-                        {
-                            Emit(
-                                new
-                                {
-                                    kind = "point-exclusion",
-                                    point = point,
-                                    depth = depth,
-                                    reason = "no-process",
-                                }
-                            );
-                            break;
-                        }
-                        using (var process = Process.GetProcessById(pid))
-                        {
-                            if (!Hosts.Contains(process.ProcessName))
-                            {
-                                Emit(
-                                    new
-                                    {
-                                        kind = "point-exclusion",
-                                        point = point,
-                                        depth = depth,
-                                        reason = "outside-shell-scope",
-                                    }
-                                );
-                                break;
-                            }
-                            var current = element.Current;
-                            Emit(
-                                new
-                                {
-                                    kind = "point-host",
-                                    point = point,
-                                    depth = depth,
-                                    host = process.ProcessName,
-                                    hostClass = ClassCategory(current.ClassName),
-                                    controlType = current.ControlType.Id,
-                                    role = Role(current.AutomationId ?? ""),
-                                    offscreen = current.IsOffscreen,
-                                }
-                            );
-                        }
-                        if (depth < 7)
-                            element = TreeWalker.RawViewWalker.GetParent(element);
-                    }
-                }
-                catch
-                {
-                    Emit(
-                        new
-                        {
-                            kind = "point-failure",
-                            point = point,
-                            stage = "provider",
-                        }
-                    );
-                }
-            }
+            EmitPointProviders(target, rect);
         }
         finally
         {
@@ -437,11 +473,134 @@ class SnapLayoutProbe
         }
     }
 
-    static void Snapshot(int targetPid, bool xamlOnly)
+    private static void EmitPointProviders(FixtureWindow target, Rect rect)
+    {
+        for (int index = 0; index < 3; index++)
+        {
+            var point = new System.Windows.Point(
+                rect.Right - 80 - index * 100,
+                rect.Top + 100 + index * 40
+            );
+            new PointScan(target, index).Run(point);
+        }
+    }
+
+    sealed class PointScan
+    {
+        readonly FixtureWindow target;
+        readonly int point;
+        int depth;
+
+        public PointScan(FixtureWindow target, int point)
+        {
+            this.target = target;
+            this.point = point;
+        }
+
+        public void Run(System.Windows.Point location)
+        {
+            try
+            {
+                var element = AutomationElement.FromPoint(location);
+                for (depth = 0; depth < 8 && element != null; depth++)
+                {
+                    if (!EmitPointHost(element))
+                        break;
+                    if (depth < 7)
+                        element = TreeWalker.RawViewWalker.GetParent(element);
+                }
+            }
+            catch
+            {
+                Emit(
+                    new
+                    {
+                        kind = "point-failure",
+                        point = point,
+                        stage = "provider",
+                    }
+                );
+            }
+        }
+
+        bool EmitPointHost(AutomationElement element)
+        {
+            int pid = element.Current.ProcessId;
+            if (pid == target.Request.TargetPid)
+                return Exclude(Exclusion.Fixture);
+            if (pid <= 0)
+                return Exclude(Exclusion.NoProcess);
+            using (var process = Process.GetProcessById(pid))
+            {
+                if (!Hosts.Contains(process.ProcessName))
+                    return Exclude(Exclusion.OutsideShell);
+                EmitProvider(element, process);
+                return true;
+            }
+        }
+
+        enum Exclusion
+        {
+            Fixture,
+            NoProcess,
+            OutsideShell,
+        }
+
+        bool Exclude(Exclusion exclusion)
+        {
+            string reason =
+                exclusion == Exclusion.Fixture ? "fixture"
+                : exclusion == Exclusion.NoProcess ? "no-process"
+                : "outside-shell-scope";
+            Emit(
+                new
+                {
+                    kind = "point-exclusion",
+                    point = point,
+                    depth = depth,
+                    reason = reason,
+                }
+            );
+            return false;
+        }
+
+        void EmitProvider(AutomationElement element, Process process)
+        {
+            var current = element.Current;
+            Emit(
+                new
+                {
+                    kind = "point-host",
+                    point = point,
+                    depth = depth,
+                    host = process.ProcessName,
+                    hostClass = ClassCategory(current.ClassName),
+                    controlType = current.ControlType.Id,
+                    role = Role(current.AutomationId ?? ""),
+                    offscreen = current.IsOffscreen,
+                }
+            );
+        }
+    }
+
+    static void Snapshot(SnapshotRequest request)
+    {
+        FixtureWindow target = ReadFixtureWindow(request);
+        EmitOsVersion(target);
+        if (request.XamlOnly)
+        {
+            FailureStage = "point-provider";
+            PointHosts(target);
+        }
+        FailureStage = "shell-enumeration";
+        new ShellScan(target).Run();
+    }
+
+    static FixtureWindow ReadFixtureWindow(SnapshotRequest request)
     {
         FailureStage = "target-process";
         IntPtr target;
-        using (var process = Process.GetProcessById(targetPid))
+        using (var process = Process.GetProcessById(request.TargetPid))
         {
             if (
                 !String.Equals(
@@ -456,6 +615,138 @@ class SnapLayoutProbe
         }
         if (target == IntPtr.Zero)
             throw new Exception("Target unavailable");
+        return new FixtureWindow { Handle = target, Request = request };
+    }
+
+    sealed class ShellScan
+    {
+        readonly FixtureWindow target;
+        int roots,
+            failures;
+        bool limited;
+
+        public ShellScan(FixtureWindow target)
+        {
+            this.target = target;
+        }
+
+        public void Run()
+        {
+            bool enumerated = EnumWindows(
+                (window, ignored) =>
+                {
+                    ScanWindow(new Root { Window = window });
+                    return true;
+                },
+                IntPtr.Zero
+            );
+            // Enumeration completion does not imply either provider tree is complete or a selector exists.
+            Emit(
+                new
+                {
+                    kind = "snapshot-end",
+                    roots = roots,
+                    failures = failures,
+                    limited = limited,
+                    enumerationCompleted = enumerated && failures == 0 && !limited,
+                    verdict = "unknown",
+                    selectorVerified = false,
+                    originMeasured = false,
+                }
+            );
+        }
+
+        void ScanWindow(Root root)
+        {
+            try
+            {
+                uint pid;
+                if (GetWindowThreadProcessId(root.Window, out pid) == 0 || pid == 0)
+                    throw new Exception("PID unavailable");
+                using (var process = Process.GetProcessById((int)pid))
+                    if (!Hosts.Contains(process.ProcessName))
+                        return;
+                if (!IsWindowVisible(root.Window))
+                    return;
+                root.Process = pid;
+                VisitRoot(root);
+            }
+            catch
+            {
+                failures++;
+            }
+        }
+
+        void VisitRoot(Root root)
+        {
+            if (roots >= 24)
+            {
+                limited = true;
+                return;
+            }
+            var text = new StringBuilder(256);
+            if (GetClassName(root.Window, text, text.Capacity) == 0)
+                throw new Exception("Class unavailable");
+            string name = text.ToString();
+            if (target.Request.XamlOnly && !xamlClasses.Contains(name))
+                return;
+            root.Index = roots++;
+            Emit(
+                new
+                {
+                    kind = "root",
+                    root = root.Index,
+                    hostClass = ClassCategory(name),
+                    ownerMatchesTarget = OwnerMatches(root, target),
+                }
+            );
+            ReadProviders(root);
+        }
+
+        static readonly HashSet<string> xamlClasses = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "XamlExplorerHostIslandWindow",
+            "Windows.UI.Core.CoreWindow",
+        };
+    }
+
+    static void ReadProviders(Root target)
+    {
+        try
+        {
+            new UiaScan(target).Run();
+        }
+        catch
+        {
+            Emit(
+                new
+                {
+                    kind = "uia-end",
+                    root = target.Index,
+                    completed = false,
+                }
+            );
+        }
+        try
+        {
+            Msaa(target);
+        }
+        catch
+        {
+            Emit(
+                new
+                {
+                    kind = "msaa-end",
+                    root = target.Index,
+                    available = false,
+                    completed = false,
+                }
+            );
+        }
+    }
+
+    private static void EmitOsVersion(FixtureWindow target)
+    {
         FailureStage = "os-version";
         var version = new OsVersion();
         version.Size = (uint)Marshal.SizeOf(typeof(OsVersion));
@@ -466,7 +757,7 @@ class SnapLayoutProbe
             {
                 kind = "session",
                 osBuild = version.Build,
-                targetForeground = GetForegroundWindow() == target,
+                targetForeground = GetForegroundWindow() == target.Handle,
                 inputHooks = false,
                 keysSent = false,
                 namesRead = false,
@@ -474,108 +765,97 @@ class SnapLayoutProbe
                 originMeasured = false,
             }
         );
-        if (xamlOnly)
+    }
+
+    static bool TrySnapshotRequest(string[] args, out SnapshotRequest request)
+    {
+        request = null;
+        if (args.Length != 2)
+            return false;
+        bool snapshot = args[0] == "--snapshot" || args[0] == "--snapshot-xaml";
+        int targetPid;
+        if (!snapshot || !int.TryParse(args[1], out targetPid))
+            return false;
+        request = new SnapshotRequest
         {
-            FailureStage = "point-provider";
-            PointHosts(target, targetPid);
-        }
-        FailureStage = "shell-enumeration";
-        int roots = 0,
-            failures = 0;
-        bool limited = false;
-        bool enumerated = EnumWindows(
-            delegate(IntPtr window, IntPtr ignored)
-            {
-                try
-                {
-                    uint pid;
-                    if (GetWindowThreadProcessId(window, out pid) == 0 || pid == 0)
-                        throw new Exception("PID unavailable");
-                    using (var process = Process.GetProcessById((int)pid))
-                    {
-                        if (!Hosts.Contains(process.ProcessName))
-                            return true;
-                    }
-                    if (!IsWindowVisible(window))
-                        return true;
-                    if (roots >= 24)
-                    {
-                        limited = true;
-                        return true;
-                    }
-                    var text = new StringBuilder(256);
-                    if (GetClassName(window, text, text.Capacity) == 0)
-                        throw new Exception("Class unavailable");
-                    if (
-                        xamlOnly
-                        && text.ToString() != "XamlExplorerHostIslandWindow"
-                        && text.ToString() != "Windows.UI.Core.CoreWindow"
-                    )
-                        return true;
-                    int root = roots++;
-                    Emit(
-                        new
-                        {
-                            kind = "root",
-                            root = root,
-                            hostClass = ClassCategory(text.ToString()),
-                            ownerMatchesTarget = OwnerMatches(window, target),
-                        }
-                    );
-                    try
-                    {
-                        Uia(window, pid, root);
-                    }
-                    catch
-                    {
-                        Emit(
-                            new
-                            {
-                                kind = "uia-end",
-                                root = root,
-                                completed = false,
-                            }
-                        );
-                    }
-                    try
-                    {
-                        Msaa(window, pid, root);
-                    }
-                    catch
-                    {
-                        Emit(
-                            new
-                            {
-                                kind = "msaa-end",
-                                root = root,
-                                available = false,
-                                completed = false,
-                            }
-                        );
-                    }
-                }
-                catch
-                {
-                    failures++;
-                }
-                return true;
-            },
-            IntPtr.Zero
-        );
-        // Enumeration completion does not imply either provider tree is complete or a selector exists.
+            TargetPid = targetPid,
+            XamlOnly = args[0] == "--snapshot-xaml",
+        };
+        return true;
+    }
+
+    static readonly Dictionary<string, Action> singleCommands = new Dictionary<string, Action>(
+        StringComparer.Ordinal
+    )
+    {
+        { "--self-test", SelfTest },
+        { "--target", RunTarget },
+    };
+
+    static void SelfTest()
+    {
+        if (Role("SnapLayout") != "snap-hypothesis")
+            throw new Exception("Boundary failed");
+        if (Role("private") != "unclassified")
+            throw new Exception("Boundary failed");
+        if (ClassCategory("private") != "other-shell-class")
+            throw new Exception("Boundary failed");
         Emit(
             new
             {
-                kind = "snapshot-end",
-                roots = roots,
-                failures = failures,
-                limited = limited,
-                enumerationCompleted = enumerated && failures == 0 && !limited,
-                verdict = "unknown",
-                selectorVerified = false,
-                originMeasured = false,
+                kind = "self-test",
+                result = "PASS",
+                liveObservation = false,
             }
         );
+    }
+
+    static void RunTarget()
+    {
+        Application.EnableVisualStyles();
+        var form = new Form
+        {
+            Text = "Snap Layout Research — isolated target",
+            Width = 900,
+            Height = 650,
+        };
+        form.Shown += delegate
+        {
+            Emit(new { kind = "target-ready" });
+        };
+        form.Controls.Add(
+            new Label
+            {
+                Dock = DockStyle.Fill,
+                Text =
+                    "Issue #5 / isolated target\r\nHover the standard maximize button, move away, then Win+Z and Esc.\r\nNo input hooks or product data. Close this window to finish.",
+                Padding = new Padding(24),
+            }
+        );
+        Application.Run(form);
+    }
+
+    static int RunSnapshot(SnapshotRequest request)
+    {
+        bool failed = false;
+        var worker = new Thread(
+            delegate()
+            {
+                try
+                {
+                    Snapshot(request);
+                }
+                catch
+                {
+                    failed = true;
+                    Emit(new { kind = "worker-failure", stage = FailureStage });
+                }
+            }
+        );
+        worker.SetApartmentState(ApartmentState.MTA);
+        worker.Start();
+        worker.Join();
+        return failed ? 1 : 0;
     }
 
     [STAThread]
@@ -583,77 +863,18 @@ class SnapLayoutProbe
     {
         try
         {
-            if (args.Length == 1 && args[0] == "--self-test")
+            if (args.Length == 1)
             {
-                if (
-                    Role("SnapLayout") != "snap-hypothesis"
-                    || Role("private") != "unclassified"
-                    || ClassCategory("private") != "other-shell-class"
-                )
-                    throw new Exception("Boundary failed");
-                Emit(
-                    new
-                    {
-                        kind = "self-test",
-                        result = "PASS",
-                        liveObservation = false,
-                    }
-                );
+                Action command;
+                if (!singleCommands.TryGetValue(args[0], out command))
+                    return 2;
+                command();
                 return 0;
             }
-            if (args.Length == 1 && args[0] == "--target")
-            {
-                Application.EnableVisualStyles();
-                var form = new Form
-                {
-                    Text = "Snap Layout Research — isolated target",
-                    Width = 900,
-                    Height = 650,
-                };
-                form.Shown += delegate
-                {
-                    Emit(new { kind = "target-ready" });
-                };
-                form.Controls.Add(
-                    new Label
-                    {
-                        Dock = DockStyle.Fill,
-                        Text =
-                            "Issue #5 / isolated target\r\nHover the standard maximize button, move away, then Win+Z and Esc.\r\nNo input hooks or product data. Close this window to finish.",
-                        Padding = new Padding(24),
-                    }
-                );
-                Application.Run(form);
-                return 0;
-            }
-            int targetPid;
-            if (
-                args.Length == 2
-                && (args[0] == "--snapshot" || args[0] == "--snapshot-xaml")
-                && int.TryParse(args[1], out targetPid)
-            )
-            {
-                bool failed = false;
-                var worker = new Thread(
-                    delegate()
-                    {
-                        try
-                        {
-                            Snapshot(targetPid, args[0] == "--snapshot-xaml");
-                        }
-                        catch
-                        {
-                            failed = true;
-                            Emit(new { kind = "worker-failure", stage = FailureStage });
-                        }
-                    }
-                );
-                worker.SetApartmentState(ApartmentState.MTA);
-                worker.Start();
-                worker.Join();
-                return failed ? 1 : 0;
-            }
-            return 2;
+            SnapshotRequest request;
+            if (!TrySnapshotRequest(args, out request))
+                return 2;
+            return RunSnapshot(request);
         }
         catch
         {

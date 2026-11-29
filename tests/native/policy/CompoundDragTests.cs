@@ -15,6 +15,19 @@ internal static partial class Program
             DisplayLayout = "pair",
             HorizontalPair = true,
         };
+        CheckCompoundCaptionless(start);
+        CheckCompoundArrangedMaximize(start);
+        CheckCompoundTopTolerance(start);
+        CheckCompoundReleaseReasons();
+        CheckCompoundDiagnosticParity(start);
+        CheckCompoundVerticalPair(start);
+        CheckCompoundDockPreview(start);
+        CheckCompoundSideTolerance(start);
+        CheckCompoundTerminal(start);
+    }
+
+    private static void CheckCompoundCaptionless(WindowState start)
+    {
         foreach (int hit in new[] { 1, -1 })
             Check(
                 $"captionless cross-monitor maximize without caption hit: {hit}",
@@ -44,6 +57,10 @@ internal static partial class Program
                     );
                 }
             );
+    }
+
+    private static void CheckCompoundArrangedMaximize(WindowState start)
+    {
         Check(
             "arranged origin maximizes across monitors with representative terminal shortcut",
             () =>
@@ -75,6 +92,10 @@ internal static partial class Program
                 compoundSamples.Add(emitted[0]);
             }
         );
+    }
+
+    private static void CheckCompoundTopTolerance(WindowState start)
+    {
         foreach (int gap in new[] { 3, 8, 33, 64, 65, 500 })
             Check(
                 $"cross-monitor top preview is atomic within OS threshold {gap}",
@@ -99,6 +120,10 @@ internal static partial class Program
                         Equal<object?>(null, result); // no partial W02 fallback
                 }
             );
+    }
+
+    private static void CheckCompoundReleaseReasons()
+    {
         Check(
             "release diagnostic distinguishes event, physical cursor and prior corner contact",
             () =>
@@ -147,6 +172,10 @@ internal static partial class Program
                 Equal(false, reasons.Contains(WindowDiagnosticReason.DragExtremaAtMonitorTopLeft));
             }
         );
+    }
+
+    private static void CheckCompoundDiagnosticParity(WindowState start)
+    {
         Check(
             "release diagnostic cannot change edge admission and retires with the drag",
             () =>
@@ -194,6 +223,10 @@ internal static partial class Program
                 }
             }
         );
+    }
+
+    private static void CheckCompoundVerticalPair(WindowState start)
+    {
         Check(
             "vertical compound carries stable two-display proof without a spatial left/right direction",
             () =>
@@ -237,59 +270,58 @@ internal static partial class Program
                 }
             }
         );
+    }
+
+    private static void CheckCompoundDockPreview(WindowState start) =>
         Check(
             "OS docking preview remains one compound result or rejects both operations",
             () =>
-            {
-                var monitor = new MonitorBounds(0, 0, 1920, 1080);
-                var work = new MonitorBounds(0, 0, 1920, 1040);
-                var before = start with { MouseDockThresholdPx = 64 };
-                var after = before with
-                {
-                    Monitor = monitor,
-                    Work = work,
-                    Arranged = true,
-                    Frame = new(0, 0, 960, 520),
-                };
-                foreach (int distance in new[] { 33, 64, 65, 500 })
-                {
-                    var tracker = Tracker();
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
-                    tracker.MoveStart(11, 100);
-                    tracker.MouseReleased(new Point { X = distance, Y = 0 }, monitor, work, 0);
-                    var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
-                    Equal(distance <= 64, result is CompoundMoveResult);
-                    if (distance > 64)
-                        Equal<object?>(null, result);
-                }
-            }
+                CheckCompoundQuarterDistances(
+                    start with
+                    {
+                        MouseDockThresholdPx = 64,
+                    },
+                    [33, 64, 65, 500],
+                    64
+                )
         );
+
+    private static void CheckCompoundSideTolerance(WindowState start) =>
         Check(
             "compound quarter shares the side tolerance without emitting a partial monitor move",
-            () =>
-            {
-                var monitor = new MonitorBounds(0, 0, 1920, 1080);
-                var work = new MonitorBounds(0, 0, 1920, 1040);
-                var after = start with
-                {
-                    Monitor = monitor,
-                    Work = work,
-                    Arranged = true,
-                    Frame = new(0, 0, 960, 520),
-                };
-                foreach (int distance in new[] { 8, 9 })
-                {
-                    var tracker = Tracker();
-                    tracker.Mouse(11, start, HTCAPTION, default, 0, 500, 0, false, true);
-                    tracker.MoveStart(11, 100);
-                    tracker.MouseReleased(new Point { X = distance, Y = 0 }, monitor, work, 0);
-                    var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
-                    Equal(distance == 8, result is CompoundMoveResult);
-                    if (distance == 9)
-                        Equal<object?>(null, result);
-                }
-            }
+            () => CheckCompoundQuarterDistances(start, [8, 9], 8)
         );
+
+    private static void CheckCompoundQuarterDistances(
+        WindowState before,
+        int[] distances,
+        int tolerance
+    )
+    {
+        var monitor = new MonitorBounds(0, 0, 1920, 1080);
+        var work = new MonitorBounds(0, 0, 1920, 1040);
+        var after = before with
+        {
+            Monitor = monitor,
+            Work = work,
+            Arranged = true,
+            Frame = new(0, 0, 960, 520),
+        };
+        foreach (int distance in distances)
+        {
+            var tracker = Tracker();
+            tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+            tracker.MoveStart(11, 100);
+            tracker.MouseReleased(new Point { X = distance, Y = 0 }, monitor, work, 0);
+            var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
+            Equal(distance <= tolerance, result is CompoundMoveResult);
+            if (distance > tolerance)
+                Equal<object?>(null, result);
+        }
+    }
+
+    private static void CheckCompoundTerminal(WindowState start)
+    {
         foreach (string terminal in new[] { "maximized", "left-top", "right-bottom" })
         foreach (
             string mode in new[]
@@ -317,105 +349,13 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    var monitor = new MonitorBounds(0, 0, 1920, 1080);
-                    var work = new MonitorBounds(0, 0, 1920, 1040);
-                    var after = start with
-                    {
-                        Monitor = monitor,
-                        Work = work,
-                        Show = terminal == "maximized" ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL,
-                        Arranged = terminal != "maximized",
-                        Frame =
-                            terminal == "left-top" ? new(0, 0, 960, 520) : new(960, 520, 960, 520),
-                    };
-                    if (mode == "direction-unknown")
-                        after = after with { HorizontalPair = false };
-                    if (mode == "process")
-                        after = after with { Process = 8 };
-                    if (mode == "layout")
-                        after = after with { DisplayLayout = "changed" };
-                    if (mode == "return")
-                        after = after with { Monitor = start.Monitor, Work = start.Work };
-                    if (mode != "program")
-                        tracker.Mouse(
-                            11,
-                            start,
-                            HTCAPTION,
-                            default,
-                            0,
-                            500,
-                            mode == "injected" ? LLMHF_INJECTED : 0,
-                            false,
-                            true
-                        );
-                    tracker.MoveStart(11, 100);
+                    var destination = PrepareCompoundTarget(start, terminal, mode);
+                    var after = destination.State;
+                    BeginCompoundDrag(start, mode, tracker);
                     // Both restoration and an intermediate half belong to the pending drag.
-                    if (mode != "program")
-                        Equal<object?>(
-                            null,
-                            tracker.Complete(
-                                11,
-                                start with
-                                {
-                                    Show = SW_SHOWMAXIMIZED,
-                                },
-                                start,
-                                200,
-                                11,
-                                "2026-10-28",
-                                start.Monitor
-                            )
-                        );
-                    if (mode != "program")
-                        Equal<object?>(
-                            null,
-                            tracker.Complete(
-                                11,
-                                start,
-                                after with
-                                {
-                                    Arranged = true,
-                                    Frame = new(0, 0, 960, 1040),
-                                },
-                                250,
-                                11,
-                                "2026-10-28",
-                                monitor
-                            )
-                        );
-                    if (mode != "no-release")
-                        tracker.MouseReleased(
-                            new Point
-                            {
-                                X =
-                                    mode == "interior" ? 500
-                                    : terminal == "right-bottom" ? 1919
-                                    : 0,
-                                Y =
-                                    mode == "interior" ? 180
-                                    : terminal == "right-bottom" ? 1039
-                                    : 0,
-                            },
-                            after.Monitor,
-                            after.Work,
-                            mode == "release-injected" ? LLMHF_INJECTED : 0
-                        );
-                    if (mode is "cancel" or "conflict")
-                        tracker.Key(
-                            11,
-                            null,
-                            mode == "cancel" ? 0x1bu : VK_SHIFT,
-                            false,
-                            false,
-                            300,
-                            0
-                        );
-                    if (mode == "foreground")
-                        tracker.ForegroundChanged(12);
-                    if (mode == "stop")
-                        tracker.Reset(2);
-                    if (mode == "destroy")
-                        tracker.Forget(11);
+                    UpdateCompoundDrag(start, mode, tracker, destination);
+                    ReleaseCompoundDrag(terminal, mode, tracker, after);
+                    InterruptCompoundDrag(mode, tracker);
                     var result = tracker.FinishMove(
                         mode == "window" ? 12 : 11,
                         after,
@@ -423,22 +363,159 @@ internal static partial class Program
                         mode == "foreground" ? 12 : 11,
                         "2026-10-28"
                     );
-                    bool accepted = mode is "valid" or "direction-unknown";
-                    Equal(accepted, result is CompoundMoveResult);
-                    if (result is CompoundMoveResult compound)
-                    {
-                        var emitted = new List<object>();
-                        var protocol = new CandidateSink(emitted.Add);
-                        protocol.Start(1, 2);
-                        protocol.Compound(1, "2026-10-28", compound);
-                        Equal(1, emitted.Count);
-                        compoundSamples.Add(emitted[0]);
-                        protocol.Stop();
-                        protocol.Compound(1, "2026-10-28", compound);
-                        Equal(1, emitted.Count);
-                    }
-                    Equal<object?>(null, tracker.FinishMove(11, after, 5001, 11, "2026-10-28"));
+                    AssertCompoundResult(mode, tracker, after, result);
                 }
             );
+    }
+
+    private sealed record CompoundDestination(MonitorBounds Monitor, WindowState State);
+
+    private static CompoundDestination PrepareCompoundTarget(
+        WindowState start,
+        string terminal,
+        string mode
+    )
+    {
+        var monitor = new MonitorBounds(0, 0, 1920, 1080);
+        var work = new MonitorBounds(0, 0, 1920, 1040);
+        var after = start with
+        {
+            Monitor = monitor,
+            Work = work,
+            Show = terminal == "maximized" ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL,
+            Arranged = terminal != "maximized",
+            Frame = terminal == "left-top" ? new(0, 0, 960, 520) : new(960, 520, 960, 520),
+        };
+        if (mode == "direction-unknown")
+            after = after with { HorizontalPair = false };
+        if (mode == "process")
+            after = after with { Process = 8 };
+        if (mode == "layout")
+            after = after with { DisplayLayout = "changed" };
+        if (mode == "return")
+            after = after with { Monitor = start.Monitor, Work = start.Work };
+        return new(monitor, after);
+    }
+
+    private static void BeginCompoundDrag(WindowState start, string mode, CandidateTracker tracker)
+    {
+        if (mode != "program")
+            tracker.Mouse(
+                11,
+                start,
+                HTCAPTION,
+                default,
+                0,
+                500,
+                mode == "injected" ? LLMHF_INJECTED : 0,
+                false,
+                true
+            );
+        tracker.MoveStart(11, 100);
+    }
+
+    private static void UpdateCompoundDrag(
+        WindowState start,
+        string mode,
+        CandidateTracker tracker,
+        CompoundDestination destination
+    )
+    {
+        var (monitor, after) = destination;
+        if (mode != "program")
+            Equal<object?>(
+                null,
+                tracker.Complete(
+                    11,
+                    start with
+                    {
+                        Show = SW_SHOWMAXIMIZED,
+                    },
+                    start,
+                    200,
+                    11,
+                    "2026-10-28",
+                    start.Monitor
+                )
+            );
+        if (mode != "program")
+            Equal<object?>(
+                null,
+                tracker.Complete(
+                    11,
+                    start,
+                    after with
+                    {
+                        Arranged = true,
+                        Frame = new(0, 0, 960, 1040),
+                    },
+                    250,
+                    11,
+                    "2026-10-28",
+                    monitor
+                )
+            );
+    }
+
+    private static void ReleaseCompoundDrag(
+        string terminal,
+        string mode,
+        CandidateTracker tracker,
+        WindowState after
+    )
+    {
+        if (mode != "no-release")
+            tracker.MouseReleased(
+                new Point
+                {
+                    X =
+                        mode == "interior" ? 500
+                        : terminal == "right-bottom" ? 1919
+                        : 0,
+                    Y =
+                        mode == "interior" ? 180
+                        : terminal == "right-bottom" ? 1039
+                        : 0,
+                },
+                after.Monitor,
+                after.Work,
+                mode == "release-injected" ? LLMHF_INJECTED : 0
+            );
+    }
+
+    private static void InterruptCompoundDrag(string mode, CandidateTracker tracker)
+    {
+        if (mode is "cancel" or "conflict")
+            tracker.Key(11, null, mode == "cancel" ? 0x1bu : VK_SHIFT, false, false, 300, 0);
+        if (mode == "foreground")
+            tracker.ForegroundChanged(12);
+        if (mode == "stop")
+            tracker.Reset(2);
+        if (mode == "destroy")
+            tracker.Forget(11);
+    }
+
+    private static void AssertCompoundResult(
+        string mode,
+        CandidateTracker tracker,
+        WindowState after,
+        object? result
+    )
+    {
+        bool accepted = mode is "valid" or "direction-unknown";
+        Equal(accepted, result is CompoundMoveResult);
+        if (result is CompoundMoveResult compound)
+        {
+            var emitted = new List<object>();
+            var protocol = new CandidateSink(emitted.Add);
+            protocol.Start(1, 2);
+            protocol.Compound(1, "2026-10-28", compound);
+            Equal(1, emitted.Count);
+            compoundSamples.Add(emitted[0]);
+            protocol.Stop();
+            protocol.Compound(1, "2026-10-28", compound);
+            Equal(1, emitted.Count);
+        }
+        Equal<object?>(null, tracker.FinishMove(11, after, 5001, 11, "2026-10-28"));
     }
 }

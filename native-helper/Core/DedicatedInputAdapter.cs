@@ -14,11 +14,11 @@ internal sealed class DedicatedInputAdapter(
                 {
                     case RawMouseEvent e:
                         taskbar.Mouse(e.Message, e.Point, e.Flags);
-                        switching.Mouse(e.Message, e.Point, e.Flags, e.InputTime);
+                        switching.Mouse(e);
                         break;
                     case RawKeyEvent e:
                         taskbar.Key(e.Key, e.Down, e.Flags);
-                        switching.Key(e.Key, e.Down, e.Flags, e.InputTime);
+                        switching.Key(e);
                         break;
                 }
             }

@@ -97,6 +97,13 @@ class TaskbarInputProbe
         public List<Item> Items = new List<Item>();
     }
 
+    struct KeyInput
+    {
+        public uint Key;
+        public bool Down,
+            Injected;
+    }
+
     // Only Win/modifier/digit state is retained, never text or arbitrary key sequences.
     class KeyState
     {
@@ -104,56 +111,69 @@ class TaskbarInputProbe
             synthetic = new HashSet<uint>();
         bool tainted;
 
-        public int Step(uint key, bool down, bool injected)
+        public int Step(KeyInput input)
         {
-            bool relevant =
-                key == 0x5b
-                || key == 0x5c
-                || (key >= 0x30 && key <= 0x39)
-                || key == 0x10
-                || key == 0x11
-                || key == 0x12
-                || (key >= 0xa0 && key <= 0xa5);
-            if (!relevant)
+            if (!RelevantKey(input.Key))
                 return 0;
-            if (injected)
+            if (input.Injected)
             {
                 tainted = true;
-                if (down)
-                    synthetic.Add(key);
-                else
-                    synthetic.Remove(key);
-                if (held.Count == 0 && synthetic.Count == 0)
-                    tainted = false;
+                Update(synthetic, input);
+                ResetAtNeutral();
                 return 0;
             }
-            bool repeat = held.Contains(key);
-            if (down)
-                held.Add(key);
+            bool repeat = held.Contains(input.Key);
+            Update(held, input);
+            int slot = input.Down && !repeat ? ResolveSlot(input) : 0;
+            ResetAtNeutral();
+            return slot;
+        }
+
+        static void Update(HashSet<uint> keys, KeyInput input)
+        {
+            if (input.Down)
+                keys.Add(input.Key);
             else
-                held.Remove(key);
-            bool modifiers = false;
-            foreach (uint value in held)
-                if (
-                    value == 0x10
-                    || value == 0x11
-                    || value == 0x12
-                    || (value >= 0xa0 && value <= 0xa5)
-                )
-                    modifiers = true;
-            int slot =
-                down
-                && !repeat
-                && !tainted
-                && !modifiers
-                && (held.Contains(0x5b) || held.Contains(0x5c))
-                && key >= 0x30
-                && key <= 0x39
-                    ? (key == 0x30 ? 10 : (int)key - 0x30)
-                    : 0;
+                keys.Remove(input.Key);
+        }
+
+        static bool Digit(uint key)
+        {
+            return key >= 0x30 && key <= 0x39;
+        }
+
+        static bool Modifier(uint key)
+        {
+            return key == 0x10 || key == 0x11 || key == 0x12 || (key >= 0xa0 && key <= 0xa5);
+        }
+
+        static bool RelevantKey(uint key)
+        {
+            return key == 0x5b || key == 0x5c || Digit(key) || Modifier(key);
+        }
+
+        void ResetAtNeutral()
+        {
             if (held.Count == 0 && synthetic.Count == 0)
                 tainted = false;
-            return slot;
+        }
+
+        bool HasModifier()
+        {
+            foreach (uint key in held)
+                if (Modifier(key))
+                    return true;
+            return false;
+        }
+
+        int ResolveSlot(KeyInput input)
+        {
+            if (tainted || !Digit(input.Key))
+                return 0;
+            bool winHeld = held.Contains(0x5b) || held.Contains(0x5c);
+            if (!winHeld || HasModifier())
+                return 0;
+            return input.Key == 0x30 ? 10 : (int)input.Key - 0x30;
         }
     }
 
@@ -184,8 +204,26 @@ class TaskbarInputProbe
             TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)
         );
-        HashSet<string> ids = new HashSet<string>();
+        var scan = new TaskbarButtons(result, bounds);
         foreach (AutomationElement button in buttons)
+            scan.Observe(button);
+        SortButtons(result);
+        return result;
+    }
+
+    sealed class TaskbarButtons
+    {
+        readonly Snapshot result;
+        readonly System.Windows.Rect bounds;
+        readonly HashSet<string> ids = new HashSet<string>();
+
+        public TaskbarButtons(Snapshot result, System.Windows.Rect bounds)
+        {
+            this.result = result;
+            this.bounds = bounds;
+        }
+
+        public void Observe(AutomationElement button)
         {
             string id = button.Current.AutomationId,
                 cls = button.Current.ClassName;
@@ -195,29 +233,13 @@ class TaskbarInputProbe
                 && !button.Current.IsOffscreen
             )
                 result.Error = "overflow-unknown";
-            bool app =
-                id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase)
-                && cls.IndexOf("TaskListButton", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!app)
-            {
-                if (
-                    id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase)
-                    || cls.IndexOf("TaskListButton", StringComparison.OrdinalIgnoreCase) >= 0
-                )
-                    result.Error = "unclassified-app-button";
-                continue;
-            }
+            if (!IsAppButton(id, cls))
+                return;
             System.Windows.Rect rect = button.Current.BoundingRectangle;
-            if (
-                rect.IsEmpty
-                || rect.Width <= 0
-                || rect.Height <= 0
-                || button.Current.IsOffscreen
-                || !bounds.Contains(rect)
-            )
+            if (!IsVisibleAppButton(button, rect))
             {
                 result.Error = "hidden-app-unknown";
-                continue;
+                return;
             }
             if (!ids.Add(id))
                 result.Error = "duplicate-identity";
@@ -232,6 +254,33 @@ class TaskbarInputProbe
                 }
             );
         }
+
+        bool IsAppButton(string id, string cls)
+        {
+            bool identified = id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase);
+            bool appClass = cls.IndexOf("TaskListButton", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (identified && appClass)
+                return true;
+            if (identified || appClass)
+                result.Error = "unclassified-app-button";
+            return false;
+        }
+
+        static bool HasBounds(System.Windows.Rect bounds)
+        {
+            return !bounds.IsEmpty && bounds.Width > 0 && bounds.Height > 0;
+        }
+
+        bool IsVisibleAppButton(AutomationElement button, System.Windows.Rect rect)
+        {
+            if (!HasBounds(rect))
+                return false;
+            return !button.Current.IsOffscreen && bounds.Contains(rect);
+        }
+    }
+
+    static void SortButtons(Snapshot result)
+    {
         result.Items.Sort(
             delegate(Item a, Item b)
             {
@@ -243,7 +292,6 @@ class TaskbarInputProbe
                 result.Error = "overlapping-buttons";
         if (result.Items.Count == 0 && result.Error == "none")
             result.Error = "no-app-buttons";
-        return result;
     }
 
     static Process queryWorker;
@@ -266,7 +314,24 @@ class TaskbarInputProbe
         }
     }
 
-    static Snapshot Query(string request = "snapshot")
+    enum WorkerRequest
+    {
+        Snapshot,
+        FixtureDelay,
+        FixtureSnapshot,
+    }
+
+    static readonly Dictionary<WorkerRequest, string> workerRequests = new Dictionary<
+        WorkerRequest,
+        string
+    >
+    {
+        { WorkerRequest.Snapshot, "snapshot" },
+        { WorkerRequest.FixtureDelay, "fixture-delay" },
+        { WorkerRequest.FixtureSnapshot, "fixture-snapshot" },
+    };
+
+    static Snapshot Query(WorkerRequest request = WorkerRequest.Snapshot)
     {
         // A stuck provider cannot block the hook message pump or outlive the query timeout.
         try
@@ -308,7 +373,7 @@ class TaskbarInputProbe
             );
             reader.IsBackground = true;
             reader.Start();
-            worker.StandardInput.WriteLine(request);
+            worker.StandardInput.WriteLine(workerRequests[request]);
             worker.StandardInput.Flush();
             if (!reader.Join(2000))
             {
@@ -342,15 +407,18 @@ class TaskbarInputProbe
         for (int i = 0; i < Math.Min(10, value.Items.Count); i++)
         {
             Item item = value.Items[i];
-            if (
-                point.X >= item.X
-                && point.X < item.X + item.W
-                && point.Y >= item.Y
-                && point.Y < item.Y + item.H
-            )
+            if (Contains(item, point))
                 return i + 1;
         }
         return 0;
+    }
+
+    static bool Contains(Item item, Point point)
+    {
+        return point.X >= item.X
+            && point.X < item.X + item.W
+            && point.Y >= item.Y
+            && point.Y < item.Y + item.H;
     }
 
     static Form panel;
@@ -399,7 +467,21 @@ class TaskbarInputProbe
         trace.AppendText(line + Environment.NewLine);
     }
 
-    static void Refresh(bool arming, bool ending)
+    enum RefreshPhase
+    {
+        Observe,
+        Arm,
+        Finish,
+    }
+
+    sealed class SnapshotRefresh
+    {
+        public Snapshot Result;
+        public long Started;
+        public RefreshPhase Phase;
+    }
+
+    static void Refresh(RefreshPhase phase)
     {
         if (busy || closing)
             return;
@@ -408,59 +490,15 @@ class TaskbarInputProbe
         Thread thread = new Thread(
             delegate()
             {
-                Snapshot result = Query();
+                var refresh = new SnapshotRefresh
+                {
+                    Result = Query(),
+                    Started = started,
+                    Phase = phase,
+                };
                 try
                 {
-                    panel.BeginInvoke(
-                        (Action)
-                            delegate
-                            {
-                                busy = false;
-                                if (closing)
-                                    return;
-                                current = result;
-                                snapshotStart = started;
-                                if (armed || finishing)
-                                    maxQueryMs = Math.Max(
-                                        maxQueryMs,
-                                        clock.ElapsedMilliseconds - started
-                                    );
-                                status.Text =
-                                    (armed ? "ARMED. " : "DISARMED. ")
-                                    + "Primary apps: "
-                                    + result.Items.Count
-                                    + "; secondary: "
-                                    + result.Secondary
-                                    + "; "
-                                    + result.Error
-                                    + ". Left-to-right rank is a research candidate.";
-                                if (arming)
-                                {
-                                    Save(
-                                        new
-                                        {
-                                            kind = "arm-query",
-                                            primaryApps = result.Items.Count,
-                                            secondaryPresent = result.Secondary,
-                                            error = result.Error,
-                                            queryFresh = clock.ElapsedMilliseconds - started <= 750,
-                                        }
-                                    );
-                                    BeginTrial();
-                                }
-                                else if (
-                                    (armed || finishing)
-                                    && (result.Error != "none" || Fingerprint(result) != baseline)
-                                )
-                                    unknown = "layout-changed-or-query-failed";
-                                if (ending)
-                                    EndTrial();
-                                else if (finishing)
-                                    Refresh(false, true);
-                                else if (!armed)
-                                    arm.Enabled = true;
-                            }
-                    );
+                    panel.BeginInvoke((Action)(() => ApplySnapshot(refresh)));
                 }
                 catch (InvalidOperationException) { }
             }
@@ -469,25 +507,116 @@ class TaskbarInputProbe
         thread.Start();
     }
 
+    static void ApplySnapshot(SnapshotRefresh refresh)
+    {
+        busy = false;
+        if (closing)
+            return;
+        current = refresh.Result;
+        snapshotStart = refresh.Started;
+        if (armed || finishing)
+            maxQueryMs = Math.Max(maxQueryMs, clock.ElapsedMilliseconds - refresh.Started);
+        ShowSnapshotStatus(refresh.Result);
+        PrepareSnapshotTrial(refresh);
+        ContinueSnapshotTrial(refresh.Phase);
+    }
+
+    static void ShowSnapshotStatus(Snapshot result)
+    {
+        status.Text =
+            (armed ? "ARMED. " : "DISARMED. ")
+            + "Primary apps: "
+            + result.Items.Count
+            + "; secondary: "
+            + result.Secondary
+            + "; "
+            + result.Error
+            + ". Left-to-right rank is a research candidate.";
+    }
+
+    static void PrepareSnapshotTrial(SnapshotRefresh refresh)
+    {
+        if (refresh.Phase == RefreshPhase.Arm)
+        {
+            RecordArmQuery(refresh);
+            BeginTrial();
+        }
+        else if (SnapshotInUse() && ChangedSnapshot(refresh.Result))
+            unknown = "layout-changed-or-query-failed";
+    }
+
+    static bool SnapshotInUse()
+    {
+        return armed || finishing;
+    }
+
+    static bool ChangedSnapshot(Snapshot result)
+    {
+        return result.Error != "none" || Fingerprint(result) != baseline;
+    }
+
+    static void RecordArmQuery(SnapshotRefresh refresh)
+    {
+        Save(
+            new
+            {
+                kind = "arm-query",
+                primaryApps = refresh.Result.Items.Count,
+                secondaryPresent = refresh.Result.Secondary,
+                error = refresh.Result.Error,
+                queryFresh = clock.ElapsedMilliseconds - refresh.Started <= 750,
+            }
+        );
+    }
+
+    static void ContinueSnapshotTrial(RefreshPhase phase)
+    {
+        if (phase == RefreshPhase.Finish)
+            EndTrial();
+        else if (finishing)
+            Refresh(RefreshPhase.Finish);
+        else if (!armed)
+            arm.Enabled = true;
+    }
+
+    static readonly int[] neutralKeys =
+    {
+        0x30,
+        0x31,
+        0x32,
+        0x33,
+        0x34,
+        0x35,
+        0x36,
+        0x37,
+        0x38,
+        0x39,
+        1,
+        2,
+        4,
+        0x10,
+        0x11,
+        0x12,
+        0x5b,
+        0x5c,
+    };
+
     static bool Neutral()
     {
-        for (int key = 0x30; key <= 0x39; key++)
-            if (GetAsyncKeyState(key) < 0)
-                return false;
-        int[] values = { 1, 2, 4, 0x10, 0x11, 0x12, 0x5b, 0x5c };
-        foreach (int key in values)
+        foreach (int key in neutralKeys)
             if (GetAsyncKeyState(key) < 0)
                 return false;
         return true;
     }
 
+    static bool SnapshotReadyForArm()
+    {
+        return current.Error == "none" && clock.ElapsedMilliseconds - snapshotStart <= 750;
+    }
+
     static void BeginTrial()
     {
-        if (
-            current.Error != "none"
-            || clock.ElapsedMilliseconds - snapshotStart > 750
-            || !Neutral()
-        )
+        if (!SnapshotReadyForArm() || !Neutral())
         {
             status.Text +=
                 " ARM refused: query must be fresh and keys/buttons released. Retry ARM.";
@@ -534,104 +663,161 @@ class TaskbarInputProbe
         {
             long type = message.ToInt64();
             if (type == 0x201 || type == 0x202)
-            {
-                MouseData input = (MouseData)Marshal.PtrToStructure(data, typeof(MouseData));
-                if ((input.Flags & 1) != 0)
-                {
-                    mouseHeld = false;
-                    mouseDownSlot = 0;
-                }
-                else if (type == 0x201)
-                {
-                    if (!mouseHeld)
-                    {
-                        mouseHeld = true;
-                        IntPtr root = GetAncestor(WindowFromPhysicalPoint(input.Point), 2);
-                        bool onPrimary = root == primary;
-                        bool inBounds =
-                            input.Point.X >= current.X
-                            && input.Point.X < current.X + current.W
-                            && input.Point.Y >= current.Y
-                            && input.Point.Y < current.Y + current.H;
-                        if (onPrimary)
-                            primaryDowns++;
-                        if (onPrimary)
-                            maxInputSnapshotAgeMs = Math.Max(
-                                maxInputSnapshotAgeMs,
-                                clock.ElapsedMilliseconds - snapshotStart
-                            );
-                        if (inBounds)
-                            boundsDowns++;
-                        int hit = Hit(current, input.Point);
-                        if (hit > 0)
-                            itemDowns++;
-                        System.Text.StringBuilder cls = new System.Text.StringBuilder(80);
-                        GetClassNameW(root, cls, cls.Capacity);
-                        if (cls.ToString() == "Shell_SecondaryTrayWnd")
-                        {
-                            secondaryDowns++;
-                            unknownInputs++;
-                        }
-                        if (inBounds && !onPrimary)
-                            unknownInputs++;
-                        mouseDownSlot = Fresh() && onPrimary ? hit : 0;
-                        if (onPrimary && !Fresh())
-                            unknownInputs++;
-                    }
-                }
-                else
-                {
-                    if (mouseHeld && mouseDownSlot > 0 && !Fresh())
-                        unknownInputs++;
-                    if (
-                        mouseHeld
-                        && Fresh()
-                        && GetAncestor(WindowFromPhysicalPoint(input.Point), 2) == primary
-                        && mouseDownSlot > 0
-                        && Hit(current, input.Point) == mouseDownSlot
-                    )
-                    {
-                        mouseCount++;
-                        mouseSlot = mouseDownSlot;
-                    }
-                    mouseHeld = false;
-                    mouseDownSlot = 0;
-                }
-            }
+                ObserveMouse(type, (MouseData)Marshal.PtrToStructure(data, typeof(MouseData)));
         }
         return CallNextHookEx(IntPtr.Zero, code, message, data);
     }
+
+    static void ObserveMouse(long type, MouseData input)
+    {
+        if ((input.Flags & 1) != 0)
+            ResetMousePress();
+        else if (type == 0x201)
+            ObserveMousePress(input);
+        else
+            ObserveMouseRelease(input);
+    }
+
+    static void ResetMousePress()
+    {
+        mouseHeld = false;
+        mouseDownSlot = 0;
+    }
+
+    static void ObserveMousePress(MouseData input)
+    {
+        if (mouseHeld)
+            return;
+        mouseHeld = true;
+        IntPtr root = GetAncestor(WindowFromPhysicalPoint(input.Point), 2);
+        var press = new TaskbarPress
+        {
+            Root = root,
+            Primary = root == primary,
+            InBounds = InPrimaryBounds(input.Point),
+            Point = input.Point,
+        };
+        CountTaskbarPress(press);
+    }
+
+    struct TaskbarPress
+    {
+        public IntPtr Root;
+        public bool Primary,
+            InBounds;
+        public Point Point;
+    }
+
+    static void CountTaskbarPress(TaskbarPress press)
+    {
+        if (press.Primary)
+            RecordPrimaryPress();
+        if (press.InBounds)
+            boundsDowns++;
+        int hit = Hit(current, press.Point);
+        if (hit > 0)
+            itemDowns++;
+        RecordSecondaryPress(press);
+        TrackPressSlot(press, hit);
+    }
+
+    static void TrackPressSlot(TaskbarPress press, int hit)
+    {
+        if (press.InBounds && !press.Primary)
+            unknownInputs++;
+        mouseDownSlot = Fresh() && press.Primary ? hit : 0;
+        if (press.Primary && !Fresh())
+            unknownInputs++;
+    }
+
+    static void RecordPrimaryPress()
+    {
+        primaryDowns++;
+        maxInputSnapshotAgeMs = Math.Max(
+            maxInputSnapshotAgeMs,
+            clock.ElapsedMilliseconds - snapshotStart
+        );
+    }
+
+    static void RecordSecondaryPress(TaskbarPress press)
+    {
+        System.Text.StringBuilder cls = new System.Text.StringBuilder(80);
+        GetClassNameW(press.Root, cls, cls.Capacity);
+        if (cls.ToString() == "Shell_SecondaryTrayWnd")
+        {
+            secondaryDowns++;
+            unknownInputs++;
+        }
+    }
+
+    static bool InPrimaryBounds(Point point)
+    {
+        return point.X >= current.X
+            && point.X < current.X + current.W
+            && point.Y >= current.Y
+            && point.Y < current.Y + current.H;
+    }
+
+    static void ObserveMouseRelease(MouseData input)
+    {
+        if (mouseHeld && mouseDownSlot > 0)
+        {
+            if (!Fresh())
+                unknownInputs++;
+        }
+        if (IsSameSlotRelease(input))
+        {
+            mouseCount++;
+            mouseSlot = mouseDownSlot;
+        }
+        ResetMousePress();
+    }
+
+    static bool IsSameSlotRelease(MouseData input)
+    {
+        if (!mouseHeld || !Fresh())
+            return false;
+        if (GetAncestor(WindowFromPhysicalPoint(input.Point), 2) != primary)
+            return false;
+        return mouseDownSlot > 0 && Hit(current, input.Point) == mouseDownSlot;
+    }
+
+    static readonly HashSet<long> keyMessages = new HashSet<long> { 0x100, 0x104, 0x101, 0x105 };
 
     static IntPtr Key(int code, IntPtr message, IntPtr data)
     {
         if (code >= 0 && armed)
         {
             long type = message.ToInt64();
-            if (type == 0x100 || type == 0x104 || type == 0x101 || type == 0x105)
-            {
-                KeyData input = (KeyData)Marshal.PtrToStructure(data, typeof(KeyData));
-                int slot = keys.Step(
-                    input.Key,
-                    type == 0x100 || type == 0x104,
-                    (input.Flags & 0x10) != 0
-                );
-                if (slot > 0)
-                {
-                    maxInputSnapshotAgeMs = Math.Max(
-                        maxInputSnapshotAgeMs,
-                        clock.ElapsedMilliseconds - snapshotStart
-                    );
-                    if (!Fresh())
-                        unknownInputs++;
-                    else if (slot <= current.Items.Count)
-                    {
-                        keyCount++;
-                        keySlot = slot;
-                    }
-                }
-            }
+            if (keyMessages.Contains(type))
+                ObserveKey(type, (KeyData)Marshal.PtrToStructure(data, typeof(KeyData)));
         }
         return CallNextHookEx(IntPtr.Zero, code, message, data);
+    }
+
+    static void ObserveKey(long type, KeyData input)
+    {
+        int slot = keys.Step(
+            new KeyInput
+            {
+                Key = input.Key,
+                Down = type == 0x100 || type == 0x104,
+                Injected = (input.Flags & 0x10) != 0,
+            }
+        );
+        if (slot <= 0)
+            return;
+        maxInputSnapshotAgeMs = Math.Max(
+            maxInputSnapshotAgeMs,
+            clock.ElapsedMilliseconds - snapshotStart
+        );
+        if (!Fresh())
+            unknownInputs++;
+        else if (slot <= current.Items.Count)
+        {
+            keyCount++;
+            keySlot = slot;
+        }
     }
 
     static void StopHooks()
@@ -652,7 +838,7 @@ class TaskbarInputProbe
         finishing = true;
         finish.Enabled = false;
         if (!busy)
-            Refresh(false, true);
+            Refresh(RefreshPhase.Finish);
     }
 
     static void EndTrial()
@@ -701,38 +887,97 @@ class TaskbarInputProbe
 
     static void SelfTest()
     {
+        VerifyBasicChords();
+        VerifyInjectedChords();
+        VerifySlotMapping();
+        VerifyItemBounds();
+        VerifySnapshotWorker();
+        Console.WriteLine("TASKBAR_INPUT_SELF_TEST_OK (25 fixture checks; no live observation)");
+    }
+
+    static void VerifyBasicChords()
+    {
         KeyState state = new KeyState();
-        state.Step(0x5b, true, false);
-        Check(state.Step(0x31, true, false) == 1, "Win+1");
-        Check(state.Step(0x31, true, false) == 0, "repeat");
-        state.Step(0x31, false, false);
-        Check(state.Step(0x30, true, false) == 10, "Win+0");
+        state.Step(new KeyInput { Key = 0x5b, Down = true });
+        Check(state.Step(new KeyInput { Key = 0x31, Down = true }) == 1, "Win+1");
+        Check(state.Step(new KeyInput { Key = 0x31, Down = true }) == 0, "repeat");
+        state.Step(new KeyInput { Key = 0x31 });
+        Check(state.Step(new KeyInput { Key = 0x30, Down = true }) == 10, "Win+0");
+    }
+
+    static void VerifyInjectedChords()
+    {
+        var state = new KeyState();
+        state.Step(new KeyInput { Key = 0x5c, Down = true });
+        state.Step(new KeyInput { Key = 0xa0, Down = true });
+        Check(state.Step(new KeyInput { Key = 0x39, Down = true }) == 0, "extra modifier");
         state = new KeyState();
-        state.Step(0x5c, true, false);
-        state.Step(0xa0, true, false);
-        Check(state.Step(0x39, true, false) == 0, "extra modifier");
+        state.Step(
+            new KeyInput
+            {
+                Key = 0x5b,
+                Down = true,
+                Injected = true,
+            }
+        );
+        Check(state.Step(new KeyInput { Key = 0x31, Down = true }) == 0, "injected modifier");
         state = new KeyState();
-        state.Step(0x5b, true, true);
-        Check(state.Step(0x31, true, false) == 0, "injected modifier");
+        state.Step(new KeyInput { Key = 0x5b, Down = true });
+        Check(
+            state.Step(
+                new KeyInput
+                {
+                    Key = 0x31,
+                    Down = true,
+                    Injected = true,
+                }
+            ) == 0,
+            "injected digit"
+        );
         state = new KeyState();
-        state.Step(0x5b, true, false);
-        Check(state.Step(0x31, true, true) == 0, "injected digit");
+        state.Step(
+            new KeyInput
+            {
+                Key = 0x5b,
+                Down = true,
+                Injected = true,
+            }
+        );
+        state.Step(
+            new KeyInput
+            {
+                Key = 0x31,
+                Down = true,
+                Injected = true,
+            }
+        );
+        state.Step(new KeyInput { Key = 0x31, Injected = true });
+        state.Step(new KeyInput { Key = 0x5b, Injected = true });
+        state.Step(new KeyInput { Key = 0x5b, Down = true });
+        Check(
+            state.Step(new KeyInput { Key = 0x31, Down = true }) == 1,
+            "recover after injected chord"
+        );
         state = new KeyState();
-        state.Step(0x5b, true, true);
-        state.Step(0x31, true, true);
-        state.Step(0x31, false, true);
-        state.Step(0x5b, false, true);
-        state.Step(0x5b, true, false);
-        Check(state.Step(0x31, true, false) == 1, "recover after injected chord");
-        state = new KeyState();
-        Check(state.Step(0x31, true, false) == 0, "no Win");
+        Check(state.Step(new KeyInput { Key = 0x31, Down = true }) == 0, "no Win");
+    }
+
+    static void VerifySlotMapping()
+    {
         uint[] digits = { 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30 };
         for (int i = 0; i < digits.Length; i++)
         {
-            state = new KeyState();
-            state.Step(0x5c, true, false);
-            Check(state.Step(digits[i], true, false) == i + 1, "all ten slot mappings");
+            var state = new KeyState();
+            state.Step(new KeyInput { Key = 0x5c, Down = true });
+            Check(
+                state.Step(new KeyInput { Key = digits[i], Down = true }) == i + 1,
+                "all ten slot mappings"
+            );
         }
+    }
+
+    static void VerifyItemBounds()
+    {
         Snapshot value = new Snapshot();
         value.Items.Add(
             new Item
@@ -748,17 +993,26 @@ class TaskbarInputProbe
         Check(Hit(value, new Point { X = 30, Y = 10 }) == 0, "edge");
         value.Error = "overflow-unknown";
         Check(Hit(value, new Point { X = 15, Y = 15 }) == 0, "unknown layout");
+    }
+
+    static void VerifySnapshotWorker()
+    {
         try
         {
-            Check(Query("fixture-snapshot").Items.Count == 1, "worker roundtrip");
+            Check(Query(WorkerRequest.FixtureSnapshot).Items.Count == 1, "worker roundtrip");
             int workerPid = queryWorker.Id;
             Check(
-                Query("fixture-snapshot").Items.Count == 1 && queryWorker.Id == workerPid,
+                Query(WorkerRequest.FixtureSnapshot).Items.Count == 1
+                    && queryWorker.Id == workerPid,
                 "worker reuse"
             );
-            Check(Query("fixture-delay").Error == "provider-timeout", "blocked worker timeout");
             Check(
-                Query("fixture-snapshot").Items.Count == 1 && queryWorker.Id != workerPid,
+                Query(WorkerRequest.FixtureDelay).Error == "provider-timeout",
+                "blocked worker timeout"
+            );
+            Check(
+                Query(WorkerRequest.FixtureSnapshot).Items.Count == 1
+                    && queryWorker.Id != workerPid,
                 "worker restart"
             );
         }
@@ -766,7 +1020,6 @@ class TaskbarInputProbe
         {
             StopWorker();
         }
-        Console.WriteLine("TASKBAR_INPUT_SELF_TEST_OK (25 fixture checks; no live observation)");
     }
 
     [STAThread]
@@ -780,89 +1033,129 @@ class TaskbarInputProbe
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         if (GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) != 2)
             throw new InvalidOperationException("Per-monitor DPI awareness required");
-        if (args.Length == 2 && args[0] == "--snapshot-worker")
+        if (args.Length != 2)
+            throw new ArgumentException("Explicit consent required");
+        if (args[0] == "--snapshot-worker")
         {
-            // Independent watchdog survives a blocked UIA call and bounds orphan lifetime.
-            // Holding the parent's Process handle also prevents PID reuse from extending it.
             using (Process parent = Process.GetProcessById(int.Parse(args[1])))
-            {
-                IntPtr parentHandle = parent.Handle;
-                long activeSince = -1;
-                Stopwatch lifetime = Stopwatch.StartNew();
-                using (
-                    System.Threading.Timer watchdog = new System.Threading.Timer(
-                        delegate(object unused)
-                        {
-                            try
-                            {
-                                long start = Interlocked.Read(ref activeSince);
-                                if (
-                                    parent.HasExited
-                                    || (start >= 0 && lifetime.ElapsedMilliseconds - start >= 2500)
-                                )
-                                    Environment.Exit(3);
-                            }
-                            catch
-                            {
-                                Environment.Exit(3);
-                            }
-                        },
-                        null,
-                        100,
-                        100
-                    )
-                )
-                {
-                    string request;
-                    while ((request = Console.ReadLine()) != null)
-                    {
-                        Interlocked.Exchange(ref activeSince, lifetime.ElapsedMilliseconds);
-                        Snapshot result;
-                        if (request == "fixture-delay")
-                        {
-                            Thread.Sleep(Timeout.Infinite);
-                            return;
-                        }
-                        if (request == "fixture-snapshot")
-                        {
-                            result = new Snapshot();
-                            result.Items.Add(
-                                new Item
-                                {
-                                    Id = "fixture",
-                                    X = 10,
-                                    Y = 10,
-                                    W = 20,
-                                    H = 20,
-                                }
-                            );
-                        }
-                        else if (request == "snapshot")
-                        {
-                            try
-                            {
-                                result = Inspect();
-                            }
-                            catch
-                            {
-                                result = new Snapshot { Error = "uia-failed" };
-                            }
-                        }
-                        else
-                            return;
-                        Console.WriteLine(json.Serialize(result));
-                        Console.Out.Flush();
-                        Interlocked.Exchange(ref activeSince, -1);
-                    }
-                }
-                GC.KeepAlive(parentHandle);
-            }
+                RunSnapshotWorker(parent);
             return;
         }
-        if (args.Length != 2 || args[0] != "--observe-consented")
+        if (args[0] != "--observe-consented")
             throw new ArgumentException("Explicit consent required");
         file = args[1];
         Application.EnableVisualStyles();
+        BuildPanel();
+        BindTrialControls();
+        System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
+        timer.Tick += (sender, eventArgs) => PollSnapshot();
+        timer.Start();
+        panel.FormClosing += delegate
+        {
+            CloseProbe(timer);
+        };
+        panel.FormClosed += delegate
+        {
+            RecordSessionEnd();
+        };
+        Application.Run(panel);
+        GC.KeepAlive(mouseCallback);
+        GC.KeepAlive(keyCallback);
+    }
+
+    static void PollSnapshot()
+    {
+        if (armed && clock.ElapsedMilliseconds - trialStart >= 30000)
+            FinishTrial();
+        else if (armed && !busy)
+            Refresh(RefreshPhase.Observe);
+    }
+
+    static void RunSnapshotWorker(Process parent)
+    {
+        IntPtr parentHandle = parent.Handle;
+        long activeSince = -1;
+        Stopwatch lifetime = Stopwatch.StartNew();
+        using (
+            System.Threading.Timer watchdog = new System.Threading.Timer(
+                delegate(object unused)
+                {
+                    try
+                    {
+                        long start = Interlocked.Read(ref activeSince);
+                        if (parent.HasExited || WorkerExpired(lifetime, start))
+                            Environment.Exit(3);
+                    }
+                    catch
+                    {
+                        Environment.Exit(3);
+                    }
+                },
+                null,
+                100,
+                100
+            )
+        )
+        {
+            string request;
+            while ((request = Console.ReadLine()) != null)
+            {
+                Interlocked.Exchange(ref activeSince, lifetime.ElapsedMilliseconds);
+                Snapshot result = WorkerSnapshot(request);
+                if (result == null)
+                    return;
+                Console.WriteLine(json.Serialize(result));
+                Console.Out.Flush();
+                Interlocked.Exchange(ref activeSince, -1);
+            }
+        }
+        GC.KeepAlive(parentHandle);
+    }
+
+    static bool WorkerExpired(Stopwatch lifetime, long start)
+    {
+        return start >= 0 && lifetime.ElapsedMilliseconds - start >= 2500;
+    }
+
+    static Snapshot WorkerSnapshot(string request)
+    {
+        if (request == "fixture-delay")
+        {
+            Thread.Sleep(Timeout.Infinite);
+            return null;
+        }
+        if (request == "fixture-snapshot")
+        {
+            var result = new Snapshot();
+            result.Items.Add(
+                new Item
+                {
+                    Id = "fixture",
+                    X = 10,
+                    Y = 10,
+                    W = 20,
+                    H = 20,
+                }
+            );
+            return result;
+        }
+        else if (request == "snapshot")
+        {
+            try
+            {
+                return Inspect();
+            }
+            catch
+            {
+                return new Snapshot { Error = "uia-failed" };
+            }
+        }
+        else
+            return null;
+    }
+
+    private static void BuildPanel()
+    {
         panel = new Form
         {
             Text = "W12 Taskbar Input Research — manual ARM",
@@ -878,6 +1171,39 @@ class TaskbarInputProbe
             Text =
                 "DISARMED. No hooks active. Select case and expected app number (0 = exclusion).",
         };
+        BuildScenarioControls();
+        arm = new Button
+        {
+            Left = 12,
+            Top = 120,
+            Width = 220,
+            Height = 40,
+            Text = "ARM (fresh UIA query)",
+        };
+        finish = new Button
+        {
+            Left = 250,
+            Top = 120,
+            Width = 220,
+            Height = 40,
+            Text = "FINISH / disarm",
+            Enabled = false,
+        };
+        trace = new TextBox
+        {
+            Left = 12,
+            Top = 180,
+            Width = 850,
+            Height = 300,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+        };
+        panel.Controls.AddRange(new Control[] { status, scenario, expected, arm, finish, trace });
+    }
+
+    static void BuildScenarioControls()
+    {
         scenario = new ComboBox
         {
             Left = 12,
@@ -912,72 +1238,38 @@ class TaskbarInputProbe
             Maximum = 10,
             Value = 1,
         };
-        arm = new Button
-        {
-            Left = 12,
-            Top = 120,
-            Width = 220,
-            Height = 40,
-            Text = "ARM (fresh UIA query)",
-        };
-        finish = new Button
-        {
-            Left = 250,
-            Top = 120,
-            Width = 220,
-            Height = 40,
-            Text = "FINISH / disarm",
-            Enabled = false,
-        };
-        trace = new TextBox
-        {
-            Left = 12,
-            Top = 180,
-            Width = 850,
-            Height = 300,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Both,
-        };
-        panel.Controls.AddRange(new Control[] { status, scenario, expected, arm, finish, trace });
+    }
+
+    private static void BindTrialControls()
+    {
         arm.Click += delegate
         {
             arm.Enabled = false;
-            Refresh(true, false);
+            Refresh(RefreshPhase.Arm);
         };
         finish.Click += delegate
         {
             FinishTrial();
         };
-        System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
-        timer.Tick += delegate
-        {
-            if (armed && clock.ElapsedMilliseconds - trialStart >= 30000)
-                FinishTrial();
-            else if (armed && !busy)
-                Refresh(false, false);
-        };
-        timer.Start();
-        panel.FormClosing += delegate
-        {
-            StopHooks();
-            closing = true;
-            timer.Stop();
-            StopWorker();
-        };
-        panel.FormClosed += delegate
-        {
-            Save(
-                new
-                {
-                    kind = "session-end",
-                    completedTrials = trial,
-                    unfinishedTrialDiscarded = finishing || !arm.Enabled,
-                }
-            );
-        };
-        Application.Run(panel);
-        GC.KeepAlive(mouseCallback);
-        GC.KeepAlive(keyCallback);
+    }
+
+    private static void CloseProbe(System.Windows.Forms.Timer timer)
+    {
+        StopHooks();
+        closing = true;
+        timer.Stop();
+        StopWorker();
+    }
+
+    private static void RecordSessionEnd()
+    {
+        Save(
+            new
+            {
+                kind = "session-end",
+                completedTrials = trial,
+                unfinishedTrialDiscarded = finishing || !arm.Enabled,
+            }
+        );
     }
 }

@@ -19,8 +19,22 @@ if (
 const run = promisify(execFile);
 const output = path.join(root, ".tools/validation/eight-operation");
 await mkdir(output, { recursive: true });
-const bytes = await readFile(
-  path.join(root, "validation/probes/EightOperationProbe.cs"),
+// Compile and hash the same snapshot so it includes every partial declaration.
+const probeSources = [
+  "EightOperationProbe.cs",
+  "EightOperationProbe.Native.cs",
+  "EightOperationProbe.Input.cs",
+  "EightOperationProbe.Geometry.cs",
+  "EightOperationProbe.State.cs",
+  "EightOperationProbe.Trial.cs",
+  "EightOperationProbe.Fixtures.cs",
+];
+const bytes = Buffer.concat(
+  await Promise.all(
+    probeSources.map((name) =>
+      readFile(path.join(root, "validation/probes", name)),
+    ),
+  ),
 );
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const sourceSha256 = sha(bytes);

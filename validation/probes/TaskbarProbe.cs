@@ -114,7 +114,11 @@ class TaskbarProbe
     static IntPtr foregroundHook,
         mouseHook,
         keyHook;
-    static EventProc eventCallback = Foreground;
+    static EventProc eventCallback = (hook, kind, window, objectId, childId, thread, time) =>
+    {
+        if (kind == 3 && objectId == 0 && childId == 0)
+            Foreground(window);
+    };
     static InputProc mouseCallback = Mouse,
         keyCallback = Key;
     static string sessionId = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
@@ -139,28 +143,7 @@ class TaskbarProbe
             TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)
         );
-        List<ButtonInfo> apps = new List<ButtonInfo>();
-        foreach (AutomationElement button in buttons)
-        {
-            string id = button.Current.AutomationId;
-            string cls = button.Current.ClassName;
-            if (
-                id.IndexOf("Appid:", StringComparison.OrdinalIgnoreCase) < 0
-                && cls.IndexOf("TaskListButton", StringComparison.OrdinalIgnoreCase) < 0
-            )
-                continue;
-            System.Windows.Rect rect = button.Current.BoundingRectangle;
-            if (rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0 || button.Current.IsOffscreen)
-                continue;
-            // No names/titles are queried. If own ID cannot be found, report unknown.
-            apps.Add(
-                new ButtonInfo
-                {
-                    Bounds = rect,
-                    Own = id.IndexOf("TaskbarProbe", StringComparison.OrdinalIgnoreCase) >= 0,
-                }
-            );
-        }
+        List<ButtonInfo> apps = ReadAppButtons(buttons);
         bool horizontal =
             root.Current.BoundingRectangle.Width >= root.Current.BoundingRectangle.Height;
         apps.Sort(
@@ -171,6 +154,52 @@ class TaskbarProbe
                     : a.Bounds.Top.CompareTo(b.Bounds.Top);
             }
         );
+        IdentifyOwnedButton(result, apps);
+        return result;
+    }
+
+    static List<ButtonInfo> ReadAppButtons(AutomationElementCollection buttons)
+    {
+        var apps = new List<ButtonInfo>();
+        foreach (AutomationElement button in buttons)
+        {
+            var item = ReadAppButton(button);
+            if (item != null)
+                apps.Add(item);
+        }
+        return apps;
+    }
+
+    static ButtonInfo ReadAppButton(AutomationElement button)
+    {
+        string id = button.Current.AutomationId;
+        string cls = button.Current.ClassName;
+        if (!IsAppButton(id, cls))
+            return null;
+        System.Windows.Rect bounds = button.Current.BoundingRectangle;
+        if (!HasBounds(bounds) || button.Current.IsOffscreen)
+            return null;
+        // No names/titles are queried. If own ID cannot be found, report unknown.
+        return new ButtonInfo
+        {
+            Bounds = bounds,
+            Own = id.IndexOf("TaskbarProbe", StringComparison.OrdinalIgnoreCase) >= 0,
+        };
+    }
+
+    static bool IsAppButton(string id, string cls)
+    {
+        return id.IndexOf("Appid:", StringComparison.OrdinalIgnoreCase) >= 0
+            || cls.IndexOf("TaskListButton", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    static bool HasBounds(System.Windows.Rect rect)
+    {
+        return !rect.IsEmpty && rect.Width > 0 && rect.Height > 0;
+    }
+
+    static void IdentifyOwnedButton(Snapshot result, List<ButtonInfo> apps)
+    {
         result.AppButtons = apps.Count;
         for (int i = 0; i < apps.Count; i++)
             if (apps[i].Own)
@@ -179,9 +208,13 @@ class TaskbarProbe
                 result.Slot = i + 1;
                 result.OwnBounds = apps[i].Bounds;
             }
-        if (result.Matches != 1 || result.Slot < 1 || result.Slot > 10)
+        if (result.Matches != 1 || !ValidSlot(result))
             result.Slot = -1;
-        return result;
+    }
+
+    static bool ValidSlot(Snapshot result)
+    {
+        return result.Slot >= 1 && result.Slot <= 10;
     }
 
     static void RefreshSnapshot()
@@ -248,7 +281,9 @@ class TaskbarProbe
 
     static IntPtr Mouse(int c, IntPtr w, IntPtr l)
     {
-        if (c >= 0 && w.ToInt64() == 0x201 && CacheReady())
+        if (c < 0 || w.ToInt64() != 0x201)
+            return CallNextHookEx(IntPtr.Zero, c, w, l);
+        if (CacheReady())
         {
             MouseData d = (MouseData)Marshal.PtrToStructure(l, typeof(MouseData));
             System.Text.StringBuilder cls = new System.Text.StringBuilder(80);
@@ -268,31 +303,43 @@ class TaskbarProbe
 
     static IntPtr Key(int c, IntPtr w, IntPtr l)
     {
-        if (c >= 0 && (w.ToInt64() == 0x100 || w.ToInt64() == 0x104) && CacheReady())
+        if (c >= 0 && IsKeyDown(w))
         {
-            KeyData d = (KeyData)Marshal.PtrToStructure(l, typeof(KeyData));
-            uint digit = snapshot.Slot == 10 ? 0x30u : (uint)(0x30 + snapshot.Slot);
-            bool win = GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0;
-            if (
-                d.key == digit
-                && win
-                && GetAsyncKeyState(0x10) >= 0
-                && GetAsyncKeyState(0x11) >= 0
-                && GetAsyncKeyState(0x12) >= 0
-            )
-            {
-                inputAt = clock.ElapsedMilliseconds;
-                inputKind = "key";
-                injected = (d.flags & 0x10) != 0;
-                inputExpected = Convert.ToString(expected.SelectedItem);
-            }
+            if (CacheReady())
+                ObserveTaskbarKey((KeyData)Marshal.PtrToStructure(l, typeof(KeyData)));
         }
         return CallNextHookEx(IntPtr.Zero, c, w, l);
     }
 
-    static void Foreground(IntPtr h, uint e, IntPtr w, int obj, int child, uint thread, uint time)
+    static bool IsKeyDown(IntPtr message)
     {
-        if (closing || e != 3 || w != form.Handle || obj != 0 || child != 0)
+        return message.ToInt64() == 0x100 || message.ToInt64() == 0x104;
+    }
+
+    static void ObserveTaskbarKey(KeyData data)
+    {
+        uint digit = snapshot.Slot == 10 ? 0x30u : (uint)(0x30 + snapshot.Slot);
+        bool win = GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0;
+        if (data.key != digit || !win)
+            return;
+        if (!ModifiersReleased())
+            return;
+        inputAt = clock.ElapsedMilliseconds;
+        inputKind = "key";
+        injected = (data.flags & 0x10) != 0;
+        inputExpected = Convert.ToString(expected.SelectedItem);
+    }
+
+    static bool ModifiersReleased()
+    {
+        return GetAsyncKeyState(0x10) >= 0
+            && GetAsyncKeyState(0x11) >= 0
+            && GetAsyncKeyState(0x12) >= 0;
+    }
+
+    static void Foreground(IntPtr window)
+    {
+        if (closing || window != form.Handle)
             return;
         long age = clock.ElapsedMilliseconds - inputAt;
         string candidate = age >= 0 && age <= 1000 && !injected ? inputKind : "unknown";
@@ -314,6 +361,23 @@ class TaskbarProbe
     static void Main()
     {
         Application.EnableVisualStyles();
+        BuildPanel();
+        form.Shown += delegate
+        {
+            StartProbe();
+        };
+        form.FormClosed += delegate
+        {
+            CloseProbe();
+        };
+        Application.Run(form);
+        GC.KeepAlive(eventCallback);
+        GC.KeepAlive(mouseCallback);
+        GC.KeepAlive(keyCallback);
+    }
+
+    private static void BuildPanel()
+    {
         form = new Form();
         form.Text = "OSS Taskbar Probe";
         form.Width = 850;
@@ -362,47 +426,45 @@ class TaskbarProbe
         trace.ReadOnly = true;
         trace.ScrollBars = ScrollBars.Both;
         form.Controls.Add(trace);
-        form.Shown += delegate
-        {
-            uint pid = (uint)Process.GetCurrentProcess().Id;
-            foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, eventCallback, pid, 0, 0);
-            mouseHook = SetWindowsHookExW(14, mouseCallback, GetModuleHandleW(null), 0);
-            keyHook = SetWindowsHookExW(13, keyCallback, GetModuleHandleW(null), 0);
-            Log(
-                "{\"kind\":\"session\",\"foregroundHook\":"
-                    + (foregroundHook != IntPtr.Zero ? "true" : "false")
-                    + ",\"mouseHook\":"
-                    + (mouseHook != IntPtr.Zero ? "true" : "false")
-                    + ",\"keyHook\":"
-                    + (keyHook != IntPtr.Zero ? "true" : "false")
-                    + "}"
-            );
-            RefreshSnapshot();
-        };
-        form.FormClosed += delegate
-        {
-            closing = true;
-            if (foregroundHook != IntPtr.Zero)
-                UnhookWinEvent(foregroundHook);
-            if (mouseHook != IntPtr.Zero)
-                UnhookWindowsHookEx(mouseHook);
-            if (keyHook != IntPtr.Zero)
-                UnhookWindowsHookEx(keyHook);
-            string dir = AppDomain.CurrentDomain.BaseDirectory;
-            File.WriteAllLines(
-                Path.Combine(dir, "taskbar-observations-" + sessionId + ".jsonl"),
-                evidence.ToArray(),
-                new System.Text.UTF8Encoding(false)
-            );
-            File.WriteAllLines(
-                Path.Combine(dir, "taskbar-observations.jsonl"),
-                evidence.ToArray(),
-                new System.Text.UTF8Encoding(false)
-            );
-        };
-        Application.Run(form);
-        GC.KeepAlive(eventCallback);
-        GC.KeepAlive(mouseCallback);
-        GC.KeepAlive(keyCallback);
+    }
+
+    private static void StartProbe()
+    {
+        uint pid = (uint)Process.GetCurrentProcess().Id;
+        foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, eventCallback, pid, 0, 0);
+        mouseHook = SetWindowsHookExW(14, mouseCallback, GetModuleHandleW(null), 0);
+        keyHook = SetWindowsHookExW(13, keyCallback, GetModuleHandleW(null), 0);
+        Log(
+            "{\"kind\":\"session\",\"foregroundHook\":"
+                + (foregroundHook != IntPtr.Zero ? "true" : "false")
+                + ",\"mouseHook\":"
+                + (mouseHook != IntPtr.Zero ? "true" : "false")
+                + ",\"keyHook\":"
+                + (keyHook != IntPtr.Zero ? "true" : "false")
+                + "}"
+        );
+        RefreshSnapshot();
+    }
+
+    private static void CloseProbe()
+    {
+        closing = true;
+        if (foregroundHook != IntPtr.Zero)
+            UnhookWinEvent(foregroundHook);
+        if (mouseHook != IntPtr.Zero)
+            UnhookWindowsHookEx(mouseHook);
+        if (keyHook != IntPtr.Zero)
+            UnhookWindowsHookEx(keyHook);
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        File.WriteAllLines(
+            Path.Combine(dir, "taskbar-observations-" + sessionId + ".jsonl"),
+            evidence.ToArray(),
+            new System.Text.UTF8Encoding(false)
+        );
+        File.WriteAllLines(
+            Path.Combine(dir, "taskbar-observations.jsonl"),
+            evidence.ToArray(),
+            new System.Text.UTF8Encoding(false)
+        );
     }
 }

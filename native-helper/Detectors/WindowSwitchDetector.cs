@@ -83,13 +83,13 @@ internal sealed class WindowSwitchDetector
         switch (facts)
         {
             case SwitchNeutralEvent e:
-                Policy.Neutral(e.Neutral);
+                Policy.Neutral(e);
                 break;
             case SwitchKeyEvent e:
-                Policy.Key(e.Key, e.Down, e.Injected, e.Foreground, e.At);
+                Policy.Key(e);
                 break;
             case SwitchMouseEvent e:
-                Policy.Mouse(e.Message, e.Hit, e.Foreground, e.Injected, e.Modified, e.At);
+                Policy.Mouse(e);
                 break;
             case SwitchForegroundEvent e:
                 Foreground(e);
@@ -138,16 +138,7 @@ internal sealed class WindowSwitchDetector
 
     private void Foreground(SwitchForegroundEvent e)
     {
-        Policy.NativeForeground(
-            e.Target,
-            e.CurrentWindow,
-            e.Current,
-            e.InputTick,
-            e.EventTick,
-            e.At,
-            e.KnownSwitcher,
-            e.KnownStaging
-        );
+        Policy.NativeForeground(e);
         if (input is null || !Policy.Pending)
             return;
         if (e.EligibleTarget() is { } current)
@@ -156,7 +147,7 @@ internal sealed class WindowSwitchDetector
 
     private void Poll(SwitchPollEvent e)
     {
-        var completed = Policy.Poll(e.Current, e.At);
+        var completed = Policy.Poll(e);
         if (completed is not null)
             PublishIfCurrent(completed, e);
         RetireCancelledInput();

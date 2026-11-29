@@ -25,8 +25,21 @@ if (
 }
 const output = path.join(root, ".tools/validation/snap-invocation");
 await mkdir(output, { recursive: true });
-const source = path.join(root, "validation/probes/SnapInvocationProbe.cs");
-const sourceBytes = await readFile(source);
+// Compile and hash the same snapshot so it includes every partial declaration.
+const probeSources = [
+  "SnapInvocationProbe.cs",
+  "SnapInvocationProbe.Native.cs",
+  "SnapInvocationProbe.Input.cs",
+  "SnapInvocationProbe.Sampling.cs",
+  "SnapInvocationProbe.Fixtures.cs",
+];
+const sourceBytes = Buffer.concat(
+  await Promise.all(
+    probeSources.map((name) =>
+      readFile(path.join(root, "validation/probes", name)),
+    ),
+  ),
+);
 const sourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
 const sourceSnapshot = path.join(output, `source-${sourceSha256}.cs`);
 await writeFile(sourceSnapshot, sourceBytes);

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
@@ -64,151 +65,193 @@ internal sealed class WindowSwitchObserver(
             )
         );
 
+    private readonly record struct WindowRead(
+        nint Window,
+        Action<WindowDiagnosticReason>? Note,
+        bool RequireCaption
+    )
+    {
+        internal SwitchWindow? Reject(WindowDiagnosticReason reason)
+        {
+            Note?.Invoke(reason);
+            return null;
+        }
+    }
+
+    private static readonly HashSet<string> rejectedClasses = new(StringComparer.Ordinal)
+    {
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Progman",
+        "WorkerW",
+        "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame",
+    };
+
     internal static SwitchWindow? Read(
         nint window,
         Action<WindowDiagnosticReason>? note = null,
         bool requireCaption = true
-    )
+    ) => ReadWindow(new(window, note, requireCaption));
+
+    private static SwitchWindow? ReadWindow(WindowRead read)
     {
-        if (
-            window == 0
-            || window == GetDesktopWindow()
-            || window == GetShellWindow()
-            || GetAncestor(window, GA_ROOT) != window
-            || GetWindow(window, 4) != 0
-            || !IsWindowVisible(window)
-            || IsIconic(window)
-        )
-        {
-            note?.Invoke(WindowDiagnosticReason.W01ReadWindowRejected);
-            return null;
-        }
+        if (!IsCandidateWindow(read))
+            return read.Reject(WindowDiagnosticReason.W01ReadWindowRejected);
+        if (!IsCandidateClass(read))
+            return read.Reject(WindowDiagnosticReason.W01ReadClassRejected);
+        if (!HasCandidateStyle(read))
+            return read.Reject(WindowDiagnosticReason.W01ReadStyleRejected);
+        uint thread = GetWindowThreadProcessId(read.Window, out uint pid);
+        if (thread == 0 || !IsCandidateProcess(pid))
+            return read.Reject(WindowDiagnosticReason.W01ReadProcessRejected);
+        return ReadProcessWindow(read, pid);
+    }
+
+    private static bool IsCandidateWindow(WindowRead read)
+    {
+        nint window = read.Window;
+        if (window == 0 || IsDesktopSurface(read))
+            return false;
+        if (GetAncestor(window, GA_ROOT) != window || GetWindow(window, 4) != 0)
+            return false;
+        return IsWindowVisible(window) && !IsIconic(window);
+    }
+
+    private static bool IsDesktopSurface(WindowRead read) =>
+        read.Window == GetDesktopWindow() || read.Window == GetShellWindow();
+
+    private static bool IsCandidateClass(WindowRead read)
+    {
         var cls = new StringBuilder(256);
-        if (
-            GetClassNameW(window, cls, cls.Capacity) == 0
-            || cls.ToString()
-                is "Shell_TrayWnd"
-                    or "Shell_SecondaryTrayWnd"
-                    or "Progman"
-                    or "WorkerW"
-                    or "XamlExplorerHostIslandWindow"
-                    or "MultitaskingViewFrame"
-        )
-        {
-            note?.Invoke(WindowDiagnosticReason.W01ReadClassRejected);
-            return null;
-        }
-        static long? Style(nint target, int index)
-        {
-            nint value = GetWindowStyleChecked(target, index);
-            return value == 0 && Marshal.GetLastPInvokeError() != 0 ? null : value.ToInt64();
-        }
+        return GetClassNameW(read.Window, cls, cls.Capacity) != 0
+            && !rejectedClasses.Contains(cls.ToString());
+    }
+
+    private static bool HasCandidateStyle(WindowRead read)
+    {
         bool? cloaked =
-            DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int cloak, sizeof(int)) == 0
+            DwmGetWindowAttribute(read.Window, DWMWA_CLOAKED, out int cloak, sizeof(int)) == 0
                 ? cloak != 0
                 : null;
-        if (
-            !WindowSwitchPolicy.AllowsStyle(
-                Style(window, GWL_STYLE),
-                Style(window, -20),
-                cloaked,
-                requireCaption
-            )
-        )
-        {
-            note?.Invoke(WindowDiagnosticReason.W01ReadStyleRejected);
-            return null;
-        }
-        GetWindowThreadProcessId(window, out uint pid);
-        if (pid == 0 || pid == Environment.ProcessId || !Observer.OrdinaryProcess(pid))
-        {
-            note?.Invoke(WindowDiagnosticReason.W01ReadProcessRejected);
-            return null;
-        }
+        return WindowSwitchPolicy.AllowsStyle(
+            ReadStyle(read, GWL_STYLE),
+            ReadStyle(read, -20),
+            cloaked,
+            read.RequireCaption
+        );
+    }
+
+    private static long? ReadStyle(WindowRead read, int index)
+    {
+        nint value = GetWindowStyleChecked(read.Window, index);
+        return value == 0 && Marshal.GetLastPInvokeError() != 0 ? null : value.ToInt64();
+    }
+
+    private static bool IsCandidateProcess(uint pid) =>
+        pid != 0 && pid != Environment.ProcessId && Observer.OrdinaryProcess(pid);
+
+    private static SwitchWindow? ReadProcessWindow(WindowRead read, uint pid)
+    {
         try
         {
             using var process = Process.GetProcessById((int)pid);
             // Edge can expose tabs to Alt+Tab; HWND alone does not prove a window-level switch.
-            note?.Invoke(WindowDiagnosticReason.W01ReadAccepted);
+            read.Note?.Invoke(WindowDiagnosticReason.W01ReadAccepted);
             return new(
-                window,
+                read.Window,
                 pid,
                 !process.ProcessName.Equals("msedge", StringComparison.OrdinalIgnoreCase)
             );
         }
         catch
         {
-            note?.Invoke(WindowDiagnosticReason.W01ReadFailed);
-            return null;
+            return read.Reject(WindowDiagnosticReason.W01ReadFailed);
         }
     }
 
-    private void Capture(bool wasPending, uint tick)
+    private readonly record struct PendingInput(bool WasPending, uint Tick);
+
+    private void Capture(PendingInput input)
     {
-        if (!wasPending && policy.Pending)
+        if (!input.WasPending && policy.Pending)
         {
-            inputTick = tick;
+            inputTick = input.Tick;
             GetWindowThreadProcessId(GetShellWindow(), out shellProcess);
         }
     }
 
-    internal void Key(uint key, bool down, uint flags, uint tick)
+    internal void Key(RawKeyEvent input)
     {
         if (generation == 0)
             return;
-        bool pending = policy.Pending;
+        var stamp = new PendingInput(policy.Pending, input.InputTime);
         detector.Dispatch(
             new SwitchKeyEvent(
                 generation,
                 now(),
-                key,
-                down,
-                (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0,
-                key is 0x12 or 0xa4 or 0xa5 ? Read(GetForegroundWindow(), diagnostic) : null
+                input.Key,
+                input.Down,
+                (input.Flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0,
+                input.Key is 0x12 or 0xa4 or 0xa5 ? Read(GetForegroundWindow(), diagnostic) : null
             )
         );
-        Capture(pending, tick);
+        Capture(stamp);
     }
 
-    internal void Mouse(nint message, Point point, uint flags, uint tick)
+    internal void Mouse(RawMouseEvent input)
     {
         if (generation == 0)
             return;
-        if (message == WM_LBUTTONDOWN)
+        if (input.Message == WM_LBUTTONDOWN)
             CaptionPressReady = policy.CanStartMouse;
-        if (message == 0x200 && flags == 0)
+        if (input.Message == 0x200 && input.Flags == 0)
         {
-            if (
-                policy.Pending
-                && mouseDown is { } p
-                && (
-                    Math.Abs((long)point.X - p.X) > Math.Max(1, GetSystemMetrics(68) / 2)
-                    || Math.Abs((long)point.Y - p.Y) > Math.Max(1, GetSystemMetrics(69) / 2)
-                )
-            )
-                Cancel();
+            CheckDragThreshold(input);
             return;
         }
-        bool pending = policy.Pending;
+        var stamp = new PendingInput(policy.Pending, input.InputTime);
+        DispatchMouse(input);
+        Capture(stamp);
+        TrackClick(input);
+    }
+
+    private void CheckDragThreshold(RawMouseEvent input)
+    {
+        if (!policy.Pending || mouseDown is not { } start)
+            return;
+        if (OutsideDragThreshold(start, input.Point))
+            Cancel();
+    }
+
+    private static bool OutsideDragThreshold(Point start, Point current) =>
+        Math.Abs((long)current.X - start.X) > Math.Max(1, GetSystemMetrics(68) / 2)
+        || Math.Abs((long)current.Y - start.Y) > Math.Max(1, GetSystemMetrics(69) / 2);
+
+    private void DispatchMouse(RawMouseEvent input)
+    {
         detector.Dispatch(
             new SwitchMouseEvent(
                 generation,
                 now(),
-                message,
-                message is 0x201 or 0x202
-                    ? Read(GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT), diagnostic)
+                input.Message,
+                input.Message is 0x201 or 0x202
+                    ? Read(GetAncestor(WindowFromPhysicalPoint(input.Point), GA_ROOT), diagnostic)
                     : null,
-                message == 0x201 ? Read(GetForegroundWindow(), diagnostic) : null,
-                (flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0,
+                input.Message == 0x201 ? Read(GetForegroundWindow(), diagnostic) : null,
+                (input.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0,
                 new[] { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN }.Any(k =>
                     GetAsyncKeyState(k) < 0
                 )
             )
         );
-        Capture(pending, tick);
-        if (message == 0x201)
-            mouseDown = policy.Pending ? point : null;
-        else if (message == 0x202)
+    }
+
+    private void TrackClick(RawMouseEvent input)
+    {
+        if (input.Message == 0x201)
+            mouseDown = policy.Pending ? input.Point : null;
+        else if (input.Message == 0x202)
             mouseDown = null;
     }
 
@@ -253,24 +296,20 @@ internal sealed class WindowSwitchObserver(
             diagnostic?.Invoke(WindowDiagnosticReason.W01ShellHostChanged);
             return false;
         }
+        var surface = new SwitchShellWindow(cls.ToString(), pid, shellPid);
         bool known = staging
-            ? WindowSwitchPolicy.KnownStagingType(cls.ToString(), pid, shellPid)
-                || WindowSwitchPolicy.KnownHiddenSwitcherType(
-                    cls.ToString(),
-                    pid,
-                    shellPid,
-                    IsWindowVisible(window)
-                )
-            : WindowSwitchPolicy.KnownSwitcherType(
-                cls.ToString(),
-                pid,
-                shellPid,
-                IsWindowVisible(window)
-            );
+            ? surface.IsStaging || ReadVisibility(window, surface).IsHiddenSwitcher
+            : ReadVisibility(window, surface).IsVisibleSwitcher;
         if (!known)
             diagnostic?.Invoke(WindowDiagnosticReason.W01SwitcherUnknownType);
         return known;
     }
+
+    private static SwitchShellWindow ReadVisibility(nint window, SwitchShellWindow surface) =>
+        surface with
+        {
+            Visible = IsWindowVisible(window),
+        };
 
     private void Tick(object? sender, EventArgs args)
     {
