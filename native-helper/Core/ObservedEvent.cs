@@ -154,45 +154,45 @@ namespace ShortcutExpert.Detection
         uint Process,
         uint NativeTick
     ) : ObservedEvent(ObservedKind.MinimizeStart, Generation, Target, At);
-}
 
-internal readonly record struct KeyChord(
-    uint Key,
-    (bool Win, bool Shift, bool Alt, bool Other) Modifiers
-)
-{
-    internal string? ResolveRoute()
+    internal readonly record struct KeyChord(
+        uint Key,
+        (bool Win, bool Shift, bool Alt, bool Other) Modifiers
+    )
     {
-        if (Modifiers.Other)
-            return null;
-        if (Modifiers.Win && !Modifiers.Alt)
-            return Modifiers.Shift ? ShiftedWindowsRoute() : WindowsRoute();
-        return (Key, Modifiers) is (VK_F4, (false, false, true, false)) ? "alt-f4" : null;
+        internal string? ResolveRoute()
+        {
+            if (Modifiers.Other)
+                return null;
+            if (Modifiers.Win && !Modifiers.Alt)
+                return Modifiers.Shift ? ShiftedWindowsRoute() : WindowsRoute();
+            return (Key, Modifiers) is (VK_F4, (false, false, true, false)) ? "alt-f4" : null;
+        }
+
+        private string? ShiftedWindowsRoute() =>
+            Key switch
+            {
+                VK_LEFT => "win-shift-left",
+                VK_RIGHT => "win-shift-right",
+                _ => null,
+            };
+
+        private string? WindowsRoute() =>
+            Key switch
+            {
+                VK_UP => "win-up",
+                VK_DOWN => "win-down",
+                VK_LEFT => "win-left",
+                VK_RIGHT => "win-right",
+                _ => null,
+            };
     }
 
-    private string? ShiftedWindowsRoute() =>
-        Key switch
-        {
-            VK_LEFT => "win-shift-left",
-            VK_RIGHT => "win-shift-right",
-            _ => null,
-        };
-
-    private string? WindowsRoute() =>
-        Key switch
-        {
-            VK_UP => "win-up",
-            VK_DOWN => "win-down",
-            VK_LEFT => "win-left",
-            VK_RIGHT => "win-right",
-            _ => null,
-        };
-}
-
-internal readonly record struct PointerRelease(Point Point, uint Flags)
-{
-    internal MonitorBounds? Monitor { get; init; }
-    internal MonitorBounds? Work { get; init; }
-    internal (Point? Before, Point? After) Physical { get; init; }
-    internal long? At { get; init; }
+    internal readonly record struct PointerRelease(Point Point, uint Flags)
+    {
+        internal MonitorBounds? Monitor { get; init; }
+        internal MonitorBounds? Work { get; init; }
+        internal (Point? Before, Point? After) Physical { get; init; }
+        internal long? At { get; init; }
+    }
 }
