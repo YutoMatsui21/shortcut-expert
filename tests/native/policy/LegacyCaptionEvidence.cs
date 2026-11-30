@@ -9,7 +9,7 @@ internal sealed partial class InactiveCaptionPolicy
 {
     internal (int Transaction, CaptionClickEvidence Evidence)? Poll(WindowState? after, long at)
     {
-        var facts = PollFacts(after, at);
+        var facts = PollFacts(new(after, at));
         if (facts is null)
             return null;
         var evidence = facts.LegacyEvidence();

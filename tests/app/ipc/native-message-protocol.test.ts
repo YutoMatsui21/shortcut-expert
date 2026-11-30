@@ -151,91 +151,105 @@ test("未実証profile・未知能力をfalse successへ変換しない", () => 
 });
 
 test("v2でも既存5操作の条件と同等キーを緩めない", () => {
-  const fromMonitor = { x: -1920, y: 0, width: 1920, height: 1080 };
-  const toMonitor = { ...fromMonitor, x: 0 };
-  for (const origin of ["mouse", "key"] as const) {
-    const cases = [
-      candidateFixture({
-        origin,
-        route: origin === "mouse" ? "max-button" : "win-up",
-      }),
-      candidateFixture({
-        origin,
-        operation: "minimize",
-        after: { state: "minimized" },
-        route: origin === "mouse" ? "min-button" : "win-down",
-      }),
-      candidateFixture({
-        origin,
-        operation: "restore",
-        before: { state: "maximized", arranged: false },
-        after: { state: "normal" },
-        afterArranged: false,
-        route: origin === "mouse" ? "max-button" : "win-down",
-      }),
-      candidateFixture({
-        origin,
-        operation: "close",
-        after: { state: "closed" },
-        route: origin === "mouse" ? "close-button" : "alt-f4",
-      }),
-      candidateFixture({
-        origin,
-        operation: "monitor-move",
-        moveConfirmed: true,
-        afterArranged: false,
-        after: { state: "normal" },
-        fromMonitor,
-        toMonitor,
-        moveDirection: "right",
-        route: origin === "mouse" ? "caption-drag" : "win-shift-right",
-      }),
-    ];
-    for (const [index, legacy] of cases.entries()) {
+  for (const origin of ["mouse", "key"] as const)
+    for (const [index, legacy] of legacyWindowCases(origin).entries()) {
       const value = v2Fixture(legacy);
-      const observation = classify(value)!;
-      assert.equal(
-        observation.operation,
-        ["W03", "W04", "W04", "W11", "W02"][index],
-      );
-      assert.equal(observation.origin, origin);
-      assert.equal(
-        observation.shortcut,
-        ["Win + ↑", "Win + ↓", "Win + ↓", "Alt + F4", "Win + Shift + →"][index],
-      );
-      for (const invalid of [
-        { injected: true },
-        { conflicted: true },
-        { origin: "unknown" as const },
-        { route: "unverified-route" },
-      ])
-        assert.equal(classify({ ...value, ...invalid }), null);
-      for (const invalid of [
-        { inputAgeMs: 1001 },
-        { targetMatched: false },
-        { elevated: true },
-        { moving: true },
-      ]) {
-        assert.equal(value.evidence.kind, "window");
-        if (value.evidence.kind === "window")
-          assert.equal(
-            classify({
-              ...value,
-              evidence: {
-                ...value.evidence,
-                result: { ...value.evidence.result, ...invalid },
-              },
-            }),
-            null,
-          );
-      }
+      checkLegacyWindowIdentity(value, origin, index);
+      checkLegacyWindowRejections(value);
     }
-  }
   const arranged = v2Fixture(
     candidateFixture({ before: { state: "normal", arranged: true } }),
   );
   assert.equal(classify(arranged)?.shortcut, "Win + ↑");
 });
+
+function legacyWindowCases(origin: "mouse" | "key") {
+  const fromMonitor = { x: -1920, y: 0, width: 1920, height: 1080 };
+  const toMonitor = { ...fromMonitor, x: 0 };
+  return [
+    candidateFixture({
+      origin,
+      route: origin === "mouse" ? "max-button" : "win-up",
+    }),
+    candidateFixture({
+      origin,
+      operation: "minimize",
+      after: { state: "minimized" },
+      route: origin === "mouse" ? "min-button" : "win-down",
+    }),
+    candidateFixture({
+      origin,
+      operation: "restore",
+      before: { state: "maximized", arranged: false },
+      after: { state: "normal" },
+      afterArranged: false,
+      route: origin === "mouse" ? "max-button" : "win-down",
+    }),
+    candidateFixture({
+      origin,
+      operation: "close",
+      after: { state: "closed" },
+      route: origin === "mouse" ? "close-button" : "alt-f4",
+    }),
+    candidateFixture({
+      origin,
+      operation: "monitor-move",
+      moveConfirmed: true,
+      afterArranged: false,
+      after: { state: "normal" },
+      fromMonitor,
+      toMonitor,
+      moveDirection: "right",
+      route: origin === "mouse" ? "caption-drag" : "win-shift-right",
+    }),
+  ];
+}
+
+function checkLegacyWindowIdentity(
+  value: CandidateV2,
+  origin: "mouse" | "key",
+  index: number,
+) {
+  const observation = classify(value)!;
+  assert.equal(
+    observation.operation,
+    ["W03", "W04", "W04", "W11", "W02"][index],
+  );
+  assert.equal(observation.origin, origin);
+  assert.equal(
+    observation.shortcut,
+    ["Win + ↑", "Win + ↓", "Win + ↓", "Alt + F4", "Win + Shift + →"][index],
+  );
+}
+
+function checkLegacyWindowRejections(value: CandidateV2) {
+  for (const invalid of [
+    { injected: true },
+    { conflicted: true },
+    { origin: "unknown" as const },
+    { route: "unverified-route" },
+  ])
+    assert.equal(classify({ ...value, ...invalid }), null);
+  assert.equal(value.evidence.kind, "window");
+  if (value.evidence.kind !== "window") return;
+  for (const invalid of [
+    { inputAgeMs: 1001 },
+    { targetMatched: false },
+    { elevated: true },
+    { moving: true },
+  ]) {
+    assert.equal(
+      classify({
+        ...value,
+        evidence: {
+          ...value.evidence,
+          result: { ...value.evidence.result, ...invalid },
+        },
+      }),
+      null,
+    );
+  }
+}
 
 async function durableFixture(
   t: TestContext,

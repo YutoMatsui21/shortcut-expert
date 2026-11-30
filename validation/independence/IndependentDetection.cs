@@ -142,9 +142,9 @@ internal static partial class IndependentDetection
         var sink = new CandidateSink(emissions.Add);
         sink.Start(1, 2);
         sink.Stop();
-        sink.CaptionClick(1, 1, Date, new(null, true, true, true, 500, Start.Monitor));
+        sink.CaptionClick(new(1, 1, Date), new(null, true, true, true, 500, Start.Monitor));
         sink.Start(2, 2);
-        sink.CaptionClick(1, 1, Date, new(null, true, true, true, 500, Start.Monitor));
+        sink.CaptionClick(new(1, 1, Date), new(null, true, true, true, 500, Start.Monitor));
         Require(emissions.Count == 0, "old completion after stop/reset");
     }
 

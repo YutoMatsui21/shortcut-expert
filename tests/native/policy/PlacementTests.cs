@@ -89,10 +89,13 @@ internal static partial class Program
                     var before = start with { HasCaption = inputCaption };
                     var after = Placed(start, "left", "half") with { HasCaption = !inputCaption };
                     var tracker = Tracker();
-                    tracker.Key(11, before, VK_LEFT, true, false, 0, 0);
-                    Equal<object?>(null, tracker.FinishKey(11, after, 100, false, "2026-10-28"));
+                    tracker.Key(new(0, 11, 0, before, VK_LEFT, true, false, 0));
+                    Equal<object?>(
+                        null,
+                        tracker.FinishKey(new(0, 11, 100, after, false, "2026-10-28"))
+                    );
                     tracker = Tracker();
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(
                         new Point { X = work.x, Y = work.y + work.height / 2 },
@@ -100,7 +103,10 @@ internal static partial class Program
                         work,
                         0
                     );
-                    Equal<object?>(null, tracker.FinishMove(11, after, 200, 11, "2026-10-28"));
+                    Equal<object?>(
+                        null,
+                        tracker.FinishMove(new(0, 11, 200, after, 11, "2026-10-28"))
+                    );
                 }
             );
     }
@@ -359,7 +365,7 @@ internal static partial class Program
             var tracker = Tracker();
             var reasons = new List<WindowDiagnosticReason>();
             tracker.Diagnostic = reasons.Add;
-            tracker.Mouse(11, start, HTCAPTION, default, 0, 500, 0, false, true);
+            tracker.Mouse(new(0, 11, 0, start, HTCAPTION, default, 500, 0, false, true));
             tracker.MoveStart(11, 100);
             if (foreground)
                 tracker.ForegroundChanged(12);
@@ -367,7 +373,7 @@ internal static partial class Program
                 tracker.ClearInput();
             Equal<object?>(
                 null,
-                tracker.FinishMove(11, Placed(start, "left", "top"), 300, 11, "2026-10-28")
+                tracker.FinishMove(new(0, 11, 300, Placed(start, "left", "top"), 11, "2026-10-28"))
             );
             Equal(
                 true,
@@ -468,16 +474,22 @@ internal static partial class Program
         uint horizontal = shape.Horizontal;
         uint direction = shape.Direction;
         var tracker = Tracker();
-        tracker.Key(11, start, horizontal, true, false, 0, 0);
+        tracker.Key(new(0, 11, 0, start, horizontal, true, false, 0));
         var half = Placed(start, shape.Side, "half");
-        Equal<object?>(null, tracker.Complete(11, start, half, 20, 11, "2026-10-28", monitor));
+        Equal<object?>(
+            null,
+            tracker.Complete(new(0, 11, 20, start, half, 11, "2026-10-28", monitor))
+        );
         // Held-key repeat is ignored, including its timestamp.
-        tracker.Key(11, half, horizontal, true, false, 30, 0);
+        tracker.Key(new(0, 11, 30, half, horizontal, true, false, 0));
         tracker.KeyReleased(horizontal);
         if (shape.Vertical != "half")
         {
-            tracker.Key(11, half, direction, true, false, 50, 0);
-            Equal<object?>(null, tracker.Complete(11, half, after, 70, 11, "2026-10-28", monitor));
+            tracker.Key(new(0, 11, 50, half, direction, true, false, 0));
+            Equal<object?>(
+                null,
+                tracker.Complete(new(0, 11, 70, half, after, 11, "2026-10-28", monitor))
+            );
             tracker.KeyReleased(direction);
         }
         var result = tracker.Placement.Finish(11, after, 100, false);
@@ -496,14 +508,17 @@ internal static partial class Program
         var monitor = start.Monitor!;
         var work = start.Work!;
         var tracker = Tracker();
-        tracker.Mouse(11, start, HTCAPTION, default, 0, 500, 0, false, true);
+        tracker.Mouse(new(0, 11, 0, start, HTCAPTION, default, 500, 0, false, true));
         tracker.MoveStart(11, 100);
-        Equal<object?>(null, tracker.Complete(11, start, after, 200, 11, "2026-10-28", monitor));
+        Equal<object?>(
+            null,
+            tracker.Complete(new(0, 11, 200, start, after, 11, "2026-10-28", monitor))
+        );
         tracker.MouseReleased(shape.Release(work), monitor, work, 0);
-        var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
+        var result = tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-28"));
         Equal(true, result is PlacementResult);
         PlacementSample(output, (PlacementResult)result!, shape.Operation);
-        Equal<object?>(null, tracker.FinishMove(11, after, 5001, 11, "2026-10-28"));
+        Equal<object?>(null, tracker.FinishMove(new(0, 11, 5001, after, 11, "2026-10-28")));
     }
 
     private static void CheckPlacementConsecutiveKeys(WindowState start, List<object> output)
@@ -515,11 +530,11 @@ internal static partial class Program
                 var tracker = Tracker();
                 var half = Placed(start, "left", "half");
                 var quarter = Placed(start, "left", "top");
-                tracker.Key(11, start, VK_LEFT, true, false, 0, 0);
+                tracker.Key(new(0, 11, 0, start, VK_LEFT, true, false, 0));
                 tracker.KeyReleased(VK_LEFT);
                 PlacementSample(output, tracker.Placement.Finish(11, half, 50, false)!, "W06");
-                tracker.Key(11, null, VK_LWIN, false, false, 100, 1);
-                tracker.Key(11, half, VK_UP, true, false, 110, 0);
+                tracker.Key(new(0, 11, 100, null, VK_LWIN, false, false, 1));
+                tracker.Key(new(0, 11, 110, half, VK_UP, true, false, 0));
                 tracker.KeyReleased(VK_UP);
                 PlacementSample(output, tracker.Placement.Finish(11, quarter, 150, false)!, "W07");
             }
@@ -536,9 +551,11 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Key(11, before, VK_LEFT, true, false, 0, 0);
+                    tracker.Key(new(0, 11, 0, before, VK_LEFT, true, false, 0));
                     tracker.KeyReleased(VK_LEFT);
-                    tracker.Key(11, Placed(start, "left", "half"), VK_UP, true, false, 50, 0);
+                    tracker.Key(
+                        new(0, 11, 50, Placed(start, "left", "half"), VK_UP, true, false, 0)
+                    );
                     Equal<PlacementResult?>(
                         null,
                         tracker.Placement.Finish(11, Placed(start, "left", "top"), 100, false)
@@ -556,16 +573,16 @@ internal static partial class Program
                 var tracker = Tracker();
                 var half = Placed(start, "left", "half");
                 var quarter = Placed(start, "left", "top");
-                tracker.Key(11, null, VK_LWIN, false, false, 0, 1);
-                tracker.Key(11, start, VK_LEFT, true, false, 10, 0);
+                tracker.Key(new(0, 11, 0, null, VK_LWIN, false, false, 1));
+                tracker.Key(new(0, 11, 10, start, VK_LEFT, true, false, 0));
                 tracker.KeyReleased(VK_LEFT);
-                tracker.Key(11, null, VK_RWIN, false, false, 30, 1);
+                tracker.Key(new(0, 11, 30, null, VK_RWIN, false, false, 1));
                 tracker.KeyReleased(VK_LWIN);
-                Equal<object?>(null, tracker.FinishKey(11, half, 50, false, "2026-10-28"));
-                tracker.Key(11, half, VK_UP, true, false, 60, 0);
+                Equal<object?>(null, tracker.FinishKey(new(0, 11, 50, half, false, "2026-10-28")));
+                tracker.Key(new(0, 11, 60, half, VK_UP, true, false, 0));
                 tracker.KeyReleased(VK_UP);
                 tracker.KeyReleased(VK_RWIN);
-                var result = tracker.FinishKey(11, quarter, 100, false, "2026-10-28");
+                var result = tracker.FinishKey(new(0, 11, 100, quarter, false, "2026-10-28"));
                 Equal(true, result is PlacementResult);
                 PlacementSample(output, (PlacementResult)result!, "W07");
             }
@@ -582,29 +599,25 @@ internal static partial class Program
                     var tracker = Tracker();
                     var half = Placed(start, "left", "half");
                     var quarter = Placed(start, "left", "top");
-                    tracker.Key(11, start, VK_LWIN, false, false, 0, 0);
-                    tracker.Key(11, start, VK_LEFT, true, false, 10, 0);
+                    tracker.Key(new(0, 11, 0, start, VK_LWIN, false, false, 0));
+                    tracker.Key(new(0, 11, 10, start, VK_LEFT, true, false, 0));
                     tracker.KeyReleased(VK_LEFT);
-                    tracker.Key(11, half, VK_UP, true, false, 20, 0);
-                    tracker.Key(11, quarter, VK_UP, true, false, 30, flags);
+                    tracker.Key(new(0, 11, 20, half, VK_UP, true, false, 0));
+                    tracker.Key(new(0, 11, 30, quarter, VK_UP, true, false, flags));
                     tracker.KeyReleased(VK_UP);
-                    tracker.Key(11, quarter, VK_UP, true, false, 40, 0);
+                    tracker.Key(new(0, 11, 40, quarter, VK_UP, true, false, 0));
                     Equal<WindowCandidate?>(
                         null,
                         tracker.ConfirmMaximize(
-                            11,
-                            start with
-                            {
-                                Show = SW_SHOWMAXIMIZED,
-                            },
-                            45,
-                            11,
-                            "2026-10-28"
+                            new(0, 11, 45, start with { Show = SW_SHOWMAXIMIZED }, 11, "2026-10-28")
                         )
                     );
                     tracker.KeyReleased(VK_UP);
                     tracker.KeyReleased(VK_LWIN);
-                    Equal<object?>(null, tracker.FinishKey(11, quarter, 50, false, "2026-10-28"));
+                    Equal<object?>(
+                        null,
+                        tracker.FinishKey(new(0, 11, 50, quarter, false, "2026-10-28"))
+                    );
                 }
             );
     }
@@ -622,10 +635,15 @@ internal static partial class Program
                 var tracker = Tracker();
                 var before = Placed(start, "left", "top");
                 var after = start with { Show = SW_SHOWMAXIMIZED };
-                tracker.Key(11, before, VK_UP, true, false, 0, 0);
-                var result = tracker.Complete(11, before, after, 20, 11, "2026-10-28", monitor);
+                tracker.Key(new(0, 11, 0, before, VK_UP, true, false, 0));
+                var result = tracker.Complete(
+                    new(0, 11, 20, before, after, 11, "2026-10-28", monitor)
+                );
                 tracker.KeyReleased(VK_UP);
-                Equal<object?>(null, tracker.FinishKey(11, after, 100, false, "2026-10-28"));
+                Equal<object?>(
+                    null,
+                    tracker.FinishKey(new(0, 11, 100, after, false, "2026-10-28"))
+                );
                 Equal(true, result is WindowCandidate);
                 var c = (WindowCandidate)result!;
                 int id = 1000 + output.Count;
@@ -646,17 +664,11 @@ internal static partial class Program
                 {
                     var before = i == 0 ? start : moved;
                     var after = i == 0 ? moved : start;
-                    tracker.Key(11, before, VK_RIGHT, true, false, i * 200, 0, shiftDown: true);
+                    tracker.Key(new(0, 11, i * 200, before, VK_RIGHT, true, false, 0, Shift: true));
                     tracker.KeyReleased(VK_RIGHT);
                     var c =
                         tracker.Complete(
-                            11,
-                            before,
-                            after,
-                            i * 200 + 50,
-                            11,
-                            "2026-10-28",
-                            after.Monitor
+                            new(0, 11, i * 200 + 50, before, after, 11, "2026-10-28", after.Monitor)
                         ) as WindowCandidate;
                     Equal(true, c is not null);
                     Equal("key", c!.origin);
@@ -675,19 +687,22 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 var before = start with { Arranged = true };
-                tracker.Key(11, before, VK_UP, true, false, 0, 0);
+                tracker.Key(new(0, 11, 0, before, VK_UP, true, false, 0));
                 var c =
                     tracker.Complete(
-                        11,
-                        before,
-                        start with
-                        {
-                            Show = SW_SHOWMAXIMIZED,
-                        },
-                        50,
-                        11,
-                        "2026-10-28",
-                        monitor
+                        new(
+                            0,
+                            11,
+                            50,
+                            before,
+                            start with
+                            {
+                                Show = SW_SHOWMAXIMIZED,
+                            },
+                            11,
+                            "2026-10-28",
+                            monitor
+                        )
                     ) as WindowCandidate;
                 Equal(true, c is not null);
                 Equal("key", c!.origin);
@@ -705,22 +720,15 @@ internal static partial class Program
                 var tracker = Tracker();
                 var half = Placed(start, "left", "half");
                 var quarter = Placed(start, "left", "top");
-                tracker.Key(11, start, VK_LEFT, true, false, 0, 0);
+                tracker.Key(new(0, 11, 0, start, VK_LEFT, true, false, 0));
                 tracker.KeyReleased(VK_LEFT);
-                tracker.Key(11, half, VK_UP, true, false, 50, 0);
+                tracker.Key(new(0, 11, 50, half, VK_UP, true, false, 0));
                 tracker.KeyReleased(VK_UP);
-                tracker.Key(11, quarter, VK_UP, true, false, 100, 0);
+                tracker.Key(new(0, 11, 100, quarter, VK_UP, true, false, 0));
                 tracker.KeyReleased(VK_UP);
                 var c =
                     tracker.FinishKey(
-                        11,
-                        start with
-                        {
-                            Show = SW_SHOWMAXIMIZED,
-                        },
-                        150,
-                        false,
-                        "2026-10-28"
+                        new(0, 11, 150, start with { Show = SW_SHOWMAXIMIZED }, false, "2026-10-28")
                     ) as WindowCandidate;
                 Equal(true, c is not null);
                 Equal(true, c!.before.arranged);
@@ -769,16 +777,21 @@ internal static partial class Program
                     var tracker = Tracker();
                     var after = Placed(start, "right", "bottom");
                     tracker.Key(
-                        11,
-                        start,
-                        VK_RIGHT,
-                        true,
-                        false,
-                        0,
-                        mode == "injected" ? LLKHF_INJECTED : 0
+                        new(
+                            0,
+                            11,
+                            0,
+                            start,
+                            VK_RIGHT,
+                            true,
+                            false,
+                            mode == "injected" ? LLKHF_INJECTED : 0
+                        )
                     );
                     tracker.KeyReleased(VK_RIGHT);
-                    tracker.Key(11, Placed(start, "right", "half"), VK_DOWN, true, false, 50, 0);
+                    tracker.Key(
+                        new(0, 11, 50, Placed(start, "right", "half"), VK_DOWN, true, false, 0)
+                    );
                     InterruptPlacementKey(mode, tracker, after);
                     PlacementTerminalState(work, mode, ref after);
                     FinishRejectedPlacementKey(mode, tracker, after);
@@ -793,15 +806,15 @@ internal static partial class Program
     )
     {
         if (mode == "cancel")
-            tracker.Key(11, after, 0x1b, false, false, 60, 0);
+            tracker.Key(new(0, 11, 60, after, 0x1b, false, false, 0));
         if (mode == "click")
-            tracker.Mouse(11, after, HTCAPTION, default, 60, 500, 0, false, true);
+            tracker.Mouse(new(0, 11, 60, after, HTCAPTION, default, 500, 0, false, true));
         if (mode == "modifier")
-            tracker.Key(11, null, VK_SHIFT, false, false, 60, 0);
+            tracker.Key(new(0, 11, 60, null, VK_SHIFT, false, false, 0));
         if (mode == "foreground")
             tracker.ForegroundChanged(12);
         if (mode == "repeat-expired")
-            tracker.Key(11, after, VK_DOWN, true, false, 1100, 0);
+            tracker.Key(new(0, 11, 1100, after, VK_DOWN, true, false, 0));
         if (mode == "stop")
             tracker.Reset(2);
         if (mode == "destroy")
@@ -900,11 +913,7 @@ internal static partial class Program
                         };
                     EndRejectedPlacementDrag(start, mode, tracker, (destination, destinationWork));
                     var result = tracker.FinishMove(
-                        11,
-                        after,
-                        5000,
-                        mode == "other-window" ? 12 : 11,
-                        "2026-10-28"
+                        new(0, 11, 5000, after, mode == "other-window" ? 12 : 11, "2026-10-28")
                     );
                     AssertRejectedPlacementDrag(mode, result);
                 }
@@ -919,15 +928,18 @@ internal static partial class Program
     {
         if (mode != "program")
             tracker.Mouse(
-                11,
-                start,
-                mode == "resize" ? 10 : HTCAPTION,
-                default,
-                0,
-                500,
-                0,
-                false,
-                true
+                new(
+                    0,
+                    11,
+                    0,
+                    start,
+                    mode == "resize" ? 10 : HTCAPTION,
+                    default,
+                    500,
+                    0,
+                    false,
+                    true
+                )
             );
         if (mode != "no-start")
             tracker.MoveStart(11, 100);
@@ -954,7 +966,7 @@ internal static partial class Program
                 mode == "injected" ? LLMHF_INJECTED : 0
             );
         if (mode == "cancel")
-            tracker.Key(11, start, 0x1b, false, false, 200, 0);
+            tracker.Key(new(0, 11, 200, start, 0x1b, false, false, 0));
     }
 
     private static void AssertRejectedPlacementDrag(string mode, object? result)

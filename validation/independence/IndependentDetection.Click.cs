@@ -96,9 +96,7 @@ internal static partial class IndependentDetection
             return null;
         return Capture(wire =>
             wire.CaptionClick(
-                g.Id.Generation,
-                g.Id.Input,
-                Date,
+                new(g.Id.Generation, g.Id.Input, Date),
                 new(CaptionState(ids), ids.Contains("W01"), true, true, 500, Start.Monitor)
             )
         );
@@ -122,48 +120,35 @@ internal static partial class IndependentDetection
         if (result is not { } completed)
             return null;
         return Capture(wire =>
-            wire.CaptionClick(g.Id.Generation, completed.Transaction, Date, completed.Evidence)
+            wire.CaptionClick(new(g.Id.Generation, completed.Transaction, Date), completed.Evidence)
         );
     }
 
     private static void BeginClickReplay(InactiveCaptionPolicy policy, Click g, WindowState before)
     {
         policy.Start(
-            11,
-            before,
-            g.Hit,
-            default,
-            0,
-            100,
-            g.Id.Input,
-            g.Eligible,
-            g.Physical,
-            g.Modifiers
+            new(new(11, before, 0, g.Id.Input), g.Hit, default, 100),
+            new(g.Eligible, g.Physical, g.Modifiers)
         );
         if (g.Switched)
-            policy.Foreground(11, 11, g.ForegroundTick);
+            policy.Foreground(new(11, 11, g.ForegroundTick));
         if (g.Motion > 0)
-            policy.Mouse(0x200, new() { X = g.Motion }, 0, false, 11, 7, 90);
+            policy.Mouse(new(0x200, new() { X = g.Motion }, 0, false), new(11, 7, 90));
         if (g.Released)
             policy.Mouse(
-                WM_LBUTTONUP,
-                default,
-                0,
-                g.Modifiers,
-                g.ReleaseTarget,
-                g.ReleaseProcess,
-                g.ReleaseAt
+                new(WM_LBUTTONUP, default, 0, g.Modifiers),
+                new(g.ReleaseTarget, g.ReleaseProcess, g.ReleaseAt)
             );
     }
 
     private static void ReplayClickResult(InactiveCaptionPolicy policy, Click g, WindowState after)
     {
         if (g.ForeignBeforeState)
-            policy.Foreground(12, 12, 140);
+            policy.Foreground(new(12, 12, 140));
         if (g.StateSeen)
-            policy.State(after, 150);
+            policy.State(new(after, 150));
         if (g.ForeignAfter)
-            policy.Foreground(12, 12, 160);
+            policy.Foreground(new(12, 12, 160));
         if (g.DragStarted || g.Cancelled)
             policy.Cancel();
     }

@@ -44,111 +44,138 @@ internal sealed partial class InactiveCaptionPolicy
         Fallback = false;
     }
 
-    internal bool Start(
-        nint target,
-        WindowState state,
-        int button,
-        Point point,
-        long at,
-        uint inputTick,
-        int id,
-        bool eligible,
-        bool physical,
-        bool modifiers
+    internal readonly record struct Press(
+        CaptionPressFacts Target,
+        int Button,
+        Point Point,
+        uint Tick
     )
     {
+        internal bool Fallback => Button is 1 or 0 or -1;
+    }
+
+    internal readonly record struct PressAdmission(bool Eligible, bool Physical, bool Modifiers)
+    {
+        internal bool Accepted => Eligible && Physical && !Modifiers;
+    }
+
+    internal readonly record struct MouseInput(
+        nint Message,
+        Point Point,
+        uint Flags,
+        bool Modifiers
+    )
+    {
+        internal bool Accepted => Flags == 0 && !Modifiers && Message is 0x200 or WM_LBUTTONUP;
+    }
+
+    internal readonly record struct MouseTarget(nint Window, uint Process, long At);
+
+    internal readonly record struct StateSample(WindowState? Window, long At);
+
+    internal readonly record struct ForegroundSample(nint Window, nint Current, uint Tick);
+
+    internal bool Start(Press input, PressAdmission admission)
+    {
         Cancel();
-        if (
-            !eligible
-            || !physical
-            || modifiers
-            || target == 0
-            || state.Process == 0
-            || state.Show is not (SW_SHOWNORMAL or SW_SHOWMAXIMIZED)
-            || !(
-                button is 1 or 0 or -1
-                || button == HTMINBUTTON
-                || button == HTMAXBUTTON && state.Show == SW_SHOWNORMAL
-            )
-        )
+        if (!admission.Accepted || !CanStart(input))
             return false;
-        Target = target;
-        Process = state.Process;
-        before = state;
-        press = point;
-        started = at;
-        tick = inputTick;
-        transaction = id;
-        hit = button;
-        Fallback = button is 1 or 0 or -1;
+        var target = input.Target;
+        Target = target.Target;
+        Process = target.Before.Process;
+        before = target.Before;
+        press = input.Point;
+        started = target.At;
+        tick = input.Tick;
+        transaction = target.Transaction;
+        hit = input.Button;
+        Fallback = input.Fallback;
         return true;
     }
 
-    internal void Mouse(
-        nint message,
-        Point point,
-        uint flags,
-        bool modifiers,
-        nint root,
-        uint process,
-        long at
-    )
+    private static bool CanStart(Press input)
+    {
+        var target = input.Target;
+        if (target.Target == 0 || target.Before.Process == 0)
+            return false;
+        uint show = target.Before.Show;
+        if (show is not (SW_SHOWNORMAL or SW_SHOWMAXIMIZED))
+            return false;
+        return input.Fallback || input.Button == HTMINBUTTON || IsMaximizePress(input);
+    }
+
+    private static bool IsMaximizePress(Press input) =>
+        input.Button == HTMAXBUTTON && input.Target.Before.Show == SW_SHOWNORMAL;
+
+    internal void Mouse(MouseInput input, MouseTarget root)
     {
         if (!Pending)
             return;
-        if (
-            flags != 0
-            || modifiers
-            || message is not (0x200 or WM_LBUTTONUP)
-            || !released
-                && (Math.Abs((long)point.X - press.X) > 4 || Math.Abs((long)point.Y - press.Y) > 4)
-        )
+        if (!input.Accepted || MovedBeforeRelease(input.Point))
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.CaptionMotionOrInputRejected);
             Cancel();
             return;
         }
-        if (message == WM_LBUTTONUP)
-        {
-            if (released || root != Target || process != Process || at - started is < 0 or > 500)
-            {
-                Diagnostic?.Invoke(WindowDiagnosticReason.CaptionReleaseRejected);
-                Cancel();
-            }
-            else
-            {
-                released = true;
-                releasedAt = at;
-            }
-        }
+        if (input.Message == WM_LBUTTONUP)
+            Release(root);
     }
 
-    internal void State(WindowState? after, long at)
+    private bool MovedBeforeRelease(Point point) => !released && OutsidePress(point);
+
+    private bool OutsidePress(Point point) =>
+        Math.Abs((long)point.X - press.X) > 4 || Math.Abs((long)point.Y - press.Y) > 4;
+
+    private void Release(MouseTarget root)
     {
-        if (!Pending)
+        if (!ValidRelease(root))
+        {
+            Diagnostic?.Invoke(WindowDiagnosticReason.CaptionReleaseRejected);
+            Cancel();
             return;
-        if (at - started > 500)
+        }
+        released = true;
+        releasedAt = root.At;
+    }
+
+    private bool ValidRelease(MouseTarget root) =>
+        !released
+        && root.Window == Target
+        && root.Process == Process
+        && root.At - started is >= 0 and <= 500;
+
+    internal void State(StateSample sample)
+    {
+        if (!Pending || sample.At - started > 500)
             return;
-        if (after is null || after.Process != Process || at - started < 0)
+        if (!MatchesState(sample.Window) || sample.At - started < 0)
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.CaptionStateRejected);
             Cancel();
             return;
         }
-        if ((hit == HTMINBUTTON || Fallback) && after.Show == SW_SHOWMINIMIZED)
-            terminal = "minimized";
-        if (
-            (hit == HTMAXBUTTON || Fallback && before!.Show == SW_SHOWNORMAL)
-            && after.Show == SW_SHOWMAXIMIZED
-        )
-            terminal = "maximized";
+        terminal = TerminalState(sample.Window!) ?? terminal;
     }
 
-    internal void Foreground(nint window, nint current, uint eventTick)
+    private bool MatchesState(WindowState? after) => after is not null && after.Process == Process;
+
+    private string? TerminalState(WindowState after) =>
+        after.Show switch
+        {
+            SW_SHOWMINIMIZED when hit == HTMINBUTTON || Fallback => "minimized",
+            SW_SHOWMAXIMIZED when CanMaximize() => "maximized",
+            _ => null,
+        };
+
+    private bool CanMaximize() => hit == HTMAXBUTTON || (Fallback && before!.Show == SW_SHOWNORMAL);
+
+    internal void Foreground(ForegroundSample sample)
     {
-        if (!Pending || unchecked((int)(eventTick - tick)) is < 0 or > 500 || window != current)
+        if (!Pending || sample.Window != sample.Current)
             return;
-        if (window == Target)
+        if (unchecked((int)(sample.Tick - tick)) is < 0 or > 500)
+            return;
+        if (sample.Window == Target)
             switched = true;
         else if (terminal != "minimized")
             Cancel();
@@ -157,11 +184,11 @@ internal sealed partial class InactiveCaptionPolicy
     internal CaptionPressFacts? PressFacts =>
         Pending && before is not null ? new(Target, before, started, transaction) : null;
 
-    internal CaptionCompletionFacts? PollFacts(WindowState? after, long at)
+    internal CaptionCompletionFacts? PollFacts(StateSample sample)
     {
         if (!Pending)
             return null;
-        long age = at - started;
+        long age = sample.At - started;
         // Existing conservative click boundary: allow event reordering, never join later input.
         if (age < 0 || age > 750)
         {
@@ -170,18 +197,18 @@ internal sealed partial class InactiveCaptionPolicy
         }
         if (age < 500)
         {
-            State(after, at);
+            State(sample);
             return null;
         }
-        var facts = CompletionFacts(after, at);
+        var facts = CompletionFacts(sample);
         if (facts?.HasResult != true)
             Diagnostic?.Invoke(WindowDiagnosticReason.CaptionNoResult);
         Cancel();
         return facts;
     }
 
-    private CaptionCompletionFacts? CompletionFacts(WindowState? after, long at) =>
-        after is not null && after.Process == Process && released
-            ? new(PressFacts!, after, hit, switched, terminal, releasedAt, at)
+    private CaptionCompletionFacts? CompletionFacts(StateSample sample) =>
+        sample.Window is { } after && after.Process == Process && released
+            ? new(PressFacts!, after, hit, switched, terminal, releasedAt, sample.At)
             : null;
 }

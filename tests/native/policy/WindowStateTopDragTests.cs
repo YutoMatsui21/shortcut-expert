@@ -39,7 +39,7 @@ internal static partial class Program
                     {
                         var tracker = BeginTopDragFixture(before, 1, diagnostic);
                         tracker.MouseReleased(new Point { X = 900, Y = 0 }, screen, screen, 0);
-                        return tracker.FinishMove(11, after, 500, 11, "2026-10-28");
+                        return tracker.FinishMove(new(0, 11, 500, after, 11, "2026-10-28"));
                     }
                     var reasons = new List<string>();
                     Equal(mode is "accepted" or "start-arranged", Run(null) is WindowCandidate);
@@ -80,10 +80,10 @@ internal static partial class Program
                     var tracker = Tracker();
                     var before = start with { MouseDockThresholdPx = 64 };
                     var after = max with { MouseDockThresholdPx = 64 };
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(new Point { X = 900, Y = gap }, screen, screen, 0);
-                    var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-31");
+                    var result = tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-31"));
                     Equal(gap >= 0 && gap <= 64, result is WindowCandidate);
                     if (result is WindowCandidate value)
                     {
@@ -107,20 +107,23 @@ internal static partial class Program
                 {
                     var tracker = Tracker();
                     var before = start with { MouseDockThresholdPx = threshold };
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(new Point { X = 900, Y = gap }, screen, screen, 0);
                     Equal(
                         gap == 2,
                         tracker.FinishMove(
-                            11,
-                            max with
-                            {
-                                MouseDockThresholdPx = threshold,
-                            },
-                            5000,
-                            11,
-                            "2026-10-31"
+                            new(
+                                0,
+                                11,
+                                5000,
+                                max with
+                                {
+                                    MouseDockThresholdPx = threshold,
+                                },
+                                11,
+                                "2026-10-31"
+                            )
                         ) is WindowCandidate
                     );
                 }
@@ -138,32 +141,28 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 tracker.Mouse(
-                    11,
-                    start with
-                    {
-                        MouseDockThresholdPx = 64,
-                    },
-                    HTCAPTION,
-                    default,
-                    0,
-                    500,
-                    0,
-                    false,
-                    true
+                    new(
+                        0,
+                        11,
+                        0,
+                        start with
+                        {
+                            MouseDockThresholdPx = 64,
+                        },
+                        HTCAPTION,
+                        default,
+                        500,
+                        0,
+                        false,
+                        true
+                    )
                 );
                 tracker.MoveStart(11, 100);
                 tracker.MouseReleased(new Point { X = 900, Y = 0 }, screen, screen, 0);
                 Equal<object?>(
                     null,
                     tracker.FinishMove(
-                        11,
-                        max with
-                        {
-                            MouseDockThresholdPx = 8,
-                        },
-                        5000,
-                        11,
-                        "2026-10-31"
+                        new(0, 11, 5000, max with { MouseDockThresholdPx = 8 }, 11, "2026-10-31")
                     )
                 );
             }
@@ -198,7 +197,7 @@ internal static partial class Program
                     {
                         var tracker = BeginTopDragFixture(start, HTCAPTION, diagnostic);
                         tracker.MouseReleased(new Point { X = 900, Y = gap }, screen, screen, 0);
-                        return tracker.FinishMove(11, max, 5000, 11, "2026-10-31");
+                        return tracker.FinishMove(new(0, 11, 5000, max, 11, "2026-10-31"));
                     }
 
                     var reasons = new List<WindowDiagnosticReason>();
@@ -217,7 +216,7 @@ internal static partial class Program
     {
         var tracker = Tracker();
         tracker.Diagnostic = diagnostic;
-        tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
+        tracker.Mouse(new(0, 11, 0, before, hit, default, 500, 0, false, true));
         if (hit == 1)
             tracker.MouseMoved(new Point { X = 500, Y = 100 }, 0);
         tracker.MoveStart(11, 100);
@@ -254,11 +253,11 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Mouse(11, start, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, start, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     Equal<object?>(
                         null,
-                        tracker.Complete(11, start, max, 200, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 200, start, max, 11, "2026-10-28", screen))
                     );
                     if (mode != "no-release")
                         tracker.MouseReleased(
@@ -268,10 +267,12 @@ internal static partial class Program
                             mode == "injected" ? LLMHF_INJECTED : 0
                         );
                     if (mode == "cancel")
-                        tracker.Key(11, start, 0x1b, false, false, 300, 0);
+                        tracker.Key(new(0, 11, 300, start, 0x1b, false, false, 0));
                     if (mode == "stop")
                         tracker.Reset(2);
-                    var result = tracker.FinishMove(11, after, 5000, foreground, "2026-10-28");
+                    var result = tracker.FinishMove(
+                        new(0, 11, 5000, after, foreground, "2026-10-28")
+                    );
                     Equal(valid, result is WindowCandidate);
                     if (valid)
                     {
@@ -281,7 +282,10 @@ internal static partial class Program
                         Equal(100L, evidence.inputAgeMs);
                         sample(evidence, "W03");
                     }
-                    Equal<object?>(null, tracker.FinishMove(11, max, 5001, 11, "2026-10-28"));
+                    Equal<object?>(
+                        null,
+                        tracker.FinishMove(new(0, 11, 5001, max, 11, "2026-10-28"))
+                    );
                 }
             );
     }

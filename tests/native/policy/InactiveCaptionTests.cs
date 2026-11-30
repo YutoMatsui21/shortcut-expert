@@ -90,16 +90,8 @@ internal static class InactiveCaptionTests
             var p = new InactiveCaptionPolicy();
             var before = state with { Show = maximizedStart ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL };
             bool started = p.Start(
-                11,
-                before,
-                maximize ? HTMAXBUTTON : HTMINBUTTON,
-                new(),
-                0,
-                100,
-                1,
-                true,
-                true,
-                false
+                new(new(11, before, 0, 1), maximize ? HTMAXBUTTON : HTMINBUTTON, new(), 100),
+                new(true, true, false)
             );
             string name = $"{maximize}/{maximizedStart}/{mode}";
             if (scenario.ExcludesRestore)
@@ -120,7 +112,7 @@ internal static class InactiveCaptionTests
         {
             var (maximize, _, mode) = scenario;
             if (mode != "no-foreground")
-                p.Foreground(11, 11, mode == "old-event" ? 99u : 101u);
+                p.Foreground(new(11, 11, mode == "old-event" ? 99u : 101u));
             var after = before with { Show = maximize ? SW_SHOWMAXIMIZED : SW_SHOWMINIMIZED };
             if (mode == "wrong-process")
                 after = after with { Process = 8 };
@@ -139,10 +131,10 @@ internal static class InactiveCaptionTests
             if (mode is "key" or "stopped")
                 p.Cancel();
             if (mode != "no-state")
-                p.State(after, 150);
+                p.State(new(after, 150));
             bool lostAfterMinimize = !scenario.Maximize && mode != "no-state";
             if (mode == "foreign-window" || lostAfterMinimize)
-                p.Foreground(12, 12, 160);
+                p.Foreground(new(12, 12, 160));
         }
 
         private static void ApplyRelease(
@@ -153,21 +145,16 @@ internal static class InactiveCaptionTests
         {
             string mode = scenario.Mode;
             if (mode == "state-before-release")
-                p.State(after, 90);
+                p.State(new(after, 90));
             if (mode == "move")
-                p.Mouse(0x200, new() { X = 5 }, 0, false, 11, 7, 95);
+                p.Mouse(new(0x200, new() { X = 5 }, 0, false), new(11, 7, 95));
             if (mode != "no-release")
                 p.Mouse(
-                    WM_LBUTTONUP,
-                    new(),
-                    mode == "injected" ? 1u : 0u,
-                    false,
-                    mode == "wrong-release" ? 12 : 11,
-                    7,
-                    mode == "late-release" ? 600 : 100
+                    new(WM_LBUTTONUP, new(), mode == "injected" ? 1u : 0u, false),
+                    new(mode == "wrong-release" ? 12 : 11, 7, mode == "late-release" ? 600 : 100)
                 );
             if (mode == "post-release-move")
-                p.Mouse(0x200, new() { X = 5 }, 0, false, 11, 7, 160);
+                p.Mouse(new(0x200, new() { X = 5 }, 0, false), new(11, 7, 160));
         }
 
         private void VerifyButton(
@@ -193,9 +180,12 @@ internal static class InactiveCaptionTests
                 {
                     var wire = new CandidateSink(samples.Add);
                     wire.Start(1, 2);
-                    wire.CaptionClick(1, completed.Transaction, "2026-11-04", completed.Evidence);
+                    wire.CaptionClick(
+                        new(1, completed.Transaction, "2026-11-04"),
+                        completed.Evidence
+                    );
                     wire.Stop();
-                    wire.CaptionClick(1, 2, "2026-11-04", completed.Evidence);
+                    wire.CaptionClick(new(1, 2, "2026-11-04"), completed.Evidence);
                 }
             }
         }
@@ -250,10 +240,10 @@ internal static class InactiveCaptionTests
             var before = state with { Show = initial };
             Check(
                 "unidentified physical click starts " + mode,
-                p.Start(11, before, 1, new(), 0, 100, 9, true, true, false)
+                p.Start(new(new(11, before, 0, 9), 1, new(), 100), new(true, true, false))
             );
             if (mode != "no-activation")
-                p.Foreground(11, 11, 110);
+                p.Foreground(new(11, 11, 110));
             var after = before with { Show = FallbackShow(scenario) };
             ReplayFallback(p, scenario, after);
             VerifyFallback(p, scenario, after);
@@ -269,17 +259,12 @@ internal static class InactiveCaptionTests
             if (mode == "drag")
                 p.Cancel(); // MOVESIZESTART transfers ownership to the existing tracker.
             p.Mouse(
-                WM_LBUTTONUP,
-                new(),
-                mode == "injected" ? 1u : 0u,
-                false,
-                mode == "wrong-release" ? 12 : 11,
-                7,
-                mode == "late-release" ? 501 : 100
+                new(WM_LBUTTONUP, new(), mode == "injected" ? 1u : 0u, false),
+                new(mode == "wrong-release" ? 12 : 11, 7, mode == "late-release" ? 501 : 100)
             );
-            p.State(after, 150);
+            p.State(new(after, 150));
             if (after.Show == SW_SHOWMINIMIZED)
-                p.Foreground(12, 12, 160);
+                p.Foreground(new(12, 12, 160));
         }
 
         private void VerifyFallback(
@@ -301,7 +286,10 @@ internal static class InactiveCaptionTests
                 {
                     var wire = new CandidateSink(samples.Add);
                     wire.Start(1, 2);
-                    wire.CaptionClick(1, completed.Transaction, "2026-11-04", completed.Evidence);
+                    wire.CaptionClick(
+                        new(1, completed.Transaction, "2026-11-04"),
+                        completed.Evidence
+                    );
                 }
             }
         }
@@ -323,16 +311,23 @@ internal static class InactiveCaptionTests
                 Check(
                     "reject " + mode,
                     !p.Start(
-                        11,
-                        mode == "minimized" ? state with { Show = SW_SHOWMINIMIZED } : state,
-                        mode == "unknown-button" ? HTCAPTION : HTMINBUTTON,
-                        new(),
-                        0,
-                        100,
-                        1,
-                        mode != "active",
-                        mode != "injected",
-                        mode == "modifier"
+                        new(
+                            new(
+                                11,
+                                mode == "minimized"
+                                    ? state with
+                                    {
+                                        Show = SW_SHOWMINIMIZED,
+                                    }
+                                    : state,
+                                0,
+                                1
+                            ),
+                            mode == "unknown-button" ? HTCAPTION : HTMINBUTTON,
+                            new(),
+                            100
+                        ),
+                        new(mode != "active", mode != "injected", mode == "modifier")
                     )
                 );
             }
@@ -342,11 +337,11 @@ internal static class InactiveCaptionTests
         {
             var dragTracker = new CandidateTracker();
             dragTracker.Reset(1);
-            dragTracker.Mouse(11, state, 1, new(), 0, 500, 0, false, false);
+            dragTracker.Mouse(new(0, 11, 0, state, 1, new(), 500, 0, false, false));
             var dragClick = new InactiveCaptionPolicy();
             Check(
                 "fallback retains shadow drag tracking",
-                dragClick.Start(11, state, 1, new(), 0, 100, 9, true, true, false)
+                dragClick.Start(new(new(11, state, 0, 9), 1, new(), 100), new(true, true, false))
                     && dragClick.Fallback
             );
             dragTracker.ForegroundChanged(11);

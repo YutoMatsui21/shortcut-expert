@@ -1,58 +1,31 @@
 using static NativeMethods;
-using Point = NativeMethods.Point;
 
 // Input and key-result replay for the fixed #172 v2 baseline.
 internal sealed partial class CandidateTracker
 {
-    internal void Mouse(
-        nint window,
-        WindowState before,
-        int hit,
-        Point point,
-        long now,
-        uint doubleClickTime,
-        uint flags,
-        bool modifiers,
-        bool foreground
-    ) =>
-        Mouse(
-            new(0, window, now, before, hit, point, doubleClickTime, flags, modifiers, foreground)
-        );
-
-    internal void Key(
-        nint window,
-        WindowState? before,
-        uint key,
-        bool winDown,
-        bool modifiers,
-        long now,
-        uint flags,
-        bool shiftDown = false,
-        bool altDown = false
-    ) => Key(new(0, window, now, before, key, winDown, modifiers, flags, shiftDown, altDown));
-
-    internal WindowCandidate? ConfirmMaximize(
-        nint window,
-        WindowState? after,
-        long now,
-        nint foreground,
-        string date
-    )
+    internal WindowCandidate? ConfirmMaximize(TickEvent result)
     {
+        var (window, after, now, foreground, date) = (
+            result.Target,
+            result.After,
+            result.At,
+            result.Foreground,
+            result.Date
+        );
         if (IndependentResults)
             return null;
         if (MaximizeTarget(now) is not { } target || target != window)
             return null;
         var pending = gestures.Maximize!;
-        if (foreground != window || after is null || after.Process != pending.Before.Process)
+        if (foreground != window || !SameMaximizeTarget(pending, after))
         {
             gestures.Maximize = null;
             gestures.RetireUnreferenced(Placement.Owns(window));
             return null;
         }
-        if (after.Show != SW_SHOWMAXIMIZED)
+        if (after!.Show != SW_SHOWMAXIMIZED)
             return null;
-        gestures.Complete(pending.Gesture, window, after, now);
+        gestures.Complete(pending.Gesture, new(window, new(now, after)));
         gestures.Maximize = null;
         gestures.Pending = null;
         Placement.Cancel();
@@ -69,38 +42,59 @@ internal sealed partial class CandidateTracker
         );
     }
 
-    internal object? FinishKey(
-        nint window,
-        WindowState? after,
-        long now,
-        bool injected,
-        string date
-    )
+    private static bool SameMaximizeTarget(GestureManager.Input pending, WindowState? after) =>
+        after is not null && after.Process == pending.Before.Process;
+
+    internal object? FinishKey(KeyResultEvent result)
     {
+        var (window, after, now, injected, date) = (
+            result.Target,
+            result.After,
+            result.At,
+            result.Injected,
+            result.Date
+        );
         if (injected)
         {
             gestures.Maximize = null;
             gestures.RetireUnreferenced(Placement.Owns(window));
         }
-        var confirmed = ConfirmMaximize(window, after, now, window, date);
+        var confirmed = ConfirmMaximize(new(0, window, now, after, window, date));
         if (confirmed is not null)
             return confirmed;
-        if (
-            gestures.Pending is { Route: "win-shift-left" or "win-shift-right" } move
-            && move.Window == window
-            && moveKeyReleased
-        )
-        {
-            if (injected || after is null)
-            {
-                ClearInput();
-                return null;
-            }
-            return Complete(window, move.Before, after, now, window, date, after.Monitor);
-        }
+        if (ReleasedMonitorInput(window) is { } move)
+            return FinishMonitorKey(result, move);
         if (Placement.WinHeld)
             return null;
         var placed = Placement.Finish(window, after, now, injected);
         return placed;
+    }
+
+    private GestureManager.Input? ReleasedMonitorInput(nint window) =>
+        gestures.Pending is { Route: "win-shift-left" or "win-shift-right" } move
+        && move.Window == window
+        && moveKeyReleased
+            ? move
+            : null;
+
+    private object? FinishMonitorKey(KeyResultEvent result, GestureManager.Input move)
+    {
+        if (result.Injected || result.After is not { } after)
+        {
+            ClearInput();
+            return null;
+        }
+        return Complete(
+            new(
+                0,
+                result.Target,
+                result.At,
+                move.Before,
+                after,
+                result.Target,
+                result.Date,
+                after.Monitor
+            )
+        );
     }
 }

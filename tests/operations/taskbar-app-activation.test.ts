@@ -20,67 +20,75 @@ test("W12 schema, numbers, strict meaning and unknown/negative evidence", () => 
         classify(fixture)?.shortcut,
         `Win + ${slot === 10 ? 0 : slot}`,
       );
-      for (const extra of [
-        { injected: true },
-        { conflicted: true },
-        { origin: "unknown" as const },
-        { route: "alt-tab" },
-        { date: "invalid" },
-      ])
-        assert.equal(classify({ ...fixture, ...extra }), null);
-      for (const extra of [
-        { slot: null },
-        { slot: 0 },
-        { slot: 11 },
-        { slot: 1.5 },
-        { mappingConfirmed: false },
-        { snapshotAgeMs: 751 },
-        { snapshotAgeMs: -1 },
-        { snapshotAgeMs: NaN },
-        { confirmationAgeMs: 2501 },
-        { confirmationAgeMs: -1 },
-      ])
-        assert.equal(
-          classify({ ...fixture, evidence: { ...fixture.evidence, ...extra } }),
-          null,
-        );
-      for (const field of [
-        "profile",
-        "slot",
-        "mappingConfirmed",
-        "snapshotAgeMs",
-        "confirmationAgeMs",
-        "monitor",
-      ]) {
-        const evidence: Record<string, unknown> = { ...fixture.evidence };
-        delete evidence[field];
-        assert.equal(candidateV2({ ...fixture, evidence }), null, field);
-      }
-      for (const extra of [
-        { profile: "unverified" },
-        { slot: 11 },
-        { slot: "1" },
-        { mappingConfirmed: "true" },
-        { snapshotAgeMs: Infinity },
-        { monitor: {} },
-      ])
-        assert.equal(
-          candidateV2({
-            ...fixture,
-            evidence: { ...fixture.evidence, ...extra },
-          }),
-          null,
-        );
-      assert.deepEqual(
-        candidateV2({
-          ...fixture,
-          appId: "private",
-          evidence: { ...fixture.evidence, appId: "private" },
-        }),
-        fixture,
-      );
+      checkNegativeEvidence(fixture);
+      checkStrictSchema(fixture);
     }
 });
+
+function checkNegativeEvidence(fixture: ReturnType<typeof taskbarFixture>) {
+  for (const extra of [
+    { injected: true },
+    { conflicted: true },
+    { origin: "unknown" as const },
+    { route: "alt-tab" },
+    { date: "invalid" },
+  ])
+    assert.equal(classify({ ...fixture, ...extra }), null);
+  for (const extra of [
+    { slot: null },
+    { slot: 0 },
+    { slot: 11 },
+    { slot: 1.5 },
+    { mappingConfirmed: false },
+    { snapshotAgeMs: 751 },
+    { snapshotAgeMs: -1 },
+    { snapshotAgeMs: NaN },
+    { confirmationAgeMs: 2501 },
+    { confirmationAgeMs: -1 },
+  ])
+    assert.equal(
+      classify({ ...fixture, evidence: { ...fixture.evidence, ...extra } }),
+      null,
+    );
+}
+
+function checkStrictSchema(fixture: ReturnType<typeof taskbarFixture>) {
+  for (const field of [
+    "profile",
+    "slot",
+    "mappingConfirmed",
+    "snapshotAgeMs",
+    "confirmationAgeMs",
+    "monitor",
+  ]) {
+    const evidence: Record<string, unknown> = { ...fixture.evidence };
+    delete evidence[field];
+    assert.equal(candidateV2({ ...fixture, evidence }), null, field);
+  }
+  for (const extra of [
+    { profile: "unverified" },
+    { slot: 11 },
+    { slot: "1" },
+    { mappingConfirmed: "true" },
+    { snapshotAgeMs: Infinity },
+    { monitor: {} },
+  ])
+    assert.equal(
+      candidateV2({
+        ...fixture,
+        evidence: { ...fixture.evidence, ...extra },
+      }),
+      null,
+    );
+  assert.deepEqual(
+    candidateV2({
+      ...fixture,
+      appId: "private",
+      evidence: { ...fixture.evidence, appId: "private" },
+    }),
+    fixture,
+  );
+}
 
 test("W12 real SQLite: both origins, three states, save-before-notify, replay, pause/stop and failure recovery", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "taskbar-input-"));
@@ -112,16 +120,7 @@ test("W12 real SQLite: both origins, three states, save-before-notify, replay, p
   });
   await coach.initialize();
   coach.begin(1);
-  let seq = 0;
-  for (const state of ["learning", "mastered", "excluded"] as const) {
-    await coach.setLearningState("W12", state);
-    for (const origin of ["mouse", "key"] as const) {
-      const fixture = taskbarFixture(origin, ++seq);
-      await coach.accept(fixture);
-      await coach.accept(fixture);
-      await coach.accept({ ...fixture, sequence: ++seq }); // a new delivery for same transaction
-    }
-  }
+  let seq = await deliverTaskbarStates(coach);
   assert.deepEqual(notices, ["Win + 0"]);
   assert.deepEqual(coach.snapshot().counts["2026-10-21"].W12, {
     mouse: 3,
@@ -135,20 +134,7 @@ test("W12 real SQLite: both origins, three states, save-before-notify, replay, p
   await coach.accept(taskbarFixture("mouse", ++seq));
   coach.begin(2);
   coach.pauseNotifications(false);
-  const commit = repository.commit.bind(repository);
-  let fail = true;
-  repository.commit = async (value) => {
-    if (fail && (value.count || value.counts?.length))
-      throw new Error("fixture-write-failure");
-    return commit(value);
-  };
-  await coach.accept({ ...taskbarFixture("mouse", 1), generation: 2 });
-  assert.equal(coach.snapshot().pendingSave, true);
-  assert.equal(notices.length, 1);
-  fail = false;
-  await coach.retrySave();
-  assert.equal(coach.snapshot().pendingSave, false);
-  assert.equal(notices.length, 1, "retry does not resurrect notification");
+  await checkWriteRecovery(coach, repository, () => notices.length);
   coach.begin(3);
   await coach.accept({ ...taskbarFixture("key", 1), generation: 3 });
   const records = await repository.query("2026-10-21", "2026-10-21");
@@ -160,3 +146,38 @@ test("W12 real SQLite: both origins, three states, save-before-notify, replay, p
     "not-observed",
   );
 });
+
+async function checkWriteRecovery(
+  coach: DurableCoach,
+  repository: SqliteRepository,
+  notifications: () => number,
+) {
+  const commit = repository.commit.bind(repository);
+  let fail = true;
+  repository.commit = async (value) => {
+    const writesCounts = value.count || value.counts?.length;
+    if (fail && writesCounts) throw new Error("fixture-write-failure");
+    return commit(value);
+  };
+  await coach.accept({ ...taskbarFixture("mouse", 1), generation: 2 });
+  assert.equal(coach.snapshot().pendingSave, true);
+  assert.equal(notifications(), 1);
+  fail = false;
+  await coach.retrySave();
+  assert.equal(coach.snapshot().pendingSave, false);
+  assert.equal(notifications(), 1, "retry does not resurrect notification");
+}
+
+async function deliverTaskbarStates(coach: DurableCoach) {
+  let seq = 0;
+  for (const state of ["learning", "mastered", "excluded"] as const) {
+    await coach.setLearningState("W12", state);
+    for (const origin of ["mouse", "key"] as const) {
+      const fixture = taskbarFixture(origin, ++seq);
+      await coach.accept(fixture);
+      await coach.accept(fixture);
+      await coach.accept({ ...fixture, sequence: ++seq }); // a new delivery for same transaction
+    }
+  }
+  return seq;
+}

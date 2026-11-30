@@ -490,13 +490,8 @@ internal sealed class Observer : IDisposable
         nint root = GetAncestor(WindowFromPhysicalPoint(mouse.Point), GA_ROOT);
         GetWindowThreadProcessId(root, out uint process);
         captionClick.Mouse(
-            message,
-            mouse.Point,
-            mouse.Flags,
-            CaptionModifiers(),
-            root,
-            process,
-            clock.ElapsedMilliseconds
+            new(message, mouse.Point, mouse.Flags, CaptionModifiers()),
+            new(root, process, clock.ElapsedMilliseconds)
         );
         CancelExpiredMouseFallback(fallback);
         return fallback;
@@ -623,24 +618,31 @@ internal sealed class Observer : IDisposable
         CaptionPressTarget target,
         MouseData mouse,
         nint pressForeground
-    ) =>
-        captionClick.Start(
-            target.Window,
-            target.State,
+    )
+    {
+        long at = clock.ElapsedMilliseconds;
+        uint tick = mouse.Time;
+        int id = NextTransaction();
+        var press = new InactiveCaptionPolicy.Press(
+            new(target.Window, target.State, at, id),
             target.Hit,
             mouse.Point,
-            clock.ElapsedMilliseconds,
-            mouse.Time,
-            NextTransaction(),
-            InactiveCaptionPolicy.EligiblePress(
-                switching.CaptionPressReady,
-                WindowSwitchObserver.Read(pressForeground, requireCaption: false),
-                WindowSwitchObserver.Read(target.Window, requireCaption: false),
-                target.State.Process
-            ),
-            (mouse.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) == 0,
-            CaptionModifiers()
+            tick
         );
+        return captionClick.Start(
+            press,
+            new(
+                InactiveCaptionPolicy.EligiblePress(
+                    switching.CaptionPressReady,
+                    WindowSwitchObserver.Read(pressForeground, requireCaption: false),
+                    WindowSwitchObserver.Read(target.Window, requireCaption: false),
+                    target.State.Process
+                ),
+                (mouse.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) == 0,
+                CaptionModifiers()
+            )
+        );
+    }
 
     private void DispatchMousePress(nint target, WindowState before, int hit, MouseData mouse) =>
         router.Dispatch(
@@ -819,7 +821,7 @@ internal sealed class Observer : IDisposable
             return;
         bool fallback = captionClick.Fallback;
         var after = Read(captionClick.Target, maximizeProcess: captionClick.Process);
-        if (captionClick.PollFacts(after, clock.ElapsedMilliseconds) is { } completedFacts)
+        if (captionClick.PollFacts(new(after, clock.ElapsedMilliseconds)) is { } completedFacts)
             router.Dispatch(new CaptionResultEvent(epoch, completedFacts));
         CancelExpiredMouseFallback(fallback);
     }
@@ -891,14 +893,14 @@ internal sealed class Observer : IDisposable
         else
         {
             captionClick.State(
-                Read(captionClick.Target, maximizeProcess: captionClick.Process),
-                clock.ElapsedMilliseconds
+                new(
+                    Read(captionClick.Target, maximizeProcess: captionClick.Process),
+                    clock.ElapsedMilliseconds
+                )
             );
             if (notification.Kind == EVENT_SYSTEM_FOREGROUND)
                 captionClick.Foreground(
-                    notification.Window,
-                    GetForegroundWindow(),
-                    notification.Time
+                    new(notification.Window, GetForegroundWindow(), notification.Time)
                 );
         }
         CancelExpiredMouseFallback(fallback);

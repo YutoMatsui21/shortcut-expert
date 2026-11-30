@@ -200,15 +200,9 @@ internal sealed class TaskbarDetector(
         manager.Reset(generation);
         var identity = new WindowState(process, "", 0, null);
         var input = manager.Begin(
-            (nint)snapshot.Root,
-            identity,
-            origin,
-            "taskbar",
-            at,
-            false,
-            false,
-            true,
-            fact.Transaction
+            new((nint)snapshot.Root, new(at, identity)),
+            new(false, false, true),
+            new(origin, "taskbar", fact.Transaction)
         );
         manager.AwaitResult(input.Gesture, at);
         var result = new ResultComposer(session, manager, sink, now).Begin(
@@ -281,7 +275,7 @@ internal sealed class TaskbarDetector(
     private void Confirm(Pending item, long at, MonitorBounds? monitor)
     {
         var input = item.Input;
-        if (!item.Manager.Complete(input.Gesture, input.Window, input.Before, at))
+        if (!item.Manager.Complete(input.Gesture, new(input.Window, new(at, input.Before))))
         {
             item.Result.Cancel();
             return;

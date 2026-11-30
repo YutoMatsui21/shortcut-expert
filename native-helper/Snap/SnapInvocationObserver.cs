@@ -92,7 +92,7 @@ internal sealed class SnapInvocationObserver(
         bool otherKeyPressed = down && key != 0x5a;
         if (injected || otherKeyPressed)
             pending = null;
-        if (keys.Step(key, down, injected))
+        if (keys.Step(new(key, down, injected)))
             PrepareKeyInvocation();
     }
 
@@ -355,14 +355,8 @@ internal sealed class SnapInvocationObserver(
         long at = now();
         if (
             !dwell.Sample(
-                target.Window,
-                at,
-                target.Exit,
-                buttons,
-                physicalMouse,
-                current.Hover,
-                target.Process,
-                verified
+                new(new(target.Window, target.Process, target.Exit, verified), at),
+                new(buttons, physicalMouse, current.Hover)
             )
         )
             return;

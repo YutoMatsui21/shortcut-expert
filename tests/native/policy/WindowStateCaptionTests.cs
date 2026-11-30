@@ -95,10 +95,10 @@ internal static partial class Program
                     var before = restore ? max : start;
                     var after = restore ? start : max;
                     int hit = WindowCaption.ResolveChildCaption(1, child, sameRoot, sameProcess);
-                    tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
-                    tracker.Mouse(11, before, hit, default, 100, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, hit, default, 500, 0, false, true));
+                    tracker.Mouse(new(0, 11, 100, before, hit, default, 500, 0, false, true));
                     var evidence =
-                        tracker.Complete(11, before, after, 150, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 150, before, after, 11, "2026-10-28", screen))
                         as WindowCandidate;
                     if (source == "caption")
                     {
@@ -125,15 +125,15 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 int hit = WindowCaption.ResolveChildCaption(1, HTCAPTION, true, true);
-                tracker.Mouse(11, start, hit, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, start, hit, default, 500, 0, false, true));
                 tracker.MoveStart(11, 100);
                 Equal<object?>(
                     null,
-                    tracker.Complete(11, start, max, 200, 11, "2026-10-28", screen)
+                    tracker.Complete(new(0, 11, 200, start, max, 11, "2026-10-28", screen))
                 );
                 tracker.MouseReleased(new Point { X = 900, Y = 0 }, screen, screen, 0);
                 var evidence = (WindowCandidate)
-                    tracker.FinishMove(11, max, 5000, 11, "2026-10-28")!;
+                    tracker.FinishMove(new(0, 11, 5000, max, 11, "2026-10-28"))!;
                 Equal("caption-top-drag", evidence.route);
                 Equal(100L, evidence.inputAgeMs);
                 sample(evidence, "W03");
@@ -186,11 +186,11 @@ internal static partial class Program
                 default,
                 doubleClick ? HTCAPTION : HTMAXBUTTON
             );
-            tracker.Mouse(11, max, hit, default, 0, 500, 0, false, true);
+            tracker.Mouse(new(0, 11, 0, max, hit, default, 500, 0, false, true));
             if (doubleClick)
-                tracker.Mouse(11, max, hit, default, 100, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 100, max, hit, default, 500, 0, false, true));
             var candidate = (WindowCandidate)
-                tracker.Complete(11, max, start, 150, 11, "2026-10-28", screen)!;
+                tracker.Complete(new(0, 11, 150, max, start, 11, "2026-10-28", screen))!;
             Equal("mouse", candidate.origin);
             Equal(doubleClick ? "caption-double-click" : "max-button", candidate.route);
             sample(candidate, "W04");

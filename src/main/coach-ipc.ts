@@ -32,6 +32,20 @@ function isCommand(value: unknown): value is Command {
   );
 }
 
+function isWindowCommand(
+  value: unknown,
+): value is Parameters<Requests["windowCommand"]>[0] {
+  return value === "minimize" || value === "maximize" || value === "hide";
+}
+
+function isRecordsDate(value: unknown): value is string {
+  return typeof value === "string" && validDate(value);
+}
+
+function isRecordsRange(from: string, to: string): boolean {
+  return from <= to && to <= daysBefore(from, -59);
+}
+
 export function registerCoachIpc(
   getWindow: () => BrowserWindow | null,
   requests: Requests,
@@ -70,21 +84,14 @@ export function registerCoachIpc(
   );
   ipcMain.handle("coach:window", (event, value: unknown) => {
     assertSender(event);
-    if (value !== "minimize" && value !== "maximize" && value !== "hide")
-      throw new Error("Unknown window command.");
+    if (!isWindowCommand(value)) throw new Error("Unknown window command.");
     return requests.windowCommand(value);
   });
   ipcMain.handle("coach:get-records", (event, from: unknown, to: unknown) => {
     assertSender(event);
-    if (
-      typeof from !== "string" ||
-      typeof to !== "string" ||
-      !validDate(from) ||
-      !validDate(to) ||
-      from > to ||
-      to > daysBefore(from, -59) ||
-      !requests.getRecords
-    )
+    if (!isRecordsDate(from) || !isRecordsDate(to))
+      throw new Error("Invalid range.");
+    if (!isRecordsRange(from, to) || !requests.getRecords)
       throw new Error("Invalid range.");
     return requests.getRecords(from, to);
   });

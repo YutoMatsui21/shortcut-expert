@@ -44,15 +44,9 @@ internal sealed class CaptionClickResultAdapter
     {
         Cancel();
         input = gestures.Begin(
-            facts.Target,
-            facts.Before,
-            "mouse",
-            "inactive-caption-click",
-            facts.At,
-            false,
-            false,
-            true,
-            facts.Transaction
+            new(facts.Target, new(facts.At, facts.Before)),
+            new(false, false, true),
+            new("mouse", "inactive-caption-click", facts.Transaction)
         );
         var composer = new ResultComposer(session, gestures, sink, () => now);
         long deadline = facts.At + 750;
@@ -78,7 +72,7 @@ internal sealed class CaptionClickResultAdapter
             return;
         now = facts.At;
         gestures.AwaitResult(input.Gesture, facts.ReleasedAt);
-        if (!gestures.Complete(input.Gesture, input.Window, facts.After, now))
+        if (!gestures.Complete(input.Gesture, new(input.Window, new(now, facts.After))))
         {
             pending.Cancel();
             return;

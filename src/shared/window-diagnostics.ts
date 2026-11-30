@@ -203,24 +203,35 @@ export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],
   number
 >;
+function isDiagnosticObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasDiagnosticCount(
+  raw: Record<string, unknown>,
+  key: string,
+): boolean {
+  return (
+    Object.hasOwn(raw, key) &&
+    Number.isInteger(raw[key]) &&
+    Number(raw[key]) >= 0 &&
+    Number(raw[key]) <= 1000
+  );
+}
+
 export function parseWindowDiagnostics(
   value: unknown,
 ): WindowDiagnosticCounts | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
+  if (!isDiagnosticObject(value)) return null;
+  const raw = value;
+  if (Object.keys(raw).length !== windowDiagnosticKeys.length) return null;
   if (
-    Object.keys(raw).length !== windowDiagnosticKeys.length ||
     Object.keys(raw).some(
       (key) => !windowDiagnosticKeys.some((allowed) => allowed === key),
-    ) ||
-    windowDiagnosticKeys.some(
-      (key) =>
-        !Object.hasOwn(raw, key) ||
-        !Number.isInteger(raw[key]) ||
-        Number(raw[key]) < 0 ||
-        Number(raw[key]) > 1000,
     )
   )
+    return null;
+  if (!windowDiagnosticKeys.every((key) => hasDiagnosticCount(raw, key)))
     return null;
   return Object.fromEntries(
     windowDiagnosticKeys.map((key) => [key, Number(raw[key])]),

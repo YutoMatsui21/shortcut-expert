@@ -33,58 +33,15 @@ internal sealed partial class CandidateSink
         }
     }
 
-    internal void CaptionClick(
-        int epoch,
-        int transaction,
-        string date,
-        CaptionClickEvidence evidence
-    )
-    {
-        lock (gate)
-        {
-            if (generation == 0 || epoch != generation)
-                return;
-            Submit(
-                new CandidateDraft(
-                    generation,
-                    transaction,
-                    date,
-                    "mouse",
-                    "inactive-caption-click",
-                    false,
-                    false,
-                    evidence
-                )
-            );
-        }
-    }
+    internal readonly record struct LegacyInput(int Generation, int Transaction, string Date);
 
-    internal void Close(
-        int epoch,
-        int transaction,
-        string date,
-        string origin,
-        WindowCloseEvidence evidence
-    )
-    {
-        lock (gate)
-        {
-            if (generation == 0 || epoch != generation)
-                return;
-            Submit(
-                new CandidateDraft(
-                    generation,
-                    transaction,
-                    date,
-                    origin,
-                    origin == "mouse" ? "close-button" : "alt-f4",
-                    false,
-                    false,
-                    evidence
-                )
-            );
-        }
-    }
+    private readonly record struct LegacyRoute(string Origin, string Route);
+
+    internal void CaptionClick(LegacyInput input, CaptionClickEvidence evidence) =>
+        SubmitLegacy(input, new("mouse", "inactive-caption-click"), evidence);
+
+    internal void Close(LegacyInput input, string origin, WindowCloseEvidence evidence) =>
+        SubmitLegacy(input, new(origin, origin == "mouse" ? "close-button" : "alt-f4"), evidence);
 
     internal void Placement(int epoch, string date, PlacementResult result)
     {
@@ -110,52 +67,29 @@ internal sealed partial class CandidateSink
         }
     }
 
-    internal void Switch(
-        int epoch,
-        int transaction,
-        string date,
-        string origin,
-        WindowSwitchEvidence evidence
-    )
-    {
-        lock (gate)
-        {
-            if (generation == 0 || epoch != generation)
-                return;
-            Submit(
-                new CandidateDraft(
-                    generation,
-                    transaction,
-                    date,
-                    origin,
-                    origin == "mouse" ? "direct-click" : "alt-tab",
-                    false,
-                    false,
-                    evidence
-                )
-            );
-        }
-    }
+    internal void Switch(LegacyInput input, string origin, WindowSwitchEvidence evidence) =>
+        SubmitLegacy(input, new(origin, origin == "mouse" ? "direct-click" : "alt-tab"), evidence);
 
-    internal void Taskbar(
-        int epoch,
-        int transaction,
-        string date,
-        string origin,
-        TaskbarInputEvidence evidence
-    )
+    internal void Taskbar(LegacyInput input, string origin, TaskbarInputEvidence evidence) =>
+        SubmitLegacy(
+            input,
+            new(origin, origin == "mouse" ? "taskbar-click" : "win-digit"),
+            evidence
+        );
+
+    private void SubmitLegacy(LegacyInput input, LegacyRoute route, Evidence evidence)
     {
         lock (gate)
         {
-            if (generation == 0 || epoch != generation)
+            if (generation == 0 || input.Generation != generation)
                 return;
             Submit(
-                new CandidateDraft(
+                new(
                     generation,
-                    transaction,
-                    date,
-                    origin,
-                    origin == "mouse" ? "taskbar-click" : "win-digit",
+                    input.Transaction,
+                    input.Date,
+                    route.Origin,
+                    route.Route,
                     false,
                     false,
                     evidence

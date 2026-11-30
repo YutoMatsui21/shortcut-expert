@@ -19,12 +19,11 @@ internal sealed record TaskbarSnapshot(
     internal bool Same(TaskbarSnapshot other) =>
         Error is null
         && other.Error is null
-        && Root == other.Root
-        && X == other.X
-        && Y == other.Y
-        && W == other.W
-        && H == other.H
+        && Geometry == other.Geometry
         && Items.SequenceEqual(other.Items);
+
+    private (long Root, double X, double Y, double Width, double Height) Geometry =>
+        (Root, X, Y, W, H);
 
     internal int Hit(Point point)
     {
@@ -33,16 +32,17 @@ internal sealed record TaskbarSnapshot(
         for (int i = 0; i < Math.Min(10, Items.Length); i++)
         {
             var item = Items[i];
-            if (
-                point.X >= item.X
-                && point.X < item.X + item.W
-                && point.Y >= item.Y
-                && point.Y < item.Y + item.H
-            )
+            if (Contains(item, point))
                 return i + 1;
         }
         return 0;
     }
+
+    private static bool Contains(TaskbarItem item, Point point) =>
+        point.X >= item.X
+        && point.X < item.X + item.W
+        && point.Y >= item.Y
+        && point.Y < item.Y + item.H;
 }
 
 internal sealed class TaskbarKeys
@@ -74,31 +74,35 @@ internal sealed class TaskbarKeys
             return 0;
         if (injected)
         {
-            tainted = true;
-            if (down)
-                synthetic.Add(key);
-            else
-                synthetic.Remove(key);
+            UpdateHeld(synthetic, key, down);
             return 0;
         }
         bool repeat = held.Contains(key);
-        if (down)
-            held.Add(key);
-        else
-            held.Remove(key);
-        bool modifiers = held.Any(k => k is 0x10 or 0x11 or 0x12 || k is >= 0xa0 and <= 0xa5);
-        return
-            down
-            && !repeat
-            && !tainted
-            && !modifiers
-            && (held.Contains(0x5b) || held.Contains(0x5c))
-            && key is >= 0x30 and <= 0x39
-            ? key == 0x30
-                ? 10
-                : (int)key - 0x30
-            : 0;
+        UpdateHeld(held, key, down);
+        return down && !repeat && CanActivateSlot() ? Slot(key) : 0;
     }
+
+    private static void UpdateHeld(HashSet<uint> keys, uint key, bool down)
+    {
+        if (down)
+            keys.Add(key);
+        else
+            keys.Remove(key);
+    }
+
+    private bool CanActivateSlot()
+    {
+        bool modifiers = held.Any(k => k is 0x10 or 0x11 or 0x12 || k is >= 0xa0 and <= 0xa5);
+        return !tainted && !modifiers && (held.Contains(0x5b) || held.Contains(0x5c));
+    }
+
+    private static int Slot(uint key) =>
+        key switch
+        {
+            0x30 => 10,
+            >= 0x31 and <= 0x39 => (int)key - 0x30,
+            _ => 0,
+        };
 }
 
 internal sealed record TaskbarPending(
@@ -118,11 +122,15 @@ internal sealed class TaskbarConfirmation
     internal void Clear() => pending.Clear();
 
     internal static bool Valid(TaskbarPending value) =>
-        value.Snapshot.Error is null
-        && value.Snapshot.Root != 0
-        && value.Slot >= 1
-        && value.Slot <= Math.Min(10, value.Snapshot.Items.Length)
+        KnownSnapshot(value.Snapshot)
+        && ValidSlot(value)
         && value.At - value.SnapshotAt is >= 0 and <= 750;
+
+    private static bool KnownSnapshot(TaskbarSnapshot snapshot) =>
+        snapshot.Error is null && snapshot.Root != 0;
+
+    private static bool ValidSlot(TaskbarPending value) =>
+        value.Slot >= 1 && value.Slot <= Math.Min(10, value.Snapshot.Items.Length);
 
     internal void Add(TaskbarPending value)
     {

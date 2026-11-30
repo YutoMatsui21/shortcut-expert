@@ -10,71 +10,12 @@ import type { SqliteRepository } from "./sqlite-repository";
 
 // Called only by --storage-smoke --comparison-smoke, before the fixture Coach is created.
 export async function seedComparisonCoverage(repository: SqliteRepository) {
-  const today = localDate(),
-    state = await repository.load(today);
-  let sequence = 0;
-  // Complete coverage must be born observed; migration's unknown/gap is deliberately irreversible.
-  for (const offset of [0, 7])
-    for (const origin of ["mouse", "key"] as const) {
-      const times =
-        offset === 0 ? (origin === "key" ? 3 : 1) : origin === "mouse" ? 3 : 1;
-      for (let i = 0; i < times; i++)
-        await repository.commit({
-          epoch: state.epoch,
-          writeSession: repository.session,
-          sequence: ++sequence,
-          today,
-          coverage: [],
-          count: { day: daysBefore(today, offset), operation: "W03", origin },
-        });
-    }
+  const today = localDate();
+  const state = await repository.load(today);
+  const commit = comparisonCommit(repository, today, state.epoch);
+  await seedComparisonCounts(today, commit);
   for (let offset = 0; offset < 60; offset++) {
-    const day = daysBefore(today, offset),
-      next = daysBefore(day, -1);
-    const activeMs =
-      new Date(next + "T00:00:00").getTime() -
-      new Date(day + "T00:00:00").getTime();
-    const coverage: RecordMutation["coverage"] = (["W03", "W12"] as const).map(
-      (operation) => ({
-        day,
-        operation,
-        value: {
-          knowledge: "observed",
-          activeMs,
-          gap: false,
-          capabilityRevision: "comparison-fixture",
-        },
-      }),
-    );
-    if (offset === 7)
-      coverage.push({
-        day,
-        operation: "W02",
-        value: {
-          knowledge: "observed",
-          activeMs: 1000,
-          gap: true,
-          capabilityRevision: "comparison-fixture",
-        },
-      });
-    if (offset === 0)
-      coverage.push({
-        day,
-        operation: "W04",
-        value: {
-          knowledge: "observed",
-          activeMs: 1000,
-          gap: true,
-          capabilityRevision: "comparison-fixture",
-        },
-      });
-    await repository.commit({
-      epoch: state.epoch,
-      writeSession: repository.session,
-      sequence: ++sequence,
-      today,
-      coverage,
-    });
+    await commit({ coverage: comparisonCoverage(today, offset) });
   }
   await repository.saveSettings({
     opened: true,
@@ -92,10 +33,116 @@ export async function seedComparisonCoverage(repository: SqliteRepository) {
   });
 }
 
+function comparisonCommit(
+  repository: SqliteRepository,
+  today: string,
+  epoch: RecordMutation["epoch"],
+) {
+  let sequence = 0;
+  return (fields: Pick<RecordMutation, "coverage" | "count">) =>
+    repository.commit({
+      epoch,
+      writeSession: repository.session,
+      sequence: ++sequence,
+      today,
+      ...fields,
+    });
+}
+
+async function seedComparisonCounts(
+  today: string,
+  commit: ReturnType<typeof comparisonCommit>,
+) {
+  // Complete coverage must be born observed; migration's unknown/gap is deliberately irreversible.
+  for (const [offset, origin, times] of [
+    [0, "mouse", 1],
+    [0, "key", 3],
+    [7, "mouse", 3],
+    [7, "key", 1],
+  ] as const) {
+    for (let i = 0; i < times; i++) {
+      await commit({
+        coverage: [],
+        count: { day: daysBefore(today, offset), operation: "W03", origin },
+      });
+    }
+  }
+}
+
+function comparisonCoverage(
+  today: string,
+  offset: number,
+): RecordMutation["coverage"] {
+  const day = daysBefore(today, offset),
+    next = daysBefore(day, -1);
+  const activeMs =
+    new Date(next + "T00:00:00").getTime() -
+    new Date(day + "T00:00:00").getTime();
+  const coverage: RecordMutation["coverage"] = (["W03", "W12"] as const).map(
+    (operation) => ({
+      day,
+      operation,
+      value: {
+        knowledge: "observed",
+        activeMs,
+        gap: false,
+        capabilityRevision: "comparison-fixture",
+      },
+    }),
+  );
+  const incomplete = comparisonGap(day, offset);
+  if (incomplete) coverage.push(incomplete);
+  return coverage;
+}
+
+function comparisonGap(
+  day: string,
+  offset: number,
+): RecordMutation["coverage"][number] | undefined {
+  const operation = offset === 7 ? "W02" : offset === 0 ? "W04" : undefined;
+  if (!operation) return undefined;
+  return {
+    day,
+    operation,
+    value: {
+      knowledge: "observed",
+      activeMs: 1000,
+      gap: true,
+      capabilityRevision: "comparison-fixture",
+    },
+  };
+}
+
 export async function runRecordsComparisonSmoke(window: BrowserWindow) {
   window.show();
   window.focus();
   await selectPage(window, "記録");
+  const page = comparisonPage(window);
+  await page.ready();
+  await checkComparisonRows(window, page);
+  await checkComparisonIpc(window);
+  const sizes: unknown[] = [];
+  await checkComparisonFilters(window, page);
+  const decisions = await checkComparisonDecisions(window, page);
+  await writeFile(
+    join(app.getPath("userData"), "records-comparison-decisions.json"),
+    JSON.stringify({ fixtureOnly: true, decisions }, null, 2),
+  );
+  await writeFile(
+    join(app.getPath("userData"), "records-comparison-layout.json"),
+    JSON.stringify({ fixtureOnly: true, sizes }, null, 2),
+  );
+  return {
+    fixtureOnly: true,
+    comparisonDecisionTable: true,
+    sqliteWorker: true,
+    realIpc: true,
+    filters: true,
+    naturalInputVerified: false,
+  };
+}
+
+function comparisonPage(window: BrowserWindow) {
   const ready = () =>
     waitForLearning(
       window,
@@ -120,7 +167,15 @@ export async function runRecordsComparisonSmoke(window: BrowserWindow) {
         mouse:row.querySelector('[data-kind="mouse"]').textContent,key:row.querySelector('[data-kind="key"]').textContent,
         rate:row.querySelector('.record-rate').textContent}))};
   })()`);
-  await ready();
+  return { ready, choose, read };
+}
+
+type ComparisonPage = ReturnType<typeof comparisonPage>;
+
+async function checkComparisonRows(
+  window: BrowserWindow,
+  { choose, read }: ComparisonPage,
+) {
   let view = await read();
   assert.equal(view.rate, "75.0%");
   assert.equal(view.improvement, "+50.0pt");
@@ -157,7 +212,9 @@ export async function runRecordsComparisonSmoke(window: BrowserWindow) {
     ),
     true,
   );
+}
 
+async function checkComparisonIpc(window: BrowserWindow) {
   // Count differences for observed zero / unknown must also arrive intact over the real IPC.
   const model = await window.webContents.executeJavaScript(
     `window.coach.getRecordSummary({period:7,filter:'all',sort:'rate'})`,
@@ -178,7 +235,12 @@ export async function runRecordsComparisonSmoke(window: BrowserWindow) {
     model.rows.find((r: { id: string }) => r.id === "W07").comparison.total,
     null,
   );
-  const sizes: unknown[] = [];
+}
+
+async function checkComparisonFilters(
+  window: BrowserWindow,
+  { ready, choose, read }: ComparisonPage,
+) {
   assert.equal(
     await window.webContents.executeJavaScript(
       `document.querySelector('[aria-label="前期間比について"] .tooltip')?.textContent`,
@@ -186,7 +248,7 @@ export async function runRecordsComparisonSmoke(window: BrowserWindow) {
     "直前の7日間との差です。",
   );
   await choose("集計対象", "learning");
-  view = await read();
+  let view = await read();
   assert.equal(view.info, 0);
   assert.equal(view.improvement, "+50.0pt");
   assert.equal(
@@ -218,70 +280,78 @@ export async function runRecordsComparisonSmoke(window: BrowserWindow) {
   assert.equal(view.keyDifference, "0");
   assert.equal(view.improvement, "ー");
   assert.equal(view.info, 0);
+}
+
+const comparisonDecisions = [
+  [
+    "W02",
+    {
+      rate: "100.0%",
+      key: "2回",
+      mouse: "0回",
+      keyDifference: "+2",
+      mouseDifference: "0",
+      improvement: "ー",
+    },
+  ],
+  [
+    "W04",
+    {
+      rate: "記録なし",
+      key: "0回",
+      mouse: "0回",
+      keyDifference: "0",
+      mouseDifference: "-2",
+      improvement: "ー",
+    },
+  ],
+  [
+    "W06",
+    {
+      rate: "0.0%",
+      key: "0回",
+      mouse: "1回",
+      keyDifference: "ー",
+      mouseDifference: "ー",
+      improvement: "ー",
+    },
+  ],
+  [
+    "W07",
+    {
+      rate: "ー",
+      key: "ー",
+      mouse: "ー",
+      keyDifference: "ー",
+      mouseDifference: "ー",
+      improvement: "ー",
+    },
+  ],
+  [
+    "W11",
+    {
+      rate: "75.0%",
+      key: "3回",
+      mouse: "1回",
+      keyDifference: "+2",
+      mouseDifference: "0",
+      improvement: "+25.0pt",
+    },
+  ],
+] as const;
+
+async function checkComparisonDecisions(
+  window: BrowserWindow,
+  { ready, choose, read }: ComparisonPage,
+) {
   // Isolate each decision-table row as a KPI as well, so count differences are visibly asserted.
   const decisions = [];
-  for (const [id, expected] of [
-    [
-      "W02",
-      {
-        rate: "100.0%",
-        key: "2回",
-        mouse: "0回",
-        keyDifference: "+2",
-        mouseDifference: "0",
-        improvement: "ー",
-      },
-    ],
-    [
-      "W04",
-      {
-        rate: "記録なし",
-        key: "0回",
-        mouse: "0回",
-        keyDifference: "0",
-        mouseDifference: "-2",
-        improvement: "ー",
-      },
-    ],
-    [
-      "W06",
-      {
-        rate: "0.0%",
-        key: "0回",
-        mouse: "1回",
-        keyDifference: "ー",
-        mouseDifference: "ー",
-        improvement: "ー",
-      },
-    ],
-    [
-      "W07",
-      {
-        rate: "ー",
-        key: "ー",
-        mouse: "ー",
-        keyDifference: "ー",
-        mouseDifference: "ー",
-        improvement: "ー",
-      },
-    ],
-    [
-      "W11",
-      {
-        rate: "75.0%",
-        key: "3回",
-        mouse: "1回",
-        keyDifference: "+2",
-        mouseDifference: "0",
-        improvement: "+25.0pt",
-      },
-    ],
-  ] as const) {
+  for (const [id, expected] of comparisonDecisions) {
     await window.webContents.executeJavaScript(
       `window.coach.setLearningState('${id}','learning')`,
     );
     await choose("集計対象", "learning");
-    view = await read();
+    const view = await read();
     for (const [key, value] of Object.entries(expected))
       assert.equal(view[key], value, id + " " + key);
     assert.equal(view.info, 0); // No missing-coverage UI.
@@ -291,20 +361,5 @@ export async function runRecordsComparisonSmoke(window: BrowserWindow) {
     );
     await ready();
   }
-  await writeFile(
-    join(app.getPath("userData"), "records-comparison-decisions.json"),
-    JSON.stringify({ fixtureOnly: true, decisions }, null, 2),
-  );
-  await writeFile(
-    join(app.getPath("userData"), "records-comparison-layout.json"),
-    JSON.stringify({ fixtureOnly: true, sizes }, null, 2),
-  );
-  return {
-    fixtureOnly: true,
-    comparisonDecisionTable: true,
-    sqliteWorker: true,
-    realIpc: true,
-    filters: true,
-    naturalInputVerified: false,
-  };
+  return decisions;
 }

@@ -24,33 +24,38 @@ internal static class InputDetectionFacts
 
     internal static bool Valid(
         GestureManager.Input input,
-        WindowState after,
-        long at,
+        GestureManager.Snapshot result,
         long limit = 1000
     ) =>
         input is { Injected: false, Conflicted: false, Matched: true }
-        && input.Before.Process == after.Process
-        && Recent(input, at, limit);
+        && input.Before.Process == result.State.Process
+        && Recent(input, result, limit);
 
-    private static bool Recent(GestureManager.Input input, long at, long limit) =>
-        at - input.At >= 0 && at - input.At <= limit;
+    private static bool Recent(
+        GestureManager.Input input,
+        GestureManager.Snapshot result,
+        long limit
+    )
+    {
+        long age = result.At - input.At;
+        return age >= 0 && age <= limit;
+    }
 }
 
 internal static partial class MonitorMoveDetector
 {
     internal static IndependentMonitorMoveProof? Key(
         GestureManager.Input input,
-        WindowState after,
-        long at
+        GestureManager.Snapshot result
     )
     {
         var before = input.Before;
-        if (
-            !InputDetectionFacts.Valid(input, after, at)
-            || !InputDetectionFacts.MoveContext(before, after)
-            || before.Monitor == after.Monitor
-            || input.Route is not ("win-shift-left" or "win-shift-right")
-        )
+        var after = result.State;
+        if (!InputDetectionFacts.Valid(input, result))
+            return null;
+        if (!InputDetectionFacts.MoveContext(before, after) || before.Monitor == after.Monitor)
+            return null;
+        if (input.Route is not ("win-shift-left" or "win-shift-right"))
             return null;
         var direction = HorizontalDirection(before, after);
         return new(
@@ -59,7 +64,7 @@ internal static partial class MonitorMoveDetector
                 : IndependentMonitorMoveRoute.WinShiftRight,
             true,
             true,
-            at - input.At,
+            result.At - input.At,
             before.Monitor!,
             after.Monitor!,
             direction,
@@ -72,11 +77,9 @@ internal static partial class MonitorMoveDetector
         WindowState after
     )
     {
-        if (
-            !before.HorizontalPair
-            || !after.HorizontalPair
-            || before.Monitor!.y != after.Monitor!.y
-        )
+        if (!before.HorizontalPair || !after.HorizontalPair)
+            return null;
+        if (before.Monitor!.y != after.Monitor!.y)
             return null;
         return after.Monitor!.x < before.Monitor!.x
             ? IndependentMoveDirection.Left
@@ -93,31 +96,32 @@ internal static partial class MaximizeDetector
 {
     internal static IndependentStateProof? Key(
         GestureManager.Input? input,
-        WindowState after,
-        long at
+        GestureManager.Snapshot result
     ) =>
         input is { Route: "win-up" }
-        && InputDetectionFacts.Valid(input, after, at)
-        && MaximizeTransition(input.Before, after)
-            ? Proof(input, after, IndependentStateRoute.WinUp, at - input.At)
+        && InputDetectionFacts.Valid(input, result)
+        && MaximizeTransition(input.Before, result.State)
+            ? Proof(input, result, IndependentStateRoute.WinUp)
             : null;
 
     internal static IndependentStateProof? Click(
         GestureManager.Input input,
-        WindowState after,
-        long at,
+        GestureManager.Snapshot result,
         bool stationary
     )
     {
-        if (
-            !stationary
-            || !InputDetectionFacts.Valid(input, after, at, input.Route == "unknown" ? 500 : 1000)
-            || !KnownMouseTransition(input.Before, after)
-        )
+        if (!stationary)
+            return null;
+        if (!InputDetectionFacts.Valid(input, result, ClickAgeLimit(input)))
+            return null;
+        if (!KnownMouseTransition(input.Before, result.State))
             return null;
         var route = ClickRoute(input.Route);
-        return route is { } known ? Proof(input, after, known, at - input.At) : null;
+        return route is { } known ? Proof(input, result, known) : null;
     }
+
+    private static long ClickAgeLimit(GestureManager.Input input) =>
+        input.Route == "unknown" ? 500 : 1000;
 
     private static IndependentStateRoute? ClickRoute(string route) =>
         route switch
@@ -136,9 +140,8 @@ internal static partial class MaximizeDetector
 
     private static IndependentStateProof Proof(
         GestureManager.Input input,
-        WindowState after,
-        IndependentStateRoute route,
-        long age
+        GestureManager.Snapshot result,
+        IndependentStateRoute route
     ) =>
         new(
             route,
@@ -146,9 +149,9 @@ internal static partial class MaximizeDetector
             IndependentBeforeState.Normal,
             IndependentAfterState.Maximized,
             input.Before.Arranged,
-            after.Arranged,
-            age,
-            after.Monitor
+            result.State.Arranged,
+            result.At - input.At,
+            result.State.Monitor
         );
 }
 
@@ -157,13 +160,34 @@ internal static partial class QuarterPlacementDetector
     internal static IndependentPlacementProof? Key(KeyGestureSeries.TerminalFacts f)
     {
         string? shape = PlacementGeometry.Shape(f.After);
-        if (
-            shape is null
-            || shape == PlacementGeometry.Shape(f.Before)
-            || !MatchesDirections(f, shape)
-        )
+        if (shape is null || shape == PlacementGeometry.Shape(f.Before))
             return null;
-        IndependentPlacementShape? quarter = shape switch
+        if (!MatchesDirections(f, shape))
+            return null;
+        return QuarterProof(f.After, f.Age, shape);
+    }
+
+    private static IndependentPlacementProof? QuarterProof(
+        WindowState after,
+        long age,
+        string shape
+    )
+    {
+        var quarter = QuarterShape(shape);
+        return quarter is { } confirmed
+            ? new(
+                IndependentPlacementRoute.WinHeldArrows,
+                confirmed,
+                true,
+                true,
+                age,
+                after.Monitor!
+            )
+            : null;
+    }
+
+    private static IndependentPlacementShape? QuarterShape(string? shape) =>
+        shape switch
         {
             "left-top" => IndependentPlacementShape.LeftTop,
             "right-top" => IndependentPlacementShape.RightTop,
@@ -171,17 +195,6 @@ internal static partial class QuarterPlacementDetector
             "right-bottom" => IndependentPlacementShape.RightBottom,
             _ => null,
         };
-        return quarter is { } confirmed
-            ? new(
-                IndependentPlacementRoute.WinHeldArrows,
-                confirmed,
-                true,
-                true,
-                f.Age,
-                f.After.Monitor!
-            )
-            : null;
-    }
 
     private static bool MatchesDirections(KeyGestureSeries.TerminalFacts f, string shape) =>
         HorizontalMatches(f, shape) && VerticalMatches(f, shape);

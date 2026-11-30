@@ -21,15 +21,9 @@ internal static partial class Program
             Sink.Start(1, 2);
             Composer = new(Session, Gestures, Sink, () => Now);
             Input = Gestures.Begin(
-                11,
-                normal,
-                "mouse",
-                "caption-drag",
-                0,
-                injected,
-                conflicted,
-                true,
-                Session.Allocator(1)()
+                new(11, new(0, normal)),
+                new(injected, conflicted, true),
+                new("mouse", "caption-drag", Session.Allocator(1)())
             );
         }
 
@@ -45,7 +39,7 @@ internal static partial class Program
         internal void Terminal()
         {
             Equal(true, Gestures.AwaitResult(Input.Gesture, 100));
-            Equal(true, Gestures.Complete(Input.Gesture, 11, normal, 200));
+            Equal(true, Gestures.Complete(Input.Gesture, new(11, new(200, normal))));
         }
 
         internal CandidateEnvelope Envelope => Output.Cast<CandidateEnvelope>().Single();
@@ -160,10 +154,26 @@ internal static partial class Program
     private static List<string> ResultComposerTests()
     {
         var wire = new List<string>();
+        CheckComposerProofCategories();
+        CheckComposerPartialAdoption(wire);
+        CheckComposerCompoundWire(wire);
+        CheckComposerRejections(wire);
+        CheckComposerInvalidInput();
+        CheckComposerCompletionIdentity();
+        CheckComposerRouterCompletion();
+        return wire;
+    }
+
+    private static void CheckComposerProofCategories()
+    {
         Check(
             "composer preserves every semantic category and rejects unsupported proof kinds",
             ComposerProofCategoryTests
         );
+    }
+
+    private static void CheckComposerPartialAdoption(List<string> wire)
+    {
         Check(
             "composer waits for pending subscribers and common terminal before partial adoption",
             () =>
@@ -187,6 +197,10 @@ internal static partial class Program
                 Equal(1, f.Output.Count);
             }
         );
+    }
+
+    private static void CheckComposerCompoundWire(List<string> wire)
+    {
         foreach (int count in new[] { 2, 3 })
             Check(
                 $"composer emits all {count} results through production sink in canonical order",
@@ -212,6 +226,10 @@ internal static partial class Program
                     wire.Add(JsonSerializer.Serialize(f.Envelope));
                 }
             );
+    }
+
+    private static void CheckComposerRejections(List<string> wire)
+    {
         Check(
             "composer all rejected emits nothing and per-detector timeout permits partial result",
             () =>
@@ -260,6 +278,10 @@ internal static partial class Program
                 }
             }
         );
+    }
+
+    private static void CheckComposerInvalidInput()
+    {
         foreach (
             string invalid in new[]
             {
@@ -288,40 +310,59 @@ internal static partial class Program
                     pending.Confirm("move", f.Identity, f.Input.Gesture, composerMove);
                     if (invalid != "unreleased")
                         f.Terminal();
-                    switch (invalid)
-                    {
-                        case "cancel":
-                            f.Input.Gesture.State = GestureManager.Phase.Cancelled;
-                            break;
-                        case "expired":
-                            f.Now = 1001;
-                            break;
-                        case "target":
-                            f.TargetValid = false;
-                            break;
-                        case "process":
-                            f.Input.Gesture.End = new(200, normal with { Process = 999 });
-                            break;
-                        case "generation":
-                            f.Session.Start(2);
-                            break;
-                        case "lease":
-                            f.Session.Start(1);
-                            break;
-                        case "stop":
-                            f.Session.Stop();
-                            f.Sink.Stop();
-                            break;
-                        case "replacement":
-                            f.Gestures.Start(12, normal, "caption", 300);
-                            break;
-                    }
+                    InvalidateComposerInput(f, invalid);
                     pending.Reject("state", f.Identity, f.Input.Gesture);
                     pending.Seal();
                     pending.Tick();
                     Equal(0, f.Output.Count);
                 }
             );
+    }
+
+    private static void InvalidateComposerInput(ComposerFixture f, string invalid)
+    {
+        switch (invalid)
+        {
+            case "cancel":
+                f.Input.Gesture.State = GestureManager.Phase.Cancelled;
+                break;
+            case "expired":
+                f.Now = 1001;
+                break;
+            case "target":
+                f.TargetValid = false;
+                break;
+            case "process":
+                f.Input.Gesture.End = new(200, normal with { Process = 999 });
+                break;
+            case "replacement":
+                f.Gestures.Start(new(12, new(300, normal)), "caption");
+                break;
+            default:
+                InvalidateComposerSession(f, invalid);
+                break;
+        }
+    }
+
+    private static void InvalidateComposerSession(ComposerFixture f, string invalid)
+    {
+        switch (invalid)
+        {
+            case "generation":
+                f.Session.Start(2);
+                break;
+            case "lease":
+                f.Session.Start(1);
+                break;
+            case "stop":
+                f.Session.Stop();
+                f.Sink.Stop();
+                break;
+        }
+    }
+
+    private static void CheckComposerCompletionIdentity()
+    {
         Check(
             "composer rejects unknown subscriber and cross-gesture completion without mixing",
             () =>
@@ -359,6 +400,10 @@ internal static partial class Program
                 Equal(1, f.Output.Count);
             }
         );
+    }
+
+    private static void CheckComposerRouterCompletion()
+    {
         Check(
             "composer subscriptions are fixed and router completion closes common terminal",
             () =>
@@ -410,6 +455,5 @@ internal static partial class Program
                 Equal(1, f.Output.Count);
             }
         );
-        return wire;
     }
 }

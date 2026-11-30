@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
-using System.Windows.Automation;
-using static NativeMethods;
+using ShortcutExpert.Detection;
 
 // UIA providers can hang. Only this child process calls UIA; the hook process has a 2s deadline.
 internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
@@ -85,13 +84,7 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
             {
                 try
                 {
-                    if (
-                        parent.HasExited
-                        || (
-                            Interlocked.Read(ref querying) != 0
-                            && Environment.TickCount64 - Interlocked.Read(ref querying) > 2500
-                        )
-                    )
+                    if (parent.HasExited || QueryTimedOut(ref querying))
                         Environment.Exit(1);
                 }
                 catch
@@ -105,26 +98,35 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
         );
         while (Console.ReadLine() is { } command)
         {
-            if (command != "snapshot" && !(fixture && command == "delay"))
+            bool delay = fixture && command == "delay";
+            if (command != "snapshot" && !delay)
                 return 2;
             Interlocked.Exchange(ref querying, Environment.TickCount64);
-            TaskbarSnapshot snapshot;
-            try
-            {
-                if (fixture && command == "delay")
-                    Thread.Sleep(10000);
-                snapshot = fixture
-                    ? new(null, 1, 0, 0, 100, 20, [new("fixture", 0, 0, 20, 20)])
-                    : Inspect();
-            }
-            catch
-            {
-                snapshot = TaskbarSnapshot.Unknown;
-            }
+            var snapshot = WorkerSnapshot(fixture, delay);
             Console.WriteLine(JsonSerializer.Serialize(snapshot));
             Interlocked.Exchange(ref querying, 0);
         }
         return 0;
+    }
+
+    private static bool QueryTimedOut(ref long querying) =>
+        Interlocked.Read(ref querying) != 0
+        && Environment.TickCount64 - Interlocked.Read(ref querying) > 2500;
+
+    private static TaskbarSnapshot WorkerSnapshot(bool fixture, bool delay)
+    {
+        try
+        {
+            if (delay)
+                Thread.Sleep(10000);
+            return fixture
+                ? new(null, 1, 0, 0, 100, 20, [new("fixture", 0, 0, 20, 20)])
+                : TaskbarInspection.Read();
+        }
+        catch
+        {
+            return TaskbarSnapshot.Unknown;
+        }
     }
 
     internal static async Task<int> SelfTest()
@@ -150,70 +152,8 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
                 }
             )
         );
-        return first && reused && timeout && restarted && stopped ? 0 : 1;
-    }
-
-    private static TaskbarSnapshot Inspect()
-    {
-        nint bar = FindWindowW("Shell_TrayWnd", null);
-        if (bar == 0 || !IsWindowVisible(bar))
-            return TaskbarSnapshot.Unknown;
-        var root = AutomationElement.FromHandle(bar);
-        var bounds = root.Current.BoundingRectangle;
-        // RTL and vertical layouts have no verified slot ordering.
-        if (
-            bounds.IsEmpty
-            || bounds.Width <= bounds.Height
-            || (GetWindowStyle(bar, -20).ToInt64() & 0x00400000) != 0
-        )
-            return TaskbarSnapshot.Unknown;
-        var buttons = root.FindAll(
-            TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)
-        );
-        var items = new List<TaskbarItem>();
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (AutomationElement button in buttons)
-        {
-            var current = button.Current;
-            string id = current.AutomationId,
-                cls = current.ClassName;
-            if (id.Contains("Overflow", StringComparison.OrdinalIgnoreCase) && !current.IsOffscreen)
-                return TaskbarSnapshot.Unknown;
-            bool appId = id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase);
-            bool appClass = cls.Contains("TaskListButton", StringComparison.OrdinalIgnoreCase);
-            if (!appId && !appClass)
-                continue;
-            var rect = current.BoundingRectangle;
-            if (
-                !appId
-                || !appClass
-                || current.IsOffscreen
-                || !current.IsEnabled
-                || rect.IsEmpty
-                || rect.Width <= 0
-                || rect.Height <= 0
-                || !bounds.Contains(rect)
-                || !ids.Add(id)
-                || items.Count >= 256
-            )
-                return TaskbarSnapshot.Unknown;
-            items.Add(new(id, rect.X, rect.Y, rect.Width, rect.Height));
-        }
-        items.Sort((a, b) => a.X.CompareTo(b.X));
-        for (int i = 1; i < items.Count; i++)
-            if (items[i - 1].X + items[i - 1].W > items[i].X)
-                return TaskbarSnapshot.Unknown;
-        if (items.Count == 0)
-            return TaskbarSnapshot.Unknown;
-        return new(
-            null,
-            bar.ToInt64(),
-            bounds.X,
-            bounds.Y,
-            bounds.Width,
-            bounds.Height,
-            items.ToArray()
-        );
+        return (first, reused, timeout, restarted, stopped) is (true, true, true, true, true)
+            ? 0
+            : 1;
     }
 }

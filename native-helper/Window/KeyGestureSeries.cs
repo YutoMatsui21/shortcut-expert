@@ -32,15 +32,9 @@ namespace ShortcutExpert.Detection
         internal GestureManager.Input? Input =>
             series is { } s && gesture is { } g
                 ? new(
-                    g,
-                    s.Before,
-                    "key",
-                    "win-held-arrows",
-                    s.Started,
-                    false,
-                    false,
-                    true,
-                    s.Transaction
+                    new(g, new(s.Started, s.Before)),
+                    new("key", "win-held-arrows", s.Transaction),
+                    new(false, false, true)
                 )
                 : null;
 
@@ -271,7 +265,7 @@ namespace ShortcutExpert.Detection
                 cancelled = true;
                 return null;
             }
-            gesture = gestures?.StartKeySeries(press.Target, before, press.At);
+            gesture = gestures?.StartKeySeries(new(press.Target, new(press.At, before)));
             return new(
                 press.Target,
                 before,
@@ -341,7 +335,10 @@ namespace ShortcutExpert.Detection
                     gestures?.Cancel(gesture);
                 return null;
             }
-            gestures?.Complete(gesture, observation.Target, observation.After!, observation.At);
+            gestures?.Complete(
+                gesture,
+                new(observation.Target, new(observation.At, observation.After!))
+            );
             return pending;
         }
 

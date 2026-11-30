@@ -27,16 +27,20 @@ internal static partial class Program
                 {
                     var tracker = Tracker();
                     if (key)
-                        tracker.Key(11, left, VK_DOWN, true, false, 0, 0);
+                        tracker.Key(new(0, 11, 0, left, VK_DOWN, true, false, 0));
                     else
-                        tracker.Mouse(11, left, HTMINBUTTON, default, 0, 500, 0, false, true);
+                        tracker.Mouse(
+                            new(0, 11, 0, left, HTMINBUTTON, default, 500, 0, false, true)
+                        );
                     var result = Complete(tracker, foreground: 12, states: (left, minimized));
                     Equal("minimize", result.GetProperty("operation").GetString());
                     Equal(true, result.GetProperty("targetMatched").GetBoolean());
                     samples.Add(result);
                     Equal<object?>(
                         null,
-                        tracker.Complete(11, minimized, minimized, 136, 12, "2026-10-11", null)
+                        tracker.Complete(
+                            new(0, 11, 136, minimized, minimized, 12, "2026-10-11", null)
+                        )
                     );
                 }
             );
@@ -47,37 +51,44 @@ internal static partial class Program
                     var tracker = Tracker();
                     var before = left with { Show = SW_SHOWMAXIMIZED };
                     if (key)
-                        tracker.Key(11, before, VK_DOWN, true, false, 0, 0);
+                        tracker.Key(new(0, 11, 0, before, VK_DOWN, true, false, 0));
                     else
-                        tracker.Mouse(11, before, HTMAXBUTTON, default, 0, 500, 0, false, true);
+                        tracker.Mouse(
+                            new(0, 11, 0, before, HTMAXBUTTON, default, 500, 0, false, true)
+                        );
                     var result = Complete(tracker, states: (before, left));
                     Equal("restore", result.GetProperty("operation").GetString());
                     samples.Add(result);
                 }
             );
-            Check(
-                $"close {key} captures original screen and consumes input",
-                () =>
-                {
-                    var tracker = Tracker();
-                    if (key)
-                        tracker.Key(11, left, VK_F4, false, false, 0, 0, altDown: true);
-                    else
-                        tracker.Mouse(11, left, HTCLOSE, default, 0, 500, 0, false, true);
-                    var result = JsonSerializer.SerializeToElement(
-                        tracker.Close(11, left, 135, "2026-10-11")
-                    );
-                    Equal("close", result.GetProperty("operation").GetString());
-                    Equal(-1920, result.GetProperty("monitor").GetProperty("x").GetInt32());
-                    samples.Add(result);
-                    Equal<object?>(null, tracker.Close(11, left, 136, "2026-10-11"));
-                }
-            );
+            CheckLegacyClose(key, left);
             CheckMonitorMoveResult(key, left, right);
         }
         CheckRejectedDrags(left, right);
         CheckIntermediateMonitorMoveRestore(left, right);
         CheckCloseCancellation(left);
+    }
+
+    private static void CheckLegacyClose(bool key, WindowState left)
+    {
+        Check(
+            $"close {key} captures original screen and consumes input",
+            () =>
+            {
+                var tracker = Tracker();
+                if (key)
+                    tracker.Key(new(0, 11, 0, left, VK_F4, false, false, 0, Alt: true));
+                else
+                    tracker.Mouse(new(0, 11, 0, left, HTCLOSE, default, 500, 0, false, true));
+                var result = JsonSerializer.SerializeToElement(
+                    tracker.Close(11, left, 135, "2026-10-11")
+                );
+                Equal("close", result.GetProperty("operation").GetString());
+                Equal(-1920, result.GetProperty("monitor").GetProperty("x").GetInt32());
+                samples.Add(result);
+                Equal<object?>(null, tracker.Close(11, left, 136, "2026-10-11"));
+            }
+        );
     }
 
     private static void CheckMonitorMoveResult(bool key, WindowState left, WindowState right)
@@ -90,25 +101,28 @@ internal static partial class Program
                 JsonElement result;
                 if (key)
                 {
-                    tracker.Key(11, left, VK_RIGHT, true, false, 0, 0, shiftDown: true);
+                    tracker.Key(new(0, 11, 0, left, VK_RIGHT, true, false, 0, Shift: true));
                     tracker.KeyReleased(VK_RIGHT);
                     result = Complete(tracker, states: (left, right));
                 }
                 else
                 {
-                    tracker.Mouse(11, left, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, left, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.Complete(
-                        11,
-                        left,
-                        left with
-                        {
-                            Show = SW_SHOWMAXIMIZED,
-                        },
-                        200,
-                        11,
-                        "2026-10-11",
-                        null
+                        new(
+                            0,
+                            11,
+                            200,
+                            left,
+                            left with
+                            {
+                                Show = SW_SHOWMAXIMIZED,
+                            },
+                            11,
+                            "2026-10-11",
+                            null
+                        )
                     );
                     tracker.MouseReleased(
                         new Point { X = 500, Y = 400 },
@@ -117,7 +131,7 @@ internal static partial class Program
                         0
                     );
                     result = JsonSerializer.SerializeToElement(
-                        tracker.FinishMove(11, right, 5000, 11, "2026-10-11")
+                        tracker.FinishMove(new(0, 11, 5000, right, 11, "2026-10-11"))
                     );
                 }
                 Equal("monitor-move", result.GetProperty("operation").GetString());
@@ -135,10 +149,10 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Mouse(11, left, HTCAPTION, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, left, HTCAPTION, default, 500, 0, false, true));
                 tracker.MoveStart(11, 100);
-                tracker.Complete(11, left, right, 300, 11, "2026-10-11", null);
-                Equal<object?>(null, tracker.FinishMove(11, left, 5000, 11, "2026-10-11"));
+                tracker.Complete(new(0, 11, 300, left, right, 11, "2026-10-11", null));
+                Equal<object?>(null, tracker.FinishMove(new(0, 11, 5000, left, 11, "2026-10-11")));
             }
         );
         foreach (
@@ -157,7 +171,7 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Mouse(11, left, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, left, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, reason == "expired" ? 1001 : 100);
                     InterruptDrag(tracker, reason);
                     var after = reason switch
@@ -166,7 +180,10 @@ internal static partial class Program
                         "display-change" => right with { DisplayLayout = "changed" },
                         _ => right,
                     };
-                    Equal<object?>(null, tracker.FinishMove(11, after, 5000, 11, "2026-10-11"));
+                    Equal<object?>(
+                        null,
+                        tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-11"))
+                    );
                 }
             );
     }
@@ -174,7 +191,7 @@ internal static partial class Program
     private static void InterruptDrag(CandidateTracker tracker, string reason)
     {
         if (reason == "key")
-            tracker.Key(11, null, VK_SHIFT, false, false, 200, 0);
+            tracker.Key(new(0, 11, 200, null, VK_SHIFT, false, false, 0));
         if (reason == "read-failure")
             tracker.ClearInput();
         if (reason == "no-end")
@@ -191,10 +208,10 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 var before = left with { Show = SW_SHOWMAXIMIZED };
-                tracker.Key(11, before, VK_RIGHT, true, false, 0, 0, shiftDown: true);
+                tracker.Key(new(0, 11, 0, before, VK_RIGHT, true, false, 0, Shift: true));
                 Equal<object?>(
                     null,
-                    tracker.Complete(11, before, left, 30, 11, "2026-10-11", null)
+                    tracker.Complete(new(0, 11, 30, before, left, 11, "2026-10-11", null))
                 );
                 tracker.KeyReleased(VK_RIGHT);
                 var result = Complete(tracker, states: (left, right));
@@ -210,8 +227,11 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Mouse(11, left, HTCLOSE, default, 0, 500, 0, false, true);
-                Equal<object?>(null, tracker.Complete(11, left, left, 100, 11, "2026-10-11", null));
+                tracker.Mouse(new(0, 11, 0, left, HTCLOSE, default, 500, 0, false, true));
+                Equal<object?>(
+                    null,
+                    tracker.Complete(new(0, 11, 100, left, left, 11, "2026-10-11", null))
+                );
                 Equal<object?>(null, tracker.Close(12, left, 135, "2026-10-11"));
                 Equal(
                     "unknown",
@@ -227,7 +247,7 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Mouse(11, left, HTCLOSE, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, left, HTCLOSE, default, 500, 0, false, true));
                 Equal<object?>(
                     null,
                     tracker.Close(11, left with { Process = 8 }, 135, "2026-10-11")

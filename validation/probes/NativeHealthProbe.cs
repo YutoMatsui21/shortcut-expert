@@ -149,17 +149,14 @@ class NativeHealthProbe
         return CallNextHookEx(IntPtr.Zero, code, w, l);
     }
 
-    static void OwnEvent(
-        IntPtr h,
-        uint e,
-        IntPtr window,
-        int obj,
-        int child,
-        uint thread,
-        uint time
-    )
+    static readonly EventProc OwnEvent = (hook, kind, window, obj, child, thread, time) =>
+        RecordOwnEvent(kind, obj, child);
+
+    static void RecordOwnEvent(uint kind, int obj, int child)
     {
-        if (e == 0x800B && obj == 0 && child == 0)
+        if (kind != 0x800B)
+            return;
+        if (obj == 0 && child == 0)
             ownLocationEvents++;
     }
 
@@ -170,17 +167,88 @@ class NativeHealthProbe
 
     static void Main()
     {
-        IntPtr window = IntPtr.Zero,
-            eventHook = IntPtr.Zero,
-            mouseHook = IntPtr.Zero,
-            keyHook = IntPtr.Zero;
-        MonitorProc monitorProc = VisitMonitor;
-        EventProc eventProc = OwnEvent;
-        InputProc inputProc = PassThrough;
-        try
+        new Probe().Run();
+    }
+
+    sealed class Probe
+    {
+        IntPtr window,
+            eventHook,
+            mouseHook,
+            keyHook;
+        readonly MonitorProc monitorProc = VisitMonitor;
+        readonly EventProc eventProc = OwnEvent;
+        readonly InputProc inputProc = PassThrough;
+        bool monitors,
+            readBefore,
+            resized,
+            changed,
+            mouseInstalled,
+            keyInstalled;
+        IntPtr monitor;
+        int monitorError,
+            windowError,
+            eventError,
+            mouseError,
+            keyError;
+
+        internal void Run()
         {
-            bool monitors = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, monitorProc, IntPtr.Zero);
-            int monitorError = monitors ? 0 : Marshal.GetLastWin32Error();
+            try
+            {
+                ReadMonitors();
+                CheckOwnWindow();
+                PumpOwnEvents();
+                CheckInputHooks();
+                Publish();
+            }
+            finally
+            {
+                ReleaseNativeState();
+            }
+        }
+
+        void ReadMonitors()
+        {
+            monitors = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, monitorProc, IntPtr.Zero);
+            monitorError = monitors ? 0 : Marshal.GetLastWin32Error();
+        }
+
+        void CheckOwnWindow()
+        {
+            CreateOwnWindow();
+            Placement before = new Placement();
+            before.length = Marshal.SizeOf(typeof(Placement));
+            readBefore = window != IntPtr.Zero && GetWindowPlacement(window, ref before);
+            monitor = window != IntPtr.Zero ? MonitorFromWindow(window, 2) : IntPtr.Zero;
+            eventHook = SetWinEventHook(
+                0x800B,
+                0x800B,
+                IntPtr.Zero,
+                eventProc,
+                GetCurrentProcessId(),
+                0,
+                0
+            );
+            eventError = eventHook != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
+            // Own invisible window only: a programmatic resize, not a mouse/key trial.
+            resized =
+                window != IntPtr.Zero
+                && SetWindowPos(window, IntPtr.Zero, 120, 120, 600, 350, 0x0014);
+            Placement after = new Placement();
+            after.length = Marshal.SizeOf(typeof(Placement));
+            bool readAfter = window != IntPtr.Zero && GetWindowPlacement(window, ref after);
+            changed =
+                readBefore
+                && readAfter
+                && (
+                    before.normal.right - before.normal.left
+                    != after.normal.right - after.normal.left
+                );
+        }
+
+        void CreateOwnWindow()
+        {
             window = CreateWindowExW(
                 0,
                 "STATIC",
@@ -195,35 +263,11 @@ class NativeHealthProbe
                 GetModuleHandleW(null),
                 IntPtr.Zero
             );
-            int windowError = window != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
-            Placement before = new Placement();
-            before.length = Marshal.SizeOf(typeof(Placement));
-            bool readBefore = window != IntPtr.Zero && GetWindowPlacement(window, ref before);
-            IntPtr monitor = window != IntPtr.Zero ? MonitorFromWindow(window, 2) : IntPtr.Zero;
-            eventHook = SetWinEventHook(
-                0x800B,
-                0x800B,
-                IntPtr.Zero,
-                eventProc,
-                GetCurrentProcessId(),
-                0,
-                0
-            );
-            int eventError = eventHook != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
-            // Own invisible window only: a programmatic resize, not a mouse/key trial.
-            bool resized =
-                window != IntPtr.Zero
-                && SetWindowPos(window, IntPtr.Zero, 120, 120, 600, 350, 0x0014);
-            Placement after = new Placement();
-            after.length = Marshal.SizeOf(typeof(Placement));
-            bool readAfter = window != IntPtr.Zero && GetWindowPlacement(window, ref after);
-            bool changed =
-                readBefore
-                && readAfter
-                && (
-                    before.normal.right - before.normal.left
-                    != after.normal.right - after.normal.left
-                );
+            windowError = window != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
+        }
+
+        void PumpOwnEvents()
+        {
             DateTime end = DateTime.UtcNow.AddMilliseconds(300);
             while (DateTime.UtcNow < end)
             {
@@ -235,23 +279,31 @@ class NativeHealthProbe
                 }
                 Thread.Sleep(5);
             }
+        }
+
+        void CheckInputHooks()
+        {
             // Installation check only; callback never reads the hook payload.
             mouseHook = SetWindowsHookExW(14, inputProc, GetModuleHandleW(null), 0);
-            bool mouseInstalled = mouseHook != IntPtr.Zero;
-            int mouseError = mouseHook != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
+            mouseInstalled = mouseHook != IntPtr.Zero;
+            mouseError = mouseHook != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
             if (mouseHook != IntPtr.Zero)
             {
                 UnhookWindowsHookEx(mouseHook);
                 mouseHook = IntPtr.Zero;
             }
             keyHook = SetWindowsHookExW(13, inputProc, GetModuleHandleW(null), 0);
-            bool keyInstalled = keyHook != IntPtr.Zero;
-            int keyError = keyHook != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
+            keyInstalled = keyHook != IntPtr.Zero;
+            keyError = keyHook != IntPtr.Zero ? 0 : Marshal.GetLastWin32Error();
             if (keyHook != IntPtr.Zero)
             {
                 UnhookWindowsHookEx(keyHook);
                 keyHook = IntPtr.Zero;
             }
+        }
+
+        void Publish()
+        {
             Console.WriteLine(
                 "{\"kind\":\"api-health-only\",\"monitorEnumeration\":"
                     + B(monitors)
@@ -286,7 +338,8 @@ class NativeHealthProbe
                     + ",\"inputPayloadRead\":false,\"naturalInputTrials\":0}"
             );
         }
-        finally
+
+        void ReleaseNativeState()
         {
             if (mouseHook != IntPtr.Zero)
                 UnhookWindowsHookEx(mouseHook);

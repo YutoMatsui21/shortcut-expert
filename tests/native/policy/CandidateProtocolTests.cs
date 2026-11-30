@@ -46,13 +46,11 @@ internal static partial class Program
                 sink.Submit(draft with { Generation = 2 });
                 sink.Submit(draft);
                 sink.Switch(
-                    1,
-                    3,
-                    "2026-10-11",
+                    new(1, 3, "2026-10-11"),
                     "mouse",
                     new WindowSwitchEvidence(true, true, true, true, 20, 50, null)
                 );
-                sink.Close(1, 8, "2026-10-11", "key", evidence);
+                sink.Close(new(1, 8, "2026-10-11"), "key", evidence);
                 Equal(3, delivered.Count);
                 Equal(1, delivered[0].sequence);
                 Equal(7, delivered[0].transaction);
@@ -62,7 +60,7 @@ internal static partial class Program
                 Equal(3, delivered[2].sequence);
                 sink.Stop();
                 sink.Submit(draft);
-                sink.Close(1, 9, "2026-10-11", "key", evidence);
+                sink.Close(new(1, 9, "2026-10-11"), "key", evidence);
                 sink.Start(2, 2);
                 sink.Submit(draft);
                 Equal(3, delivered.Count);
@@ -82,10 +80,10 @@ internal static partial class Program
                 var tracker = Tracker();
                 Mouse(tracker);
                 var first = (WindowCandidate)
-                    tracker.Complete(11, normal, maximized, 100, 11, "2026-10-11", null)!;
+                    tracker.Complete(new(0, 11, 100, normal, maximized, 11, "2026-10-11", null))!;
                 Mouse(tracker, at: 200);
                 var second = (WindowCandidate)
-                    tracker.Complete(11, normal, maximized, 300, 11, "2026-10-11", null)!;
+                    tracker.Complete(new(0, 11, 300, normal, maximized, 11, "2026-10-11", null))!;
                 var delivered = new List<CandidateEnvelope>();
                 var emitter = new CandidateSink(value => delivered.Add((CandidateEnvelope)value));
                 emitter.Start(1, 2);
@@ -122,14 +120,15 @@ internal static partial class Program
                 };
                 var right = left with { Monitor = new(0, 0, 1920, 1080) };
                 var tracker = Tracker();
-                tracker.Mouse(11, left, HTCAPTION, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, left, HTCAPTION, default, 500, 0, false, true));
                 tracker.MoveStart(11, 100);
                 Equal<object?>(
                     null,
-                    tracker.Complete(11, left, maximized, 200, 11, "2026-10-11", null)
+                    tracker.Complete(new(0, 11, 200, left, maximized, 11, "2026-10-11", null))
                 );
                 tracker.MouseReleased(new Point { X = 500, Y = 400 }, right.Monitor, right.Work, 0);
-                var end = (WindowCandidate)tracker.FinishMove(11, right, 5000, 11, "2026-10-11")!;
+                var end = (WindowCandidate)
+                    tracker.FinishMove(new(0, 11, 5000, right, 11, "2026-10-11"))!;
                 Equal(1, end.Transaction);
                 Equal("monitor-move", end.operation);
             }

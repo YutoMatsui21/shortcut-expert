@@ -86,19 +86,13 @@ internal static partial class Program
         router.Reset(1);
         adapter.Register(router);
         var policy = new InactiveCaptionPolicy();
-        Equal(true, policy.Start(11, before, hit, default, 0, 100, 1, true, true, false));
+        Equal(
+            true,
+            policy.Start(new(new(11, before, 0, 1), hit, default, 100), new(true, true, false))
+        );
         if (migrate)
             router.Dispatch(new CaptionPressEvent(1, policy.PressFacts!, "2026-11-15"));
-        if (mode != "no-activation")
-            policy.Foreground(11, 11, 110);
-        if (mode == "state-before-release")
-            policy.State(after, 90);
-        if (mode != "no-release")
-            policy.Mouse(WM_LBUTTONUP, default, mode == "injected" ? 1u : 0u, false, 11, 7, 100);
-        if (mode != "no-state")
-            policy.State(after, 150);
-        if (mode == "foreign")
-            policy.Foreground(12, 12, 160);
+        ReplayCaptionEvents(policy, after, mode);
         if (mode == "wrong-process")
             after = after with { Process = 8 };
         if (mode == "cancel")
@@ -109,18 +103,51 @@ internal static partial class Program
         if (mode == "no-state")
             after = before;
         long at = mode == "expired" ? 751 : 510;
-        if (migrate)
+        PublishCaptionReplay(policy, router, sink, new(after, at, migrate));
+        Equal(true, output.Count <= 1);
+        return output.Cast<CandidateEnvelope>().SingleOrDefault();
+    }
+
+    private static void ReplayCaptionEvents(
+        InactiveCaptionPolicy policy,
+        WindowState after,
+        string mode
+    )
+    {
+        if (mode != "no-activation")
+            policy.Foreground(new(11, 11, 110));
+        if (mode == "state-before-release")
+            policy.State(new(after, 90));
+        if (mode != "no-release")
+            policy.Mouse(
+                new(WM_LBUTTONUP, default, mode == "injected" ? 1u : 0u, false),
+                new(11, 7, 100)
+            );
+        if (mode != "no-state")
+            policy.State(new(after, 150));
+        if (mode == "foreign")
+            policy.Foreground(new(12, 12, 160));
+    }
+
+    private sealed record CaptionReplayResult(WindowState After, long At, bool Migrate);
+
+    private static void PublishCaptionReplay(
+        InactiveCaptionPolicy policy,
+        DetectionRouter router,
+        CandidateSink sink,
+        CaptionReplayResult result
+    )
+    {
+        if (result.Migrate)
         {
-            var facts = policy.PollFacts(after, at);
+            var facts = policy.PollFacts(new(result.After, result.At));
             if (facts is not null)
             {
                 router.Dispatch(new CaptionResultEvent(1, facts));
                 router.Dispatch(new CaptionResultEvent(1, facts));
             }
         }
-        else if (policy.Poll(after, at) is { } result)
-            sink.CaptionClick(1, result.Transaction, "2026-11-15", result.Evidence);
-        Equal(true, output.Count <= 1);
-        return output.Cast<CandidateEnvelope>().SingleOrDefault();
+        else if (policy.Poll(result.After, result.At) is { } candidate)
+            sink.CaptionClick(new(1, candidate.Transaction, "2026-11-15"), candidate.Evidence);
     }
 }

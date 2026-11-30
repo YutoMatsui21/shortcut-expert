@@ -13,7 +13,7 @@ internal sealed class GestureManager
 
     internal sealed record Snapshot(long At, WindowState State);
 
-    internal sealed record SwitchTarget(nint Window, Snapshot Observation);
+    internal sealed record TargetSnapshot(nint Window, Snapshot Observation);
 
     // In-memory facts only; ID is local and is deliberately independent of transaction numbering.
     internal sealed class Gesture(
@@ -35,7 +35,7 @@ internal sealed class GestureManager
         internal string Source { get; } = source;
         internal Snapshot Start { get; } = start;
         internal Snapshot? End { get; set; }
-        internal SwitchTarget? ObservedSwitchTarget { get; set; }
+        internal TargetSnapshot? ObservedSwitchTarget { get; set; }
         internal nint ResultWindow => ObservedSwitchTarget?.Window ?? Window;
         internal WindowState ResultIdentity =>
             ObservedSwitchTarget?.Observation.State ?? Start.State;
@@ -52,23 +52,63 @@ internal sealed class GestureManager
         internal string? Route { get; set; }
     }
 
-    // Compatibility input: route, age convention, transaction and drag evidence still belong
-    // to the existing policies. Cloning this record cannot clone the physical input identity.
-    internal sealed record Input(
-        Gesture Gesture,
-        WindowState Before,
-        string Origin,
-        string Route,
-        long At,
+    internal readonly record struct InputDescription(string Origin, string Route, int Transaction);
+
+    internal readonly record struct InputQualification(
         bool Injected,
         bool Conflicted,
         bool Matched,
-        int Transaction,
-        WindowDragReleaseProbe? Probe = null,
         bool CaptionPress = false
+    );
+
+    internal sealed record InputIdentity(Gesture Gesture, Snapshot Observation);
+
+    // Compatibility input: route, age convention, transaction and drag evidence still belong
+    // to the existing policies. Cloning this record cannot clone the physical input identity.
+    internal sealed record Input(
+        InputIdentity Identity,
+        InputDescription Description,
+        InputQualification Qualification
     )
     {
+        internal Gesture Gesture => Identity.Gesture;
+        internal WindowState Before => Identity.Observation.State;
+        internal long At => Identity.Observation.At;
         internal nint Window => Gesture.ResultWindow;
+        internal string Origin => Description.Origin;
+        internal string Route => Description.Route;
+        internal int Transaction => Description.Transaction;
+        internal bool Injected => Qualification.Injected;
+        internal bool Conflicted => Qualification.Conflicted;
+        internal bool Matched => Qualification.Matched;
+        internal bool CaptionPress => Qualification.CaptionPress;
+        internal WindowDragReleaseProbe? Probe { get; init; }
+
+        internal Input WithConflict() =>
+            this with
+            {
+                Qualification = Qualification with { Conflicted = true },
+            };
+
+        internal Input WithBefore(WindowState before) =>
+            this with
+            {
+                Identity = Identity with
+                {
+                    Observation = Identity.Observation with { State = before },
+                },
+            };
+
+        internal Input AsDrag(MoveStart observation) =>
+            this with
+            {
+                Identity = Identity with
+                {
+                    Observation = Identity.Observation with { At = observation.At - At },
+                },
+                Description = Description with { Origin = "mouse", Route = "caption-drag" },
+                Probe = observation.Probe ? new() : null,
+            };
     }
 
     private int generation;
@@ -87,83 +127,57 @@ internal sealed class GestureManager
     }
 
     internal Gesture Start(
-        nint window,
-        WindowState before,
+        TargetSnapshot before,
         string source,
-        long at,
-        bool injected = false,
-        bool modified = false,
-        bool matched = true
+        InputQualification? qualification = null
     )
     {
         Cancel(Current);
+        var input = qualification ?? new InputQualification(false, false, true);
         Current = new Gesture(
             checked(++identity),
             revision,
             generation,
-            window,
+            before.Window,
             source,
-            new Snapshot(at, before),
-            injected,
-            modified,
-            matched
+            before.Observation,
+            input.Injected,
+            input.Conflicted,
+            input.Matched
         );
         if (generation <= 0)
             Current.State = Phase.Cancelled;
         return Current;
     }
 
-    internal Gesture StartKeySeries(nint window, WindowState before, long at) =>
+    internal Gesture StartKeySeries(TargetSnapshot before) =>
+        OwnsKeyStart(before) ? Current! : Start(before, "key");
+
+    private bool OwnsKeyStart(TargetSnapshot before) =>
         Live(Current)
         && Current!.Source == "key"
-        && Current.Window == window
-        && Current.Start.At == at
-        && Current.Start.State == before
-            ? Current
-            : Start(window, before, "key", at);
+        && Current.Window == before.Window
+        && Current.Start == before.Observation;
 
     internal Input Begin(
-        nint window,
-        WindowState before,
-        string origin,
-        string route,
-        long at,
-        bool injected,
-        bool conflicted,
-        bool matched,
-        int transaction,
-        bool CaptionPress = false,
-        bool ContinueSeries = false
+        TargetSnapshot before,
+        InputQualification qualification,
+        InputDescription description,
+        bool continueSeries = false
     )
     {
-        var result = new Input(
-            ContinueSeries
-            && Live(Current)
-            && Current!.Window == window
-            && Current.Start.State.Process == before.Process
-                ? Current
-                : Start(
-                    window,
-                    before,
-                    origin == "key" ? "key" : "caption",
-                    at,
-                    injected,
-                    conflicted,
-                    matched
-                ),
-            before,
-            origin,
-            route,
-            at,
-            injected,
-            conflicted,
-            matched,
-            transaction,
-            CaptionPress: CaptionPress
-        );
-        result.Gesture.Route = route;
-        return result;
+        var gesture =
+            continueSeries && OwnsSeries(before)
+                ? Current!
+                : Start(before, description.Origin == "key" ? "key" : "caption", qualification);
+        gesture.Route = description.Route;
+        return new Input(new(gesture, before.Observation), description, qualification);
     }
+
+    private bool OwnsSeries(TargetSnapshot before) =>
+        Live(Current)
+        && Current!.Window == before.Window
+        && Current.Start.State.Process == before.Observation.State.Process;
 
     internal bool IsCloseInput(long at) =>
         Current is { Route: "close-button" or "alt-f4" } current
@@ -190,36 +204,34 @@ internal sealed class GestureManager
         return true;
     }
 
-    internal bool Complete(Gesture? value, nint window, WindowState after, long at)
+    internal bool Complete(Gesture? value, TargetSnapshot after)
     {
-        if (
-            !Live(value)
-            || value!.ResultWindow != window
-            || value.ResultIdentity.Process != after.Process
-            || at < value.Start.At
-        )
+        if (!Live(value) || !MatchesCompletion(value!, after))
             return false;
-        value.End = new Snapshot(at, after);
+        value!.End = after.Observation;
         value.State = Phase.Completed;
         return true;
     }
 
+    private static bool MatchesCompletion(Gesture value, TargetSnapshot after) =>
+        value.ResultWindow == after.Window
+        && value.ResultIdentity.Process == after.Observation.State.Process
+        && after.Observation.At >= value.Start.At;
+
     // Switching observes a different target without replacing the physical input identity.
     // Only switch adapters call this with eligible foreground facts, before completion.
-    internal bool ObserveSwitchTarget(Gesture value, nint window, WindowState state, long at)
+    internal bool ObserveSwitchTarget(Gesture value, TargetSnapshot current)
     {
-        if (!Live(value) || !ValidSwitchObservation(window, state, at, value.Start.At))
+        if (!Live(value) || !ValidSwitchObservation(current, value.Start))
             return false;
-        value.ObservedSwitchTarget = new(window, new(at, state));
+        value.ObservedSwitchTarget = current;
         return true;
     }
 
-    private static bool ValidSwitchObservation(
-        nint window,
-        WindowState state,
-        long at,
-        long started
-    ) => window != 0 && state.Process != 0 && at >= started;
+    private static bool ValidSwitchObservation(TargetSnapshot current, Snapshot start) =>
+        current.Window != 0
+        && current.Observation.State.Process != 0
+        && current.Observation.At >= start.At;
 
     internal bool Cancel(Gesture? value)
     {
@@ -264,48 +276,48 @@ internal sealed class GestureManager
 
     internal void RetireUnreferenced(bool retainedByPolicy = false)
     {
-        if (
-            !retainedByPolicy
-            && Live(Current)
-            && Pending?.Gesture != Current
-            && Press?.Gesture != Current
-            && Maximize?.Gesture != Current
-            && !Drags.Values.Any(drag => drag.Gesture == Current)
-        )
-            Cancel(Current);
+        var gesture = Current;
+        if (retainedByPolicy || !Live(gesture))
+            return;
+        if (!HasPolicyReference(gesture!))
+            Cancel(gesture);
     }
+
+    private bool HasPolicyReference(Gesture gesture) =>
+        Pending?.Gesture == gesture
+        || Press?.Gesture == gesture
+        || Maximize?.Gesture == gesture
+        || HasDrag(gesture);
+
+    private bool HasDrag(Gesture gesture) => Drags.Values.Any(drag => drag.Gesture == gesture);
 
     internal void AbandonPress()
     {
         var press = Press;
         Press = null;
-        if (
-            press is not null
-            && Pending?.Gesture != press.Gesture
-            && !Drags.Values.Any(drag => drag.Gesture == press.Gesture)
-        )
+        if (press is null || Pending?.Gesture == press.Gesture)
+            return;
+        if (!HasDrag(press.Gesture))
             Cancel(press.Gesture);
     }
 
-    internal void MoveStarted(nint window, long now, bool probe)
+    internal readonly record struct MoveStart(nint Window, long At, bool Probe);
+
+    internal void MoveStarted(MoveStart observation)
     {
         Release = null;
-        Moving.Add(window);
+        Moving.Add(observation.Window);
         Maximize = null;
-        if (Press is { } press && press.Window == window && now - press.At is >= 0 and <= 1000)
-            Drags[window] = press with
-            {
-                Origin = "mouse",
-                Route = "caption-drag",
-                At = now - press.At,
-                Probe = probe ? new() : null,
-            };
+        if (Press is { } press && RecentPress(press, observation))
+            Drags[observation.Window] = press.AsDrag(observation);
         Press = null;
-        // Compatibility flag suppresses derived state candidates during a move, not
-        // the physical drag itself. Keep it separate from shared input facts.
-        if (Pending?.Window == window)
-            Pending = Pending with { Conflicted = true };
+        // Compatibility conflict applies to the pending state candidate during a move.
+        if (Pending?.Window == observation.Window)
+            Pending = Pending.WithConflict();
     }
+
+    private static bool RecentPress(Input press, MoveStart observation) =>
+        press.Window == observation.Window && observation.At - press.At is >= 0 and <= 1000;
 
     internal void Clear()
     {

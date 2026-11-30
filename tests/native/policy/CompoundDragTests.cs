@@ -41,7 +41,7 @@ internal static partial class Program
                         Show = SW_SHOWMAXIMIZED,
                     };
                     var tracker = Tracker();
-                    tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, hit, default, 500, 0, false, true));
                     tracker.MouseMoved(new Point { X = -500, Y = 200 }, 0);
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(
@@ -52,7 +52,7 @@ internal static partial class Program
                     );
                     Equal(
                         true,
-                        tracker.FinishMove(11, after, 5000, 11, "2026-10-28")
+                        tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-28"))
                             is CompoundMoveResult { Terminal: "maximized" }
                     );
                 }
@@ -73,11 +73,12 @@ internal static partial class Program
                     Show = SW_SHOWMAXIMIZED,
                 };
                 var tracker = Tracker();
-                tracker.Mouse(11, before, 1, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, before, 1, default, 500, 0, false, true));
                 tracker.MoveStart(11, 100);
                 tracker.MouseReleased(new Point { X = 900, Y = 0 }, after.Monitor, after.Work, 0);
                 var result =
-                    tracker.FinishMove(11, after, 500, 11, "2026-10-28") as CompoundMoveResult;
+                    tracker.FinishMove(new(0, 11, 500, after, 11, "2026-10-28"))
+                    as CompoundMoveResult;
                 Equal(true, result is not null);
                 var emitted = new List<object>();
                 var protocol = new CandidateSink(emitted.Add);
@@ -111,10 +112,10 @@ internal static partial class Program
                         Show = SW_SHOWMAXIMIZED,
                     };
                     var tracker = Tracker();
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(new Point { X = 900, Y = gap }, destination, work, 0);
-                    var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-31");
+                    var result = tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-31"));
                     Equal(gap <= 64, result is CompoundMoveResult);
                     if (gap > 64)
                         Equal<object?>(null, result); // no partial W02 fallback
@@ -197,7 +198,9 @@ internal static partial class Program
                         var reasons = new List<WindowDiagnosticReason>();
                         if (diagnostics)
                             tracker.Diagnostic = reasons.Add;
-                        tracker.Mouse(11, start, HTCAPTION, default, 0, 500, 0, false, true);
+                        tracker.Mouse(
+                            new(0, 11, 0, start, HTCAPTION, default, 500, 0, false, true)
+                        );
                         tracker.MoveStart(11, 100);
                         tracker.MouseMoved(default, 0);
                         tracker.MouseReleased(
@@ -209,7 +212,7 @@ internal static partial class Program
                             }
                         );
                         Equal(diagnostics, reasons.Contains(WindowDiagnosticReason.ReleaseSampled));
-                        var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
+                        var result = tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-28"));
                         Equal(false, tracker.HasDrag);
                         int count = reasons.Count;
                         tracker.MouseMoved(default, 0);
@@ -244,7 +247,7 @@ internal static partial class Program
                         TwoDisplayPair = true,
                     };
                     var tracker = Tracker();
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(
                         new Point { X = upper.x + 500, Y = upper.y },
@@ -253,7 +256,8 @@ internal static partial class Program
                         0
                     );
                     var result =
-                        tracker.FinishMove(11, after, 500, 11, "2026-10-28") as CompoundMoveResult;
+                        tracker.FinishMove(new(0, 11, 500, after, 11, "2026-10-28"))
+                        as CompoundMoveResult;
                     Equal(true, result is not null);
                     Equal(proven, result!.TwoDisplayLayoutConfirmed);
                     Equal<string?>(null, result.MoveDirection);
@@ -310,10 +314,10 @@ internal static partial class Program
         foreach (int distance in distances)
         {
             var tracker = Tracker();
-            tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+            tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
             tracker.MoveStart(11, 100);
             tracker.MouseReleased(new Point { X = distance, Y = 0 }, monitor, work, 0);
-            var result = tracker.FinishMove(11, after, 5000, 11, "2026-10-28");
+            var result = tracker.FinishMove(new(0, 11, 5000, after, 11, "2026-10-28"));
             Equal(distance <= tolerance, result is CompoundMoveResult);
             if (distance > tolerance)
                 Equal<object?>(null, result);
@@ -357,11 +361,14 @@ internal static partial class Program
                     ReleaseCompoundDrag(terminal, mode, tracker, after);
                     InterruptCompoundDrag(mode, tracker);
                     var result = tracker.FinishMove(
-                        mode == "window" ? 12 : 11,
-                        after,
-                        5000,
-                        mode == "foreground" ? 12 : 11,
-                        "2026-10-28"
+                        new(
+                            0,
+                            mode == "window" ? 12 : 11,
+                            5000,
+                            after,
+                            mode == "foreground" ? 12 : 11,
+                            "2026-10-28"
+                        )
                     );
                     AssertCompoundResult(mode, tracker, after, result);
                 }
@@ -401,15 +408,18 @@ internal static partial class Program
     {
         if (mode != "program")
             tracker.Mouse(
-                11,
-                start,
-                HTCAPTION,
-                default,
-                0,
-                500,
-                mode == "injected" ? LLMHF_INJECTED : 0,
-                false,
-                true
+                new(
+                    0,
+                    11,
+                    0,
+                    start,
+                    HTCAPTION,
+                    default,
+                    500,
+                    mode == "injected" ? LLMHF_INJECTED : 0,
+                    false,
+                    true
+                )
             );
         tracker.MoveStart(11, 100);
     }
@@ -426,33 +436,39 @@ internal static partial class Program
             Equal<object?>(
                 null,
                 tracker.Complete(
-                    11,
-                    start with
-                    {
-                        Show = SW_SHOWMAXIMIZED,
-                    },
-                    start,
-                    200,
-                    11,
-                    "2026-10-28",
-                    start.Monitor
+                    new(
+                        0,
+                        11,
+                        200,
+                        start with
+                        {
+                            Show = SW_SHOWMAXIMIZED,
+                        },
+                        start,
+                        11,
+                        "2026-10-28",
+                        start.Monitor
+                    )
                 )
             );
         if (mode != "program")
             Equal<object?>(
                 null,
                 tracker.Complete(
-                    11,
-                    start,
-                    after with
-                    {
-                        Arranged = true,
-                        Frame = new(0, 0, 960, 1040),
-                    },
-                    250,
-                    11,
-                    "2026-10-28",
-                    monitor
+                    new(
+                        0,
+                        11,
+                        250,
+                        start,
+                        after with
+                        {
+                            Arranged = true,
+                            Frame = new(0, 0, 960, 1040),
+                        },
+                        11,
+                        "2026-10-28",
+                        monitor
+                    )
                 )
             );
     }
@@ -486,7 +502,9 @@ internal static partial class Program
     private static void InterruptCompoundDrag(string mode, CandidateTracker tracker)
     {
         if (mode is "cancel" or "conflict")
-            tracker.Key(11, null, mode == "cancel" ? 0x1bu : VK_SHIFT, false, false, 300, 0);
+            tracker.Key(
+                new(0, 11, 300, null, mode == "cancel" ? 0x1bu : VK_SHIFT, false, false, 0)
+            );
         if (mode == "foreground")
             tracker.ForegroundChanged(12);
         if (mode == "stop")
@@ -516,6 +534,6 @@ internal static partial class Program
             protocol.Compound(1, "2026-10-28", compound);
             Equal(1, emitted.Count);
         }
-        Equal<object?>(null, tracker.FinishMove(11, after, 5001, 11, "2026-10-28"));
+        Equal<object?>(null, tracker.FinishMove(new(0, 11, 5001, after, 11, "2026-10-28")));
     }
 }

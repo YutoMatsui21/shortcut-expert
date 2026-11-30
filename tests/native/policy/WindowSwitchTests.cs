@@ -703,9 +703,7 @@ internal static class WindowSwitchTests
             protocol.Start(1, 2);
             foreach (var sample in new[] { mouse, keyboard })
                 protocol.Switch(
-                    1,
-                    emitted.Count + 1,
-                    "2026-10-21",
+                    new(1, emitted.Count + 1, "2026-10-21"),
                     sample.Origin,
                     new(
                         true,
@@ -719,17 +717,13 @@ internal static class WindowSwitchTests
                 );
             protocol.Stop();
             protocol.Switch(
-                1,
-                3,
-                "2026-10-21",
+                new(1, 3, "2026-10-21"),
                 "mouse",
                 new(true, true, true, true, 100, 50, null)
             );
             protocol.Start(2, 2);
             protocol.Switch(
-                1,
-                4,
-                "2026-10-21",
+                new(1, 4, "2026-10-21"),
                 "mouse",
                 new(true, true, true, true, 100, 50, null)
             );

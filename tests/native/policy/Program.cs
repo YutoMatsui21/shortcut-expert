@@ -43,13 +43,16 @@ internal static partial class Program
     ) =>
         JsonSerializer.SerializeToElement(
             tracker.Complete(
-                11,
-                states?.Before ?? normal,
-                states?.After ?? maximized,
-                at,
-                foreground,
-                "2026-10-11",
-                new MonitorBounds(-1920, 0, 1920, 1080)
+                new(
+                    0,
+                    11,
+                    at,
+                    states?.Before ?? normal,
+                    states?.After ?? maximized,
+                    foreground,
+                    "2026-10-11",
+                    new MonitorBounds(-1920, 0, 1920, 1080)
+                )
             )
         );
 
@@ -60,15 +63,18 @@ internal static partial class Program
         (uint Flags, bool Modifiers, bool Foreground)? context = null
     ) =>
         tracker.Mouse(
-            11,
-            normal,
-            hit,
-            new Point { X = -100, Y = 20 },
-            at,
-            500,
-            context?.Flags ?? 0,
-            context?.Modifiers ?? false,
-            context?.Foreground ?? true
+            new(
+                0,
+                11,
+                at,
+                normal,
+                hit,
+                new Point { X = -100, Y = 20 },
+                500,
+                context?.Flags ?? 0,
+                context?.Modifiers ?? false,
+                context?.Foreground ?? true
+            )
         );
 
     private static void CheckSessionAllocator()
@@ -104,10 +110,10 @@ internal static partial class Program
                 Equal(1, session.Allocator(2)());
                 var sink = new CandidateSink(_ => throw new Exception("stale completion emitted"));
                 sink.Start(2, 2);
-                sink.Close(1, 1, "2026-11-10", "key", new(true, true, 25, null));
-                sink.Taskbar(1, 2, "2026-11-10", "key", new(1, true, 0, 25, null));
+                sink.Close(new(1, 1, "2026-11-10"), "key", new(true, true, 25, null));
+                sink.Taskbar(new(1, 2, "2026-11-10"), "key", new(1, true, 0, 25, null));
                 sink.Stop();
-                sink.Close(2, 1, "2026-11-10", "key", new(true, true, 25, null));
+                sink.Close(new(2, 1, "2026-11-10"), "key", new(true, true, 25, null));
             }
         );
     }

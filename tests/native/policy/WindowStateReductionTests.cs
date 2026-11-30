@@ -32,29 +32,25 @@ internal static partial class Program
                 {
                     var tracker = Tracker();
                     if (route == "win-down")
-                        tracker.Key(11, before, VK_DOWN, true, false, 0, 0);
+                        tracker.Key(new(0, 11, 0, before, VK_DOWN, true, false, 0));
                     else
                     {
-                        tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
+                        tracker.Mouse(new(0, 11, 0, before, hit, default, 500, 0, false, true));
                         if (route == "caption-double-click")
-                            tracker.Mouse(11, before, hit, default, 100, 500, 0, false, true);
+                            tracker.Mouse(
+                                new(0, 11, 100, before, hit, default, 500, 0, false, true)
+                            );
                     }
                     sample(
                         (WindowCandidate)
                             tracker.Complete(
-                                11,
-                                before,
-                                after,
-                                200,
-                                foreground,
-                                "2026-10-28",
-                                screen
+                                new(0, 11, 200, before, after, foreground, "2026-10-28", screen)
                             )!,
                         "W04"
                     );
                     Equal<object?>(
                         null,
-                        tracker.Complete(11, after, after, 201, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 201, after, after, 11, "2026-10-28", screen))
                     );
                 }
             );
@@ -75,22 +71,16 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Key(11, max, VK_DOWN, true, false, 0, 0);
+                    tracker.Key(new(0, 11, 0, max, VK_DOWN, true, false, 0));
                     sample(
                         (WindowCandidate)
-                            tracker.Complete(11, max, start, 50, 11, "2026-10-28", screen)!,
+                            tracker.Complete(new(0, 11, 50, max, start, 11, "2026-10-28", screen))!,
                         "W04"
                     );
                     tracker.KeyReleased(VK_DOWN);
-                    tracker.Key(11, start, VK_DOWN, true, false, at, 0);
+                    tracker.Key(new(0, 11, at, start, VK_DOWN, true, false, 0));
                     var second = tracker.Complete(
-                        11,
-                        start,
-                        min,
-                        at + 50,
-                        12,
-                        "2026-10-28",
-                        screen
+                        new(0, 11, at + 50, start, min, 12, "2026-10-28", screen)
                     );
                     Equal(at > 1000, second is WindowCandidate);
                     if (second is WindowCandidate c)
@@ -111,14 +101,16 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Key(11, null, VK_LWIN, false, false, 0, 1);
-                    tracker.Key(11, max, VK_DOWN, true, false, 10, 0);
-                    tracker.Complete(11, max, start, 50, 11, "2026-10-28", screen);
+                    tracker.Key(new(0, 11, 0, null, VK_LWIN, false, false, 1));
+                    tracker.Key(new(0, 11, 10, max, VK_DOWN, true, false, 0));
+                    tracker.Complete(new(0, 11, 50, max, start, 11, "2026-10-28", screen));
                     tracker.KeyReleased(VK_DOWN);
                     tracker.KeyReleased(VK_LWIN);
-                    tracker.Key(11, null, VK_LWIN, false, false, 200, flag);
-                    tracker.Key(11, start, VK_DOWN, true, false, 210, 0);
-                    var second = tracker.Complete(11, start, min, 250, 12, "2026-10-28", screen);
+                    tracker.Key(new(0, 11, 200, null, VK_LWIN, false, false, flag));
+                    tracker.Key(new(0, 11, 210, start, VK_DOWN, true, false, 0));
+                    var second = tracker.Complete(
+                        new(0, 11, 250, start, min, 12, "2026-10-28", screen)
+                    );
                     bool injected = (flag & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
                     Equal(injected, second is WindowCandidate);
                 }
@@ -138,12 +130,14 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, max, VK_DOWN, true, false, 0, 0);
-                tracker.Complete(11, max, start, 50, 11, "2026-10-28", screen);
+                tracker.Key(new(0, 11, 0, max, VK_DOWN, true, false, 0));
+                tracker.Complete(new(0, 11, 50, max, start, 11, "2026-10-28", screen));
                 tracker.KeyReleased(VK_DOWN);
                 // A later press starts at maximized again; it is not normal -> minimized continuation.
-                tracker.Key(11, max, VK_DOWN, true, false, 200, 0);
-                var result = tracker.Complete(11, max, start, 250, 11, "2026-10-28", screen);
+                tracker.Key(new(0, 11, 200, max, VK_DOWN, true, false, 0));
+                var result = tracker.Complete(
+                    new(0, 11, 250, max, start, 11, "2026-10-28", screen)
+                );
                 Equal(true, result is WindowCandidate);
                 sample((WindowCandidate)result!, "W04");
             }
@@ -180,18 +174,20 @@ internal static partial class Program
                     var before = reason == "arranged" ? start with { Arranged = true } : max;
                     if (reason == "drag-restore")
                     {
-                        tracker.Mouse(11, max, HTCAPTION, default, 0, 500, 0, false, true);
+                        tracker.Mouse(new(0, 11, 0, max, HTCAPTION, default, 500, 0, false, true));
                         tracker.MoveStart(11, 10);
                         Equal<object?>(
                             null,
-                            tracker.Complete(11, max, start, 20, 11, "2026-10-28", screen)
+                            tracker.Complete(new(0, 11, 20, max, start, 11, "2026-10-28", screen))
                         );
                         return;
                     }
                     PressUnattributedReductionKey(tracker, before, reason);
                     sample(
                         (WindowCandidate)
-                            tracker.Complete(11, before, min, 50, 12, "2026-10-28", screen)!,
+                            tracker.Complete(
+                                new(0, 11, 50, before, min, 12, "2026-10-28", screen)
+                            )!,
                         null
                     );
                 }
@@ -206,15 +202,18 @@ internal static partial class Program
     {
         if (reason != "program")
             tracker.Key(
-                reason == "wrong-target" ? 12 : 11,
-                reason == "unknown" ? null : before,
-                reason == "win-m" ? 0x4du
-                    : reason == "win-d" ? 0x44u
-                    : VK_DOWN,
-                true,
-                false,
-                0,
-                reason == "injected" ? LLKHF_INJECTED : 0
+                new(
+                    0,
+                    reason == "wrong-target" ? 12 : 11,
+                    0,
+                    reason == "unknown" ? null : before,
+                    reason == "win-m" ? 0x4du
+                        : reason == "win-d" ? 0x44u
+                        : VK_DOWN,
+                    true,
+                    false,
+                    reason == "injected" ? LLKHF_INJECTED : 0
+                )
             );
     }
 }

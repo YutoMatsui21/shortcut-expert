@@ -25,7 +25,7 @@ internal sealed partial class CandidateTracker
             after,
             drag with
             {
-                Route = "caption-top-drag",
+                Description = drag.Description with { Route = "caption-top-drag" },
             },
             drag.At,
             true,

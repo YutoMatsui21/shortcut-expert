@@ -35,20 +35,23 @@ internal static partial class Program
                     var before = source with { HasCaption = inputCaption };
                     var after = to with { HasCaption = !inputCaption };
                     var tracker = Tracker();
-                    tracker.Key(11, before, VK_RIGHT, true, false, 0, 0, true);
+                    tracker.Key(new(0, 11, 0, before, VK_RIGHT, true, false, 0, true));
                     tracker.KeyReleased(VK_RIGHT);
                     Equal(
                         false,
-                        tracker.Complete(11, before, after, 200, 11, "2026-10-28", after.Monitor)
+                        tracker.Complete(
+                            new(0, 11, 200, before, after, 11, "2026-10-28", after.Monitor)
+                        )
                             is WindowCandidate { origin: "mouse", targetMatched: true }
                     );
                     tracker = Tracker();
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(default, after.Monitor, after.Work, 0);
                     Equal(
                         true,
-                        tracker.FinishMove(11, after, 200, 11, "2026-10-28") is WindowCandidate
+                        tracker.FinishMove(new(0, 11, 200, after, 11, "2026-10-28"))
+                            is WindowCandidate
                     );
                 }
             );
@@ -104,11 +107,7 @@ internal static partial class Program
             return;
         }
         var result = tracker.FinishMove(
-            mode == "other-window" ? 12 : 11,
-            after,
-            200,
-            11,
-            "2026-10-28"
+            new(0, mode == "other-window" ? 12 : 11, 200, after, 11, "2026-10-28")
         );
         AssertReleaseFixture(operation, hit, mode, result);
     }
@@ -142,7 +141,7 @@ internal static partial class Program
     {
         Equal(
             false,
-            tracker.Complete(11, before, after, 200, 11, "2026-10-28", after.Monitor)
+            tracker.Complete(new(0, 11, 200, before, after, 11, "2026-10-28", after.Monitor))
                 is WindowCandidate { origin: "mouse", targetMatched: true }
         );
     }
@@ -156,15 +155,18 @@ internal static partial class Program
         var (_, hit, mode) = scenario;
         if (mode != "no-down")
             tracker.Mouse(
-                11,
-                before,
-                hit,
-                default,
-                0,
-                500,
-                mode == "injected" ? LLMHF_INJECTED : 0,
-                mode == "modifier",
-                mode != "unmatched"
+                new(
+                    0,
+                    11,
+                    0,
+                    before,
+                    hit,
+                    default,
+                    500,
+                    mode == "injected" ? LLMHF_INJECTED : 0,
+                    mode == "modifier",
+                    mode != "unmatched"
+                )
             );
         tracker.MouseMoved(
             new Point { X = 500, Y = 100 },
@@ -184,7 +186,7 @@ internal static partial class Program
         if (mode == "released-before-start")
             tracker.MouseReleased(default, before.Monitor, before.Work, 0);
         if (mode == "key")
-            tracker.Key(11, before, VK_SHIFT, false, false, 50, 0);
+            tracker.Key(new(0, 11, 50, before, VK_SHIFT, false, false, 0));
         if (mode == "right-click")
             tracker.MouseMessage(WM_RBUTTONDOWN);
         if (mode == "foreground-away")
@@ -273,15 +275,18 @@ internal static partial class Program
                         var tracker = Tracker();
                         tracker.Diagnostic = diagnostic;
                         tracker.Mouse(
-                            11,
-                            source,
-                            HTCAPTION,
-                            default,
-                            0,
-                            500,
-                            mode == "injected" ? LLMHF_INJECTED : 0,
-                            false,
-                            mode != "unmatched"
+                            new(
+                                0,
+                                11,
+                                0,
+                                source,
+                                HTCAPTION,
+                                default,
+                                500,
+                                mode == "injected" ? LLMHF_INJECTED : 0,
+                                false,
+                                mode != "unmatched"
+                            )
                         );
                         tracker.MoveStart(11, 100);
                         if (mode != "no-release")
@@ -292,11 +297,7 @@ internal static partial class Program
                                 0
                             );
                         return tracker.FinishMove(
-                            11,
-                            after,
-                            500,
-                            mode == "foreground" ? 12 : 11,
-                            "2026-10-28"
+                            new(0, 11, 500, after, mode == "foreground" ? 12 : 11, "2026-10-28")
                         );
                     }
                     var reasons = new List<string>();
@@ -373,7 +374,7 @@ internal static partial class Program
                         HorizontalPair = false,
                         TwoDisplayPair = true,
                     };
-                    tracker.Mouse(11, before, HTCAPTION, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, HTCAPTION, default, 500, 0, false, true));
                     tracker.MoveStart(11, 100);
                     tracker.MouseReleased(
                         new Point { X = upper.x + 500, Y = upper.y + 400 },
@@ -382,7 +383,8 @@ internal static partial class Program
                         0
                     );
                     var result =
-                        tracker.FinishMove(11, after, 500, 11, "2026-10-28") as WindowCandidate;
+                        tracker.FinishMove(new(0, 11, 500, after, 11, "2026-10-28"))
+                        as WindowCandidate;
                     Equal(true, result is not null);
                     Equal(proven, result!.twoDisplayLayoutConfirmed);
                     Equal<string?>(null, result.moveDirection);
@@ -431,11 +433,7 @@ internal static partial class Program
         BeginMonitorDrag(to, mode, tracker, before);
         EndMonitorDrag(mode, tracker, after);
         var result = tracker.FinishMove(
-            mode == "other-target" ? 12 : 11,
-            after,
-            5000,
-            11,
-            "2026-10-28"
+            new(0, mode == "other-target" ? 12 : 11, 5000, after, 11, "2026-10-28")
         );
         AssertMonitorDrag(mode, tracker, after, result);
     }
@@ -492,24 +490,32 @@ internal static partial class Program
     {
         if (mode != "program")
             tracker.Mouse(
-                11,
-                before,
-                HTCAPTION,
-                default,
-                0,
-                500,
-                mode == "injected" ? LLMHF_INJECTED : 0,
-                false,
-                true
+                new(
+                    0,
+                    11,
+                    0,
+                    before,
+                    HTCAPTION,
+                    default,
+                    500,
+                    mode == "injected" ? LLMHF_INJECTED : 0,
+                    false,
+                    true
+                )
             );
         tracker.MoveStart(11, 100);
-        Equal<object?>(null, tracker.Complete(11, before, to, 200, 11, "2026-10-28", to.Monitor));
+        Equal<object?>(
+            null,
+            tracker.Complete(new(0, 11, 200, before, to, 11, "2026-10-28", to.Monitor))
+        );
     }
 
     private static void EndMonitorDrag(string mode, CandidateTracker tracker, WindowState after)
     {
         if (mode is "cancel" or "conflict")
-            tracker.Key(11, null, mode == "cancel" ? 0x1Bu : VK_SHIFT, false, false, 300, 0);
+            tracker.Key(
+                new(0, 11, 300, null, mode == "cancel" ? 0x1Bu : VK_SHIFT, false, false, 0)
+            );
         if (mode != "no-release")
             tracker.MouseReleased(
                 new Point { X = after.Monitor!.x + 500, Y = after.Monitor.y + 400 },
@@ -543,7 +549,7 @@ internal static partial class Program
                 new { candidate = CandidateProtocol.V2(c, id, id), expected = "W02" }
             );
         }
-        Equal<object?>(null, tracker.FinishMove(11, after, 5001, 11, "2026-10-28"));
+        Equal<object?>(null, tracker.FinishMove(new(0, 11, 5001, after, 11, "2026-10-28")));
     }
 
     private static void CheckMonitorMoveKey(WindowState source, WindowState to)
@@ -583,25 +589,31 @@ internal static partial class Program
         uint key = (uint)(mode == "left" ? VK_LEFT : VK_RIGHT);
         if (mode != "program")
             tracker.Key(
-                11,
-                before,
-                key,
-                true,
-                false,
-                0,
-                mode == "injected" ? LLKHF_INJECTED : 0,
-                shiftDown: true
+                new(
+                    0,
+                    11,
+                    0,
+                    before,
+                    key,
+                    true,
+                    false,
+                    mode == "injected" ? LLKHF_INJECTED : 0,
+                    Shift: true
+                )
             );
         SettleMonitorKey(mode, tracker, (before, after), key);
         var result =
             tracker.Complete(
-                11,
-                before,
-                after,
-                mode == "expired" ? 1001 : 100,
-                11,
-                "2026-10-28",
-                after.Monitor
+                new(
+                    0,
+                    11,
+                    mode == "expired" ? 1001 : 100,
+                    before,
+                    after,
+                    11,
+                    "2026-10-28",
+                    after.Monitor
+                )
             ) as WindowCandidate;
         AssertMonitorKey(mode, tracker, after, result);
     }
@@ -616,11 +628,11 @@ internal static partial class Program
         var (before, after) = states;
         Equal<object?>(
             null,
-            tracker.Complete(11, before, after, 20, 11, "2026-10-28", after.Monitor)
+            tracker.Complete(new(0, 11, 20, before, after, 11, "2026-10-28", after.Monitor))
         );
         tracker.KeyReleased(key);
         if (mode == "modifier")
-            tracker.Key(11, null, VK_CONTROL, false, false, 10, 0);
+            tracker.Key(new(0, 11, 10, null, VK_CONTROL, false, false, 0));
         if (mode == "foreground")
             tracker.ForegroundChanged(12);
         if (mode == "stop")
@@ -652,7 +664,7 @@ internal static partial class Program
             Equal(false, accepted);
         Equal<object?>(
             null,
-            tracker.Complete(11, after, after, 101, 11, "2026-10-28", after.Monitor)
+            tracker.Complete(new(0, 11, 101, after, after, 11, "2026-10-28", after.Monitor))
         );
     }
 
@@ -663,14 +675,17 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, source, VK_RIGHT, true, false, 0, 0, shiftDown: true);
+                tracker.Key(new(0, 11, 0, source, VK_RIGHT, true, false, 0, Shift: true));
                 Equal<object?>(
                     null,
-                    tracker.Complete(11, source, to, 20, 11, "2026-10-28", to.Monitor)
+                    tracker.Complete(new(0, 11, 20, source, to, 11, "2026-10-28", to.Monitor))
                 );
-                tracker.Key(11, to, VK_RIGHT, true, false, 50, 0, shiftDown: true);
+                tracker.Key(new(0, 11, 50, to, VK_RIGHT, true, false, 0, Shift: true));
                 tracker.KeyReleased(VK_RIGHT);
-                Equal<object?>(null, tracker.FinishKey(11, source, 100, false, "2026-10-28"));
+                Equal<object?>(
+                    null,
+                    tracker.FinishKey(new(0, 11, 100, source, false, "2026-10-28"))
+                );
             }
         );
     }
@@ -682,19 +697,12 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Mouse(11, source, HTCAPTION, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, source, HTCAPTION, default, 500, 0, false, true));
                 tracker.MoveStart(11, 100);
                 tracker.MouseReleased(new Point { X = 500, Y = 0 }, to.Monitor, to.Work, 0);
                 var terminal =
                     tracker.FinishMove(
-                        11,
-                        to with
-                        {
-                            Show = SW_SHOWMAXIMIZED,
-                        },
-                        5000,
-                        11,
-                        "2026-10-28"
+                        new(0, 11, 5000, to with { Show = SW_SHOWMAXIMIZED }, 11, "2026-10-28")
                     ) as CompoundMoveResult;
                 Equal(true, terminal is not null);
                 Equal(source.Monitor, terminal!.FromMonitor);

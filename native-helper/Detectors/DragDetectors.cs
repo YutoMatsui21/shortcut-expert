@@ -1,36 +1,46 @@
 using ShortcutExpert.Detection;
 using static NativeMethods;
-using Point = NativeMethods.Point;
 
 // Immutable terminal observations shared by independent drag predicates. No detector result lives here.
 internal sealed record DragDetectionFacts(
     WindowState Before,
     WindowState After,
-    Point ReleasePoint,
-    MonitorBounds ReleaseMonitor,
-    MonitorBounds ReleaseWork,
-    long StartAge,
-    bool InputValid,
-    bool Released,
-    bool CaptionPress = true
+    (MonitorBounds Monitor, MonitorBounds Work, NativeMethods.Point Point) Release,
+    DragInputEvidence Input
 )
 {
-    internal bool Valid =>
-        InputValid
-        && Released
-        && StartAge is >= 0 and <= 1000
-        && Before.Process == After.Process
-        && Before.DisplayLayout is not null
-        && Before.DisplayLayout == After.DisplayLayout
-        && Before.MouseDockThresholdPx == After.MouseDockThresholdPx
-        && Before.Monitor is not null
+    internal long StartAge => Input.StartAge;
+    internal bool CaptionPress => Input.CaptionPress;
+
+    internal bool Valid => Input.Valid && SameWindowContext() && ReleaseMatchesResult();
+
+    private bool SameWindowContext() =>
+        Before.Process == After.Process
+        && SameDisplayLayout(Before, After)
+        && Before.MouseDockThresholdPx == After.MouseDockThresholdPx;
+
+    private static bool SameDisplayLayout(WindowState before, WindowState after) =>
+        before.DisplayLayout is not null && before.DisplayLayout == after.DisplayLayout;
+
+    private bool ReleaseMatchesResult() =>
+        Before.Monitor is not null
         && After.Monitor is not null
-        && After.Monitor == ReleaseMonitor
-        && After.Work == ReleaseWork;
+        && After.Monitor == Release.Monitor
+        && After.Work == Release.Work;
 }
 
 namespace ShortcutExpert.Detection
 {
+    internal readonly record struct DragInputEvidence(
+        long StartAge,
+        bool InputValid,
+        bool Released,
+        bool CaptionPress
+    )
+    {
+        internal bool Valid => InputValid && Released && StartAge is >= 0 and <= 1000;
+    }
+
     internal static class CaptionDragPlacement
     {
         internal static string? TerminalShape(DragDetectionFacts facts)
@@ -42,9 +52,9 @@ namespace ShortcutExpert.Detection
                     facts.Before,
                     facts.After,
                     new(
-                        facts.ReleasePoint,
-                        facts.ReleaseMonitor,
-                        facts.ReleaseWork,
+                        facts.Release.Point,
+                        facts.Release.Monitor,
+                        facts.Release.Work,
                         facts.StartAge,
                         true
                     )
@@ -60,23 +70,10 @@ internal static partial class MonitorMoveDetector
     {
         var a = f.Before;
         var b = f.After;
-        if (
-            !f.Valid
-            || a.Monitor == b.Monitor
-            || a.Work is null
-            || b.Work is null
-            || a.Dpi == 0
-            || b.Dpi == 0
-            || a.Show is not (SW_SHOWNORMAL or SW_SHOWMAXIMIZED)
-            || b.Show is not (SW_SHOWNORMAL or SW_SHOWMAXIMIZED)
-        )
+        if (!f.Valid || a.Monitor == b.Monitor)
             return null;
-        IndependentMoveDirection? direction =
-            a.HorizontalPair && b.HorizontalPair && a.Monitor!.y == b.Monitor!.y
-                ? b.Monitor.x < a.Monitor.x
-                    ? IndependentMoveDirection.Left
-                    : IndependentMoveDirection.Right
-                : null;
+        if (!KnownDragMonitor(a) || !KnownDragMonitor(b))
+            return null;
         return new(
             IndependentMonitorMoveRoute.CaptionDrag,
             true,
@@ -84,12 +81,13 @@ internal static partial class MonitorMoveDetector
             f.StartAge,
             a.Monitor!,
             b.Monitor!,
-            direction,
-            a.TwoDisplayPair
-                && b.TwoDisplayPair
-                && MonitorMovePolicy.Separate(a.Monitor!, b.Monitor!)
+            HorizontalDirection(a, b),
+            TwoDisplayLayout(a, b)
         );
     }
+
+    private static bool KnownDragMonitor(WindowState state) =>
+        state is { Work: not null, Dpi: not 0, Show: SW_SHOWNORMAL or SW_SHOWMAXIMIZED };
 }
 
 internal static partial class MaximizeDetector
@@ -98,21 +96,11 @@ internal static partial class MaximizeDetector
     {
         var a = f.Before;
         var b = f.After;
-        var w = f.ReleaseWork;
-        var p = f.ReleasePoint;
+
         int? tolerance = PlacementGeometry.ReleaseTolerance(a, b, 2);
-        if (
-            !f.Valid
-            || a.Show != SW_SHOWNORMAL
-            || a.Arranged is null
-            || b.Show != SW_SHOWMAXIMIZED
-            || b.Arranged != false
-            || tolerance is null
-            || p.X < w.x
-            || (long)p.X >= (long)w.x + w.width
-            || p.Y < w.y
-            || (long)p.Y > (long)w.y + tolerance.Value
-        )
+        if (!f.Valid || !KnownDragTransition(a, b))
+            return null;
+        if (tolerance is null || !ReleasedAtTop(f.Release.Point, f.Release.Work, tolerance.Value))
             return null;
         return new(
             IndependentStateRoute.CaptionTopDrag,
@@ -125,20 +113,26 @@ internal static partial class MaximizeDetector
             b.Monitor
         );
     }
+
+    private static bool KnownDragTransition(WindowState before, WindowState after) =>
+        before is { Show: SW_SHOWNORMAL, Arranged: not null }
+        && after is { Show: SW_SHOWMAXIMIZED, Arranged: false };
+
+    private static bool ReleasedAtTop(NativeMethods.Point p, MonitorBounds w, int tolerance) =>
+        InHorizontalBand(p, w) && InTopBand(p, w, tolerance);
+
+    private static bool InHorizontalBand(NativeMethods.Point point, MonitorBounds work) =>
+        point.X >= work.x && (long)point.X < (long)work.x + work.width;
+
+    private static bool InTopBand(NativeMethods.Point point, MonitorBounds work, int tolerance) =>
+        point.Y >= work.y && (long)point.Y <= (long)work.y + tolerance;
 }
 
 internal static partial class QuarterPlacementDetector
 {
     internal static IndependentPlacementProof? Drag(DragDetectionFacts f)
     {
-        IndependentPlacementShape? shape = CaptionDragPlacement.TerminalShape(f) switch
-        {
-            "left-top" => IndependentPlacementShape.LeftTop,
-            "right-top" => IndependentPlacementShape.RightTop,
-            "left-bottom" => IndependentPlacementShape.LeftBottom,
-            "right-bottom" => IndependentPlacementShape.RightBottom,
-            _ => null,
-        };
+        var shape = QuarterShape(CaptionDragPlacement.TerminalShape(f));
         return shape is { } confirmed
             ? new(
                 IndependentPlacementRoute.CaptionEdgeDrag,

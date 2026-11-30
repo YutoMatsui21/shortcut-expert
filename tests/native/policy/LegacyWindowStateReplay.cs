@@ -10,14 +10,9 @@ internal sealed partial class CandidateTracker
         GestureManager.Input? candidate =
             gestures.Pending?.Window == window ? gestures.Pending : null;
         Forget(window);
-        if (
-            previous is null
-            || candidate is null
-            || !candidate.Before.HasCaption
-            || !previous.HasCaption
-            || candidate.Before.Process != previous.Process
-            || candidate.Route is not ("close-button" or "alt-f4")
-        )
+        if (previous is null || candidate is null)
+            return null;
+        if (!MatchesClose(candidate, previous))
             return null;
         return Build(
             "close",
@@ -35,24 +30,16 @@ internal sealed partial class CandidateTracker
         );
     }
 
-    internal object? Complete(
-        nint window,
-        WindowState? previous,
-        WindowState after,
-        long now,
-        nint foreground,
-        string date,
-        MonitorBounds? monitor
-    ) => ReplayState(new(0, window, now, previous, after, foreground, date, monitor));
+    private static bool MatchesClose(GestureManager.Input candidate, WindowState previous) =>
+        candidate.Before.HasCaption
+        && previous.HasCaption
+        && candidate.Before.Process == previous.Process
+        && candidate.Route is "close-button" or "alt-f4";
 
-    private object? ReplayState(StateObservedEvent result)
+    internal object? Complete(StateObservedEvent result)
     {
         var maximized = ConfirmMaximize(
-            result.Target,
-            result.After,
-            result.At,
-            result.Foreground,
-            result.Date
+            new(0, result.Target, result.At, result.After, result.Foreground, result.Date)
         );
         if (maximized is not null)
             return maximized;
@@ -65,8 +52,12 @@ internal sealed partial class CandidateTracker
         }
         if (OtherInputOwns(result.Target))
             return null;
-        bool fallback =
-            gestures.Pending is { Route: "unknown" } mouse && mouse.Window == result.Target;
+        return ReplayStateTransition(result, previous);
+    }
+
+    private object? ReplayStateTransition(StateObservedEvent result, WindowState previous)
+    {
+        bool fallback = UsesMouseFallback(result.Target);
         if (fallback && clickReleased)
             previous = gestures.Pending!.Before;
         var candidate = MatchStateInput(result);
@@ -77,6 +68,9 @@ internal sealed partial class CandidateTracker
             return null;
         return FinishState(result, new(previous, operation, candidate, fallback));
     }
+
+    private bool UsesMouseFallback(nint target) =>
+        gestures.Pending is { Route: "unknown" } mouse && mouse.Window == target;
 
     private bool OtherInputOwns(nint target) =>
         Placement.Owns(target) || gestures.Drags.ContainsKey(target);
@@ -138,7 +132,7 @@ internal sealed partial class CandidateTracker
             candidate = MouseFallbackOrigin(candidate, age, matched, moving);
         var before = RecentInput(candidate, age) ? candidate!.Before : input.Before;
         if (candidate is not null)
-            gestures.Complete(candidate.Gesture, result.Target, result.After, result.At);
+            gestures.Complete(candidate.Gesture, new(result.Target, new(result.At, result.After)));
         var outcome = Build(
             input.Operation,
             before,
@@ -167,8 +161,11 @@ internal sealed partial class CandidateTracker
         && matched
             ? input with
             {
-                Origin = "mouse",
-                Route = "mouse-state-fallback",
+                Description = input.Description with
+                {
+                    Origin = "mouse",
+                    Route = "mouse-state-fallback",
+                },
             }
             : input;
 

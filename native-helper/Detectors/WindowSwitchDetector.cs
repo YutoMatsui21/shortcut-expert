@@ -124,15 +124,13 @@ internal sealed class WindowSwitchDetector
         inputDate = date();
         lease = session.Lease(generation);
         input = gestures.Begin(
-            start.Handle,
-            State(start),
-            Policy.KeyboardInput ? "key" : "mouse",
-            Policy.KeyboardInput ? "alt-tab" : "direct-click",
-            Policy.StartedAt,
-            false,
-            false,
-            true,
-            transaction()
+            new(start.Handle, new(Policy.StartedAt, State(start))),
+            new(false, false, true),
+            new(
+                Policy.KeyboardInput ? "key" : "mouse",
+                Policy.KeyboardInput ? "alt-tab" : "direct-click",
+                transaction()
+            )
         );
     }
 
@@ -142,7 +140,10 @@ internal sealed class WindowSwitchDetector
         if (input is null || !Policy.Pending)
             return;
         if (e.EligibleTarget() is { } current)
-            gestures.ObserveSwitchTarget(input.Gesture, current.Handle, State(current), e.At);
+            gestures.ObserveSwitchTarget(
+                input.Gesture,
+                new(current.Handle, new(e.At, State(current)))
+            );
     }
 
     private void Poll(SwitchPollEvent e)
@@ -166,9 +167,9 @@ internal sealed class WindowSwitchDetector
     {
         var gesture = input!.Gesture;
         var terminal = State(completed.Target, e.Monitor);
-        if (!gestures.Complete(gesture, completed.Target.Handle, terminal, e.At))
+        if (!gestures.Complete(gesture, new(completed.Target.Handle, new(e.At, terminal))))
             return;
-        var targetInput = input with { Before = gesture.ResultIdentity };
+        var targetInput = input.WithBefore(gesture.ResultIdentity);
         var composer = new ResultComposer(session, gestures, sink, () => e.At);
         var pending = composer.Begin(
             new(targetInput, inputDate, e.At, () => true),

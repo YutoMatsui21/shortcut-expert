@@ -288,7 +288,7 @@ internal sealed partial class CandidateTracker
 
     internal void MoveStart(nint window, long now = 0)
     {
-        gestures.MoveStarted(window, now, Diagnostic is not null);
+        gestures.MoveStarted(new(window, now, Diagnostic is not null));
         lastCaption = 0;
         lastCaptionAt = NoCaptionClickAt;
     }
@@ -381,16 +381,14 @@ internal sealed partial class CandidateTracker
         string route = MouseRoute(input);
         bool canStartDrag = route is "unknown" or "caption-press";
         gestures.Pending = gestures.Begin(
-            input.Target,
-            input.Before,
-            canStartDrag ? "unknown" : "mouse",
-            route,
-            input.At,
-            IsInjectedMouse(input.Flags),
-            input.Modified,
-            input.Foreground,
-            NextTransaction(),
-            CaptionPress: route == "caption-press"
+            new(input.Target, new(input.At, input.Before)),
+            new(
+                IsInjectedMouse(input.Flags),
+                input.Modified,
+                input.Foreground,
+                route == "caption-press"
+            ),
+            new(canStartDrag ? "unknown" : "mouse", route, NextTransaction())
         );
         // Explicit resize borders and caption buttons remain outside window-move detection.
         gestures.Press =
@@ -508,7 +506,7 @@ internal sealed partial class CandidateTracker
         Placement.Key(input, input.Modified, NextTransaction);
         BaselineModifier(input.Key, keyPress.Injected);
         if (gestures.Pending is { } pending)
-            gestures.Pending = pending with { Conflicted = true };
+            gestures.Pending = pending.WithConflict();
     }
 
     private bool ConsumeRepeatedMonitorMove(KeySequenceInput keyPress)
@@ -552,15 +550,9 @@ internal sealed partial class CandidateTracker
     private void StartStandaloneKey(KeyPressEvent input, KeySequenceInput keyPress, bool conflict)
     {
         gestures.Pending = gestures.Begin(
-            input.Target,
-            input.Before!,
-            "key",
-            keyPress.Route!,
-            input.At,
-            keyPress.Injected,
-            conflict,
-            true,
-            NextTransaction()
+            new(input.Target, new(input.At, input.Before!)),
+            new(keyPress.Injected, conflict, true),
+            new("key", keyPress.Route!, NextTransaction())
         );
         RememberReductionPress(input.NativeTick, gestures.Pending);
         moveKeyReleased = false;
@@ -589,16 +581,10 @@ internal sealed partial class CandidateTracker
         upHeld = true;
         gestures.Maximize = CanStartMaximize(input, keyPress, conflict)
             ? gestures.Begin(
-                input.Target,
-                input.Before!,
-                "key",
-                "win-up",
-                input.At,
-                false,
-                false,
-                true,
-                NextTransaction(),
-                ContinueSeries: Placement.Owns(input.Target)
+                new(input.Target, new(input.At, input.Before!)),
+                new(false, false, true),
+                new("key", "win-up", NextTransaction()),
+                continueSeries: Placement.Owns(input.Target)
             )
             : null;
         return false;

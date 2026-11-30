@@ -86,12 +86,11 @@ class FinalInputPanel
             File.Move(temp, target);
     }
 
-    static ComboBox Choice(string[] values, int x, int y, int width, Form form)
+    static ComboBox Choice(string[] values, Point location, int width, Form form)
     {
         var box = new ComboBox
         {
-            Left = x,
-            Top = y,
+            Location = location,
             Width = width,
             DropDownStyle = ComboBoxStyle.DropDownList,
         };
@@ -134,6 +133,19 @@ class FinalInputPanel
         cases = (object[])Json.DeserializeObject(File.ReadAllText(args[1]));
         Application.EnableVisualStyles();
         WriteEnvironment();
+        var form = CreatePanel();
+        AddPlanningFields(form);
+        AddOutcomeFields(form);
+        AddTrialButtons(form);
+        AddResults(form);
+        var timer = WatchStatus(form);
+        Application.Run(form);
+        timer.Dispose();
+        return 0;
+    }
+
+    static Form CreatePanel()
+    {
         var form = new ToolPanel
         {
             Text = "#47 最終受入 - 手動 ARM / FINISH",
@@ -186,6 +198,11 @@ class FinalInputPanel
         };
         selected.SelectedIndexChanged += (s, e) => update();
         update();
+        return form;
+    }
+
+    static void AddPlanningFields(Form form)
+    {
         form.Controls.Add(
             new Label
             {
@@ -198,13 +215,22 @@ class FinalInputPanel
         );
         application = Choice(
             new[] { "standard", "chrome", "edge", "external" },
-            15,
-            250,
+            new Point(15, 250),
             165,
             form
         );
-        state = Choice(new[] { "learning", "mastered", "excluded" }, 195, 250, 165, form);
-        secondary = Choice(new[] { "learning", "mastered", "excluded" }, 375, 250, 165, form);
+        state = Choice(
+            new[] { "learning", "mastered", "excluded" },
+            new Point(195, 250),
+            165,
+            form
+        );
+        secondary = Choice(
+            new[] { "learning", "mastered", "excluded" },
+            new Point(375, 250),
+            165,
+            form
+        );
         slot = new NumericUpDown
         {
             Left = 555,
@@ -230,6 +256,10 @@ class FinalInputPanel
             Width = 170,
         };
         form.Controls.AddRange(new Control[] { paused, stopped });
+    }
+
+    static void AddOutcomeFields(Form form)
+    {
         form.Controls.Add(
             new Label
             {
@@ -240,15 +270,28 @@ class FinalInputPanel
                     "実際のウィンドウの結果               Toastの目視確認                 代替キーの結果同等性",
             }
         );
-        result = Choice(new[] { "not-observed", "matched", "different" }, 15, 355, 230, form);
+        result = Choice(
+            new[] { "not-observed", "matched", "different" },
+            new Point(15, 355),
+            230,
+            form
+        );
         notice = Choice(
             new[] { "not-seen", "matched", "different", "not-expected" },
-            260,
-            355,
+            new Point(260, 355),
             245,
             form
         );
-        equivalence = Choice(new[] { "not-tested", "matched", "different" }, 520, 355, 265, form);
+        equivalence = Choice(
+            new[] { "not-tested", "matched", "different" },
+            new Point(520, 355),
+            265,
+            form
+        );
+    }
+
+    static void AddTrialButtons(Form form)
+    {
         arm = new Button
         {
             Text = "ARM (4秒準備)",
@@ -280,26 +323,10 @@ class FinalInputPanel
             Width = 180,
         };
         form.Controls.AddRange(new Control[] { arm, finish, cancel, next });
-        Control[] planning =
-        {
-            selected,
-            application,
-            state,
-            secondary,
-            slot,
-            paused,
-            stopped,
-            next,
-        };
-        Action<bool> enable = enabled =>
-        {
-            foreach (Control c in planning)
-                c.Enabled = enabled;
-        };
         arm.Click += (s, e) =>
         {
             arm.Enabled = false;
-            enable(false);
+            EnablePlanning(false);
             result.SelectedIndex = notice.SelectedIndex = equivalence.SelectedIndex = 0;
             status.Text = "COUNTDOWN: 4秒以内に対象ウィンドウをclick。hooks OFF";
             Send("arm");
@@ -319,6 +346,27 @@ class FinalInputPanel
             if (selected.SelectedIndex < selected.Items.Count - 1)
                 selected.SelectedIndex++;
         };
+    }
+
+    static void EnablePlanning(bool enabled)
+    {
+        Control[] planning =
+        {
+            selected,
+            application,
+            state,
+            secondary,
+            slot,
+            paused,
+            stopped,
+            next,
+        };
+        foreach (Control control in planning)
+            control.Enabled = enabled;
+    }
+
+    static void AddResults(Form form)
+    {
         status = new Label
         {
             Left = 15,
@@ -339,38 +387,14 @@ class FinalInputPanel
             ScrollBars = ScrollBars.Vertical,
         };
         form.Controls.Add(results);
+    }
+
+    static Timer WatchStatus(Form form)
+    {
         var timer = new Timer { Interval = 250 };
         timer.Tick += (s, e) =>
         {
-            try
-            {
-                string text = File.ReadAllText(Path.Combine(directory, "status.json"));
-                if (text == lastStatus)
-                    return;
-                lastStatus = text;
-                var value = Json.Deserialize<Dictionary<string, object>>(text);
-                string current = (string)value["state"];
-                var rows = (ICollection)value["results"];
-                bool error = (bool)value["error"];
-                if (Convert.ToInt32(value["sequence"]) >= sequence)
-                {
-                    status.Text =
-                        current
-                        + (error ? " ERROR: 停止して報告してください" : "")
-                        + " / 試行数 "
-                        + rows.Count;
-                    arm.Enabled = current == "IDLE" && !error;
-                    enable(arm.Enabled);
-                    finish.Enabled = cancel.Enabled = current == "ARMED" && !error;
-                }
-                results.Text = Json.Serialize(value["results"]);
-                if (current == "CLOSED")
-                {
-                    closing = true;
-                    form.Close();
-                }
-            }
-            catch { }
+            RefreshStatus(form);
         };
         form.Shown += (s, e) => timer.Start();
         form.FormClosing += (s, e) =>
@@ -383,8 +407,39 @@ class FinalInputPanel
                 }
                 catch { }
         };
-        Application.Run(form);
-        timer.Dispose();
-        return 0;
+        return timer;
+    }
+
+    static void RefreshStatus(Form form)
+    {
+        try
+        {
+            string text = File.ReadAllText(Path.Combine(directory, "status.json"));
+            if (text == lastStatus)
+                return;
+            lastStatus = text;
+            var value = Json.Deserialize<Dictionary<string, object>>(text);
+            string current = (string)value["state"];
+            var rows = (ICollection)value["results"];
+            bool error = (bool)value["error"];
+            if (Convert.ToInt32(value["sequence"]) >= sequence)
+            {
+                status.Text =
+                    current
+                    + (error ? " ERROR: 停止して報告してください" : "")
+                    + " / 試行数 "
+                    + rows.Count;
+                arm.Enabled = current == "IDLE" && !error;
+                EnablePlanning(arm.Enabled);
+                finish.Enabled = cancel.Enabled = current == "ARMED" && !error;
+            }
+            results.Text = Json.Serialize(value["results"]);
+            if (current == "CLOSED")
+            {
+                closing = true;
+                form.Close();
+            }
+        }
+        catch { }
     }
 }

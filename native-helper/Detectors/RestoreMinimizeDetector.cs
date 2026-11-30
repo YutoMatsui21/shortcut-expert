@@ -62,8 +62,7 @@ internal sealed class RestoreMinimizeDetector
     private static bool Eligible(ReductionFacts facts) =>
         InputDetectionFacts.Valid(
             facts.Input,
-            facts.After,
-            facts.At,
+            new(facts.At, facts.After),
             facts.Input.Route == "unknown" ? 500 : 1000
         )
         && !facts.Moving

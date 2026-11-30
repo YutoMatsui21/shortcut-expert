@@ -12,18 +12,17 @@ internal sealed record CompoundMoveResult(
 
 internal sealed partial class CandidateTracker
 {
-    internal object? FinishMove(
-        nint window,
-        WindowState? after,
-        long now,
-        nint foreground,
-        string date
-    )
+    internal object? FinishMove(MoveEndEvent observation)
     {
-        var gesture = gestures.Drags.GetValueOrDefault(window)?.Gesture;
-        var result = FinishMoveCore(window, after, foreground, date);
-        if (after is not null && result is not null)
-            gestures.Complete(gesture, window, after, now);
+        var gesture = gestures.Drags.GetValueOrDefault(observation.Target)?.Gesture;
+        var result = FinishMoveCore(
+            observation.Target,
+            observation.After,
+            observation.Foreground,
+            observation.Date
+        );
+        if (observation.After is { } after && result is not null)
+            gestures.Complete(gesture, new(observation.Target, new(observation.At, after)));
         else
             gestures.Cancel(gesture);
         return result;
@@ -69,21 +68,27 @@ internal sealed partial class CandidateTracker
     private static WindowDiagnosticReason? DragAdmissionFailure(
         GestureManager.Input? drag,
         WindowState? after
-    ) =>
-        (drag, after) switch
-        {
-            (null, _) => WindowDiagnosticReason.DragNoSource,
-            ({ Injected: true } or { Conflicted: true } or { Matched: false }, _) =>
-                WindowDiagnosticReason.MoveInputInvalid,
-            (_, null) => WindowDiagnosticReason.DragNoResult,
-            ({ Before.Process: var process }, { Process: var result }) when process != result =>
-                WindowDiagnosticReason.DragTargetChanged,
-            ({ Before.DisplayLayout: var layout }, { DisplayLayout: var result })
-                when layout != result => WindowDiagnosticReason.DragLayoutChanged,
-            ({ Before.Monitor: null }, _) or (_, { Monitor: null }) =>
-                WindowDiagnosticReason.DragMonitorUnknown,
-            _ => null,
-        };
+    )
+    {
+        if (drag is null)
+            return WindowDiagnosticReason.DragNoSource;
+        if (drag is { Injected: true } or { Conflicted: true } or { Matched: false })
+            return WindowDiagnosticReason.MoveInputInvalid;
+        if (after is null)
+            return WindowDiagnosticReason.DragNoResult;
+        return DragContextFailure(drag.Before, after);
+    }
+
+    private static WindowDiagnosticReason? DragContextFailure(WindowState before, WindowState after)
+    {
+        if (before.Process != after.Process)
+            return WindowDiagnosticReason.DragTargetChanged;
+        if (before.DisplayLayout != after.DisplayLayout)
+            return WindowDiagnosticReason.DragLayoutChanged;
+        if (before.Monitor is null || after.Monitor is null)
+            return WindowDiagnosticReason.DragMonitorUnknown;
+        return null;
+    }
 
     private static bool MovesWhileMaximized(DragTerminal terminal) =>
         State(terminal.Start.Before.Show) == "maximized"

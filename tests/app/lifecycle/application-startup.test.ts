@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { test, mock } from "node:test";
+import { test, mock, type TestContext } from "node:test";
 import { localDate } from "../../../src/core/dates.ts";
 import type { registerCoachIpc } from "../../../src/main/coach-ipc.ts";
 import {
@@ -18,6 +18,28 @@ import { candidateFixture } from "../../support/fixtures.ts";
 
 test("normal composition migrates without pruning, records via SQLite IPC, recovers stopped and closes the writer", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "coach-composition-"));
+  useResourcesPath(t, root);
+  const source =
+    ' {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5}}}}\n';
+  await writeFile(path.join(root, "counts.json"), source);
+  mockStorageWorkerPath();
+  const harness = mockCoachRuntime(root);
+  const { runCoach } = await import("../../../src/main/coach-app.ts");
+  t.after(async () => {
+    if (harness.api && !harness.quits) await harness.api.command("quit");
+    await rm(root, { recursive: true, force: true });
+    Reflect.deleteProperty(globalThis, "__dirname");
+  });
+  await runCoach(async () => {}, startupMode([]));
+  await checkInitialRecording(harness);
+  await checkStartupRefresh(harness);
+  await checkRecoveryWhileStopped(harness.api);
+  await harness.api.command("quit");
+  assert.equal(harness.quits, 1);
+  await checkReopenedRecords(root, source);
+});
+
+function useResourcesPath(t: TestContext, root: string) {
   const resourcesPath = Object.getOwnPropertyDescriptor(
     process,
     "resourcesPath",
@@ -31,9 +53,9 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
       Object.defineProperty(process, "resourcesPath", resourcesPath);
     else Reflect.deleteProperty(process, "resourcesPath");
   });
-  const source =
-    ' {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5}}}}\n';
-  await writeFile(path.join(root, "counts.json"), source);
+}
+
+function mockStorageWorkerPath() {
   // Only OS/UI boundaries are fake. Composition, Core, selection and Worker are real.
   Object.assign(globalThis, { __dirname: path.resolve("src/main") });
   mock.module("node:path", {
@@ -45,18 +67,35 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
           : path.join(...parts),
     },
   });
-  let api!: Required<Parameters<typeof registerCoachIpc>[1]>;
-  let deliver!: (candidate: ObserverCandidate) => void;
-  let generation = 0,
-    quits = 0,
-    notices = 0;
-  let startupEnabled = false;
-  let published: Snapshot | undefined;
+}
+
+type Requests = Required<Parameters<typeof registerCoachIpc>[1]>;
+
+function mockCoachRuntime(root: string) {
+  const harness = {
+    api: undefined! as Requests,
+    deliver: undefined! as (candidate: ObserverCandidate) => void,
+    generation: 0,
+    quits: 0,
+    notices: 0,
+    startupEnabled: false,
+    published: undefined as Snapshot | undefined,
+    window: new EventEmitter(),
+  };
+  mockElectron(root, harness);
+  mockCoachModules(harness);
+  mockExternalEffects(harness);
+  return harness;
+}
+
+type Harness = ReturnType<typeof mockCoachRuntime>;
+
+function mockElectron(root: string, harness: Harness) {
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
     getPath: () => root,
     quit: () => {
-      quits++;
+      harness.quits++;
       app.emit("will-quit");
     },
     getLoginItemSettings: () => ({
@@ -65,17 +104,16 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
         {
           name: loginItemName,
           scope: "user",
-          enabled: startupEnabled,
+          enabled: harness.startupEnabled,
           path: process.execPath,
           args: loginItemArgs,
         },
       ],
     }),
     setLoginItemSettings: (value: { openAtLogin: boolean }) => {
-      startupEnabled = value.openAtLogin;
+      harness.startupEnabled = value.openAtLogin;
     },
   });
-  const window = new EventEmitter();
   mock.module("electron", {
     namedExports: {
       app,
@@ -92,13 +130,16 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
       },
     },
   });
+}
+
+function mockCoachModules(harness: Harness) {
   mock.module("../../../src/main/coach-window.ts", {
     namedExports: {
       CoachWindow: class {
-        current = window;
+        current = harness.window;
         show() {}
         publish(value: Snapshot) {
-          published = value;
+          harness.published = value;
         }
         command() {}
         resumeBounds() {}
@@ -108,15 +149,15 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
         }
         async flush() {}
         async create() {
-          return window;
+          return harness.window;
         }
       },
     },
   });
   mock.module("../../../src/main/coach-ipc.ts", {
     namedExports: {
-      registerCoachIpc: (_window: unknown, requests: typeof api) => {
-        api = requests;
+      registerCoachIpc: (_window: unknown, requests: Requests) => {
+        harness.api = requests;
       },
     },
   });
@@ -124,26 +165,29 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
     namedExports: {
       ObserverClient: class {
         constructor(
-          candidate: typeof deliver,
+          candidate: Harness["deliver"],
           _fault: unknown,
           fixture: boolean,
         ) {
           assert.equal(fixture, false);
-          deliver = candidate;
+          harness.deliver = candidate;
         }
         async start() {
-          return ++generation;
+          return ++harness.generation;
         }
         async stop() {}
         async shutdown() {}
       },
     },
   });
+}
+
+function mockExternalEffects(harness: Harness) {
   mock.module("../../../src/main/standard-notification.ts", {
     namedExports: {
       StandardNotifications: class {
         async show() {
-          notices++;
+          harness.notices++;
           return true;
         }
         dispose() {}
@@ -159,36 +203,41 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
       },
     },
   });
-  const { runCoach } = await import("../../../src/main/coach-app.ts");
-  t.after(async () => {
-    if (api && !quits) await api.command("quit");
-    await rm(root, { recursive: true, force: true });
-    Reflect.deleteProperty(globalThis, "__dirname");
-  });
-  await runCoach(async () => {}, startupMode([]));
+}
+
+async function checkInitialRecording(harness: Harness) {
+  const { api } = harness;
   assert.equal((await api.getSnapshot()).observing, true);
   assert.deepEqual(
     (await api.getRecords("2020-01-02", "2020-01-02")).counts["2020-01-02"],
     { W03: { mouse: 7, key: 5 } },
   );
-  deliver(
+  harness.deliver(
     v2Fixture(
-      candidateFixture({ date: localDate(), origin: "mouse", generation }),
+      candidateFixture({
+        date: localDate(),
+        origin: "mouse",
+        generation: harness.generation,
+      }),
     ),
   );
   assert.equal((await api.getSnapshot()).counts[localDate()]?.W03?.mouse, 1);
   assert.equal(
-    notices,
+    harness.notices,
     1,
     "one committed operation requests one standard notification",
   );
   assert.ok((await api.getLearning()).revision > 0);
   assert.ok((await api.getRecordSummary()).revision > 0);
+}
+
+async function checkStartupRefresh(harness: Harness) {
+  const { api } = harness;
   await api.command("stop");
-  startupEnabled = true;
-  window.emit("focus");
+  harness.startupEnabled = true;
+  harness.window.emit("focus");
   assert.equal(
-    published?.loginStartup?.enabled,
+    harness.published?.loginStartup?.enabled,
     true,
     "OS state refreshes on window focus while measurement is stopped",
   );
@@ -197,9 +246,12 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
     (await api.setLearningState("W03", "mastered")).loginStartup?.enabled,
     true,
   );
-  startupEnabled = false;
-  window.emit("focus");
-  assert.equal(published?.loginStartup?.enabled, false);
+  harness.startupEnabled = false;
+  harness.window.emit("focus");
+  assert.equal(harness.published?.loginStartup?.enabled, false);
+}
+
+async function checkRecoveryWhileStopped(api: Requests) {
   const query = mock.method(SqliteRepository.prototype, "query", async () => {
     throw new Error("fixture unreadable");
   });
@@ -211,8 +263,9 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
   assert.equal(recovered.observing, false);
   await api.command("start");
   assert.equal((await api.getSnapshot()).observing, true);
-  await api.command("quit");
-  assert.equal(quits, 1);
+}
+
+async function checkReopenedRecords(root: string, source: string) {
   const reopened = new SqliteRepository(
     root,
     path.resolve("src/main/storage-worker.ts"),
@@ -242,4 +295,4 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
   } finally {
     await reopened.close();
   }
-});
+}

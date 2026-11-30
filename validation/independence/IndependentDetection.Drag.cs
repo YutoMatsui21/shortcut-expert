@@ -182,37 +182,43 @@ internal static partial class IndependentDetection
         var tracker = new CandidateTracker();
         tracker.Reset(1);
         tracker.Mouse(
-            11,
-            g.Before,
-            g.Hit,
-            default,
-            0,
-            500,
-            g.Physical ? 0u : LLMHF_INJECTED,
-            false,
-            true
+            new(
+                0,
+                11,
+                0,
+                g.Before,
+                g.Hit,
+                default,
+                500,
+                g.Physical ? 0u : LLMHF_INJECTED,
+                false,
+                true
+            )
         );
         tracker.MoveStart(11, g.StartAge);
         // Intermediate restoration must not consume the drag transaction.
         var interim = tracker.Complete(
-            11,
-            g.Before,
-            g.Before with
-            {
-                Show = SW_SHOWNORMAL,
-            },
-            150,
-            11,
-            Date,
-            g.Before.Monitor
+            new(
+                0,
+                11,
+                150,
+                g.Before,
+                g.Before with
+                {
+                    Show = SW_SHOWNORMAL,
+                },
+                11,
+                Date,
+                g.Before.Monitor
+            )
         );
         Require(interim is null, "intermediate W04 suppressed");
         if (g.Released)
             tracker.MouseReleased(g.Release, g.ReleaseMonitor, g.ReleaseWork, 0);
         if (g.Cancelled)
             tracker.Reset(1);
-        object? result = tracker.FinishMove(11, g.After, 5000, g.Foreground, Date);
-        Require(tracker.FinishMove(11, g.After, 5001, 11, Date) is null, "no second END");
+        object? result = tracker.FinishMove(new(0, 11, 5000, g.After, g.Foreground, Date));
+        Require(tracker.FinishMove(new(0, 11, 5001, g.After, 11, Date)) is null, "no second END");
         return Capture(wire => EmitDragBaseline(wire, result));
     }
 

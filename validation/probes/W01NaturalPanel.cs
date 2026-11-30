@@ -120,6 +120,47 @@ class W01NaturalPanel
             return 2;
         directory = args[0];
         Application.EnableVisualStyles();
+        var form = CreatePanel();
+        AddTrialButtons(form);
+        AddResults(form);
+        var a = Target("A", 690, 50);
+        b = Target("B", 910, 260);
+        var c = Target("C", 700, 470);
+        var show = AddShowTargets(form, a, c);
+        var popup = Target("owned popup", 900, 100);
+        var owner = AddOwnerButton(form, a, popup);
+        AddPin(form);
+        var program = CreateProgramTimer();
+        var timer = WatchStatus(form, program, show, owner);
+        form.FormClosing += (s, e) =>
+        {
+            timer.Stop();
+            program.Stop();
+            try
+            {
+                Send("end");
+            }
+            catch { }
+        };
+        form.Shown += (s, e) =>
+        {
+            a.Show();
+            b.Show();
+            c.Show();
+            timer.Start();
+        };
+        Application.Run(form);
+        a.Dispose();
+        b.Dispose();
+        c.Dispose();
+        popup.Dispose();
+        timer.Dispose();
+        program.Dispose();
+        return 0;
+    }
+
+    static Form CreatePanel()
+    {
         var form = new ToolPanel
         {
             Text = "W01 manual ARM / FINISH",
@@ -172,6 +213,11 @@ class W01NaturalPanel
             160,
             form
         );
+        return form;
+    }
+
+    static void AddTrialButtons(Form form)
+    {
         arm = new Button
         {
             Text = "ARM (4s)",
@@ -196,17 +242,10 @@ class W01NaturalPanel
             Enabled = false,
         };
         form.Controls.AddRange(new Control[] { arm, finish, cancel });
-        Action<bool> enablePlan = enabled =>
-        {
-            foreach (
-                Control control in new Control[] { kind, application, state, scenario, paused }
-            )
-                control.Enabled = enabled;
-        };
         arm.Click += (s, e) =>
         {
             arm.Enabled = false;
-            enablePlan(false);
+            EnablePlan(false);
             status.Text = "COUNTDOWN: choose source within 4s; hooks OFF";
             Send("arm");
         };
@@ -220,6 +259,16 @@ class W01NaturalPanel
             finish.Enabled = cancel.Enabled = false;
             Send("cancel");
         };
+    }
+
+    static void EnablePlan(bool enabled)
+    {
+        foreach (Control control in new Control[] { kind, application, state, scenario, paused })
+            control.Enabled = enabled;
+    }
+
+    static void AddResults(Form form)
+    {
         status = new Label
         {
             Left = 15,
@@ -240,9 +289,10 @@ class W01NaturalPanel
             ScrollBars = ScrollBars.Vertical,
         };
         form.Controls.Add(results);
-        var a = Target("A", 690, 50);
-        b = Target("B", 910, 260);
-        var c = Target("C", 700, 470);
+    }
+
+    static Button AddShowTargets(Form form, Form a, Form c)
+    {
         var show = new Button
         {
             Text = "Show A/B/C (idle only)",
@@ -257,6 +307,11 @@ class W01NaturalPanel
             c.Show();
         };
         form.Controls.Add(show);
+        return show;
+    }
+
+    static Button AddOwnerButton(Form form, Form a, Form popup)
+    {
         var owner = new Button
         {
             Text = "Show owned popup (idle)",
@@ -264,27 +319,7 @@ class W01NaturalPanel
             Top = 540,
             Width = 200,
         };
-        var popup = Target("owned popup", 900, 100);
-        Action showOwned = () =>
-        {
-            if (!a.Visible)
-                a.Show();
-            if (a.WindowState == FormWindowState.Minimized)
-                a.WindowState = FormWindowState.Normal;
-            var work = Screen.FromControl(form).WorkingArea;
-            int width = Math.Min(450, Math.Max(200, work.Right - form.Right - 20));
-            int height = Math.Min(260, Math.Max(160, work.Height / 2 - 30));
-            popup.Bounds = new Rectangle(
-                Math.Max(work.Left + 10, work.Right - width - 10),
-                work.Top + 30,
-                width,
-                height
-            );
-            if (!popup.Visible)
-                popup.Show(a);
-            popup.BringToFront();
-            popup.Activate();
-        };
+        Action showOwned = () => ShowOwned(form, a, popup);
         owner.Click += (s, e) => showOwned();
         form.Controls.Add(owner);
         scenario.SelectedIndexChanged += (s, e) =>
@@ -292,6 +327,32 @@ class W01NaturalPanel
             if (arm.Enabled && (string)scenario.SelectedItem == "owner")
                 showOwned();
         };
+        return owner;
+    }
+
+    static void ShowOwned(Form form, Form a, Form popup)
+    {
+        if (!a.Visible)
+            a.Show();
+        if (a.WindowState == FormWindowState.Minimized)
+            a.WindowState = FormWindowState.Normal;
+        var work = Screen.FromControl(form).WorkingArea;
+        int width = Math.Min(450, Math.Max(200, work.Right - form.Right - 20));
+        int height = Math.Min(260, Math.Max(160, work.Height / 2 - 30));
+        popup.Bounds = new Rectangle(
+            Math.Max(work.Left + 10, work.Right - width - 10),
+            work.Top + 30,
+            width,
+            height
+        );
+        if (!popup.Visible)
+            popup.Show(a);
+        popup.BringToFront();
+        popup.Activate();
+    }
+
+    static void AddPin(Form form)
+    {
         var pin = new CheckBox
         {
             Text = "Keep panel on top",
@@ -301,81 +362,69 @@ class W01NaturalPanel
         };
         pin.CheckedChanged += (s, e) => form.TopMost = pin.Checked;
         form.Controls.Add(pin);
+    }
+
+    static Timer CreateProgramTimer()
+    {
         var program = new Timer { Interval = 2000 };
         program.Tick += (s, e) =>
         {
             program.Stop();
             b.Activate();
         };
+        return program;
+    }
+
+    static Timer WatchStatus(Form form, Timer program, Button show, Button owner)
+    {
         var timer = new Timer { Interval = 250 };
-        timer.Tick += (s, e) =>
+        timer.Tick += (s, e) => RefreshStatus(form, program, show, owner);
+        return timer;
+    }
+
+    static void RefreshStatus(Form form, Timer program, Button show, Button owner)
+    {
+        try
         {
-            try
+            string text = File.ReadAllText(Path.Combine(directory, "status.json"));
+            if (text == lastStatus)
+                return;
+            lastStatus = text;
+            var value = Json.Deserialize<Dictionary<string, object>>(text);
+            string current = (string)value["state"];
+            int ack = Convert.ToInt32(value["sequence"]);
+            bool error = (bool)value["error"];
+            if (ack >= sequence)
             {
-                string text = File.ReadAllText(Path.Combine(directory, "status.json"));
-                if (text == lastStatus)
-                    return;
-                lastStatus = text;
-                var value = Json.Deserialize<Dictionary<string, object>>(text);
-                string current = (string)value["state"];
-                int ack = Convert.ToInt32(value["sequence"]);
-                bool error = (bool)value["error"];
-                if (ack >= sequence)
-                {
-                    status.Text =
-                        current
-                        + (error ? " - ERROR: stop and report" : "")
-                        + " | trials: "
-                        + ((System.Collections.ICollection)value["results"]).Count;
-                    arm.Enabled = current == "IDLE" && !error;
-                    finish.Enabled = cancel.Enabled = current == "ARMED";
-                    enablePlan(arm.Enabled);
-                    show.Enabled = owner.Enabled = current == "IDLE";
-                    if (
-                        current == "ARMED"
-                        && !programPending
-                        && (string)scenario.SelectedItem == "program"
-                    )
-                    {
-                        programPending = true;
-                        program.Start();
-                    }
-                    if (current != "ARMED")
-                    {
-                        programPending = false;
-                        program.Stop();
-                    }
-                }
-                results.Text = Json.Serialize(value["results"]);
-                if (current == "CLOSED")
-                    form.Close();
+                status.Text =
+                    current
+                    + (error ? " - ERROR: stop and report" : "")
+                    + " | trials: "
+                    + ((System.Collections.ICollection)value["results"]).Count;
+                arm.Enabled = current == "IDLE" && !error;
+                finish.Enabled = cancel.Enabled = current == "ARMED";
+                EnablePlan(arm.Enabled);
+                show.Enabled = owner.Enabled = current == "IDLE";
+                UpdateProgramTimer(program, current);
             }
-            catch { }
-        };
-        form.FormClosing += (s, e) =>
+            results.Text = Json.Serialize(value["results"]);
+            if (current == "CLOSED")
+                form.Close();
+        }
+        catch { }
+    }
+
+    static void UpdateProgramTimer(Timer program, string current)
+    {
+        if (current != "ARMED")
         {
-            timer.Stop();
+            programPending = false;
             program.Stop();
-            try
-            {
-                Send("end");
-            }
-            catch { }
-        };
-        form.Shown += (s, e) =>
-        {
-            a.Show();
-            b.Show();
-            c.Show();
-            timer.Start();
-        };
-        Application.Run(form);
-        a.Dispose();
-        b.Dispose();
-        c.Dispose();
-        popup.Dispose();
-        timer.Dispose();
-        program.Dispose();
-        return 0;
+            return;
+        }
+        if (programPending || (string)scenario.SelectedItem != "program")
+            return;
+        programPending = true;
+        program.Start();
     }
 }

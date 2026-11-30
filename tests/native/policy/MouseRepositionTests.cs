@@ -83,22 +83,25 @@ internal static partial class Program
                     var tracker = Tracker();
                     if (mode != "no-press")
                         tracker.Mouse(
-                            11,
-                            before,
-                            mode == "resize" ? 10
-                                : mode == "custom-resize" ? 1
-                                : HTCAPTION,
-                            default,
-                            0,
-                            500,
-                            mode == "injected" ? 1u : 0u,
-                            false,
-                            true
+                            new(
+                                0,
+                                11,
+                                0,
+                                before,
+                                mode == "resize" ? 10
+                                    : mode == "custom-resize" ? 1
+                                    : HTCAPTION,
+                                default,
+                                500,
+                                mode == "injected" ? 1u : 0u,
+                                false,
+                                true
+                            )
                         );
                     if (mode != "no-start")
                         tracker.MoveStart(11, mode == "expired" ? 1001 : 100);
                     if (mode == "cancel")
-                        tracker.Key(11, null, 0x1b, false, false, 200, 0);
+                        tracker.Key(new(0, 11, 200, null, 0x1b, false, false, 0));
                     if (mode != "release")
                         tracker.MouseReleased(
                             new Point
@@ -121,11 +124,7 @@ internal static partial class Program
                     if (mode == "late-end-after-cancel")
                         tracker.ClearInput();
                     var result = tracker.FinishMove(
-                        11,
-                        after,
-                        500,
-                        mode == "foreground" ? 12 : 11,
-                        "2026-10-28"
+                        new(0, 11, 500, after, mode == "foreground" ? 12 : 11, "2026-10-28")
                     );
                     bool accepted =
                         mode is "valid" or "duplicate"
@@ -147,38 +146,50 @@ internal static partial class Program
                         string.Join(',', MouseDetectionShadow.CurrentOperations(result))
                     );
                     if (mode == "duplicate")
-                        Equal<object?>(null, tracker.FinishMove(11, after, 600, 11, "2026-11-07"));
-                    if (result is PlacementResult placement)
-                    {
-                        int id = 1000 + placementSamples.Count;
-                        placementSamples.Add(
-                            new
-                            {
-                                candidate = new CandidateEnvelope(
-                                    "candidate",
-                                    2,
-                                    1,
-                                    id,
-                                    id,
-                                    "2026-10-28",
-                                    "mouse",
-                                    "caption-edge-drag",
-                                    false,
-                                    false,
-                                    placement.Evidence
-                                ),
-                                expected = operation == "half" ? "W06" : "W07",
-                            }
+                        Equal<object?>(
+                            null,
+                            tracker.FinishMove(new(0, 11, 600, after, 11, "2026-11-07"))
                         );
-                    }
-                    if (result is WindowCandidate c)
-                    {
-                        int id = 2000 + monitorMoveSamples.Count;
-                        monitorMoveSamples.Add(
-                            new { candidate = CandidateProtocol.V2(c, id, id), expected = "W02" }
-                        );
-                    }
+                    RecordRepositionResult(placementSamples, operation, result);
                 }
             );
+    }
+
+    private static void RecordRepositionResult(
+        List<object> placementSamples,
+        string operation,
+        object? result
+    )
+    {
+        if (result is PlacementResult placement)
+        {
+            int id = 1000 + placementSamples.Count;
+            placementSamples.Add(
+                new
+                {
+                    candidate = new CandidateEnvelope(
+                        "candidate",
+                        2,
+                        1,
+                        id,
+                        id,
+                        "2026-10-28",
+                        "mouse",
+                        "caption-edge-drag",
+                        false,
+                        false,
+                        placement.Evidence
+                    ),
+                    expected = operation == "half" ? "W06" : "W07",
+                }
+            );
+        }
+        if (result is WindowCandidate c)
+        {
+            int id = 2000 + monitorMoveSamples.Count;
+            monitorMoveSamples.Add(
+                new { candidate = CandidateProtocol.V2(c, id, id), expected = "W02" }
+            );
+        }
     }
 }

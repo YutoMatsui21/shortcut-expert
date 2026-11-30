@@ -137,7 +137,7 @@ internal static partial class Program
         {
             Router.Reset(1);
             Gestures.Reset(1);
-            Gestures.Start(11, normal, "key", 0);
+            Gestures.Start(new(11, new(0, normal)), "key");
             Router.Subscribe(
                 new[] { ObservedKind.KeyPress },
                 (_, d) =>
@@ -170,7 +170,10 @@ internal static partial class Program
         other.Reset(1);
         Equal(
             false,
-            f.Pending.Complete(new(1, 11, normal.Process, "key"), other.Start(11, normal, "key", 0))
+            f.Pending.Complete(
+                new(1, 11, normal.Process, "key"),
+                other.Start(new(11, new(0, normal)), "key")
+            )
         );
         Equal(false, f.Pending.Complete(new(1, 11, normal.Process, "caption"), f.Gesture));
         Equal(false, f.Pending.Complete(new(2, 11, normal.Process, "key"), f.Gesture));
@@ -188,7 +191,7 @@ internal static partial class Program
         f.Send();
         f.Gestures.Cancel(f.Gesture);
         Equal(false, f.Complete());
-        f.Gestures.Start(11, normal, "key", 20);
+        f.Gestures.Start(new(11, new(20, normal)), "key");
         f.Send();
         var old = f.Pending;
         f.Router.Reset(1);
@@ -208,7 +211,7 @@ internal static partial class Program
         router.Reset(1);
         var gestures = new GestureManager();
         gestures.Reset(1);
-        var gesture = gestures.Start(11, normal, "key", 0);
+        var gesture = gestures.Start(new(11, new(0, normal)), "key");
         DetectionRouter.Delivery? pending = null;
         router.Subscribe(
             new[] { ObservedKind.KeyPress },
@@ -261,18 +264,21 @@ internal static partial class Program
     {
         object? result;
         if (terminal is TickEvent e)
-            result = direct.ConfirmMaximize(e.Target, e.After, e.At, e.Foreground, e.Date);
+            result = direct.ConfirmMaximize(new(0, e.Target, e.At, e.After, e.Foreground, e.Date));
         else
         {
             var released = (KeyResultEvent)terminal;
             direct.KeyReleased(key, released.At);
             router.Dispatch(new KeyReleaseEvent(1, released.At, key));
             result = direct.FinishKey(
-                released.Target,
-                released.After,
-                released.At,
-                released.Injected,
-                released.Date
+                new(
+                    0,
+                    released.Target,
+                    released.At,
+                    released.After,
+                    released.Injected,
+                    released.Date
+                )
             );
         }
         router.Dispatch(terminal);
@@ -345,7 +351,7 @@ internal static partial class Program
         new LegacyTrackerEventAdapter(routed, sink, (_, value) => cached = value).Register(router);
         uint key = (uint)(mode == "placement" ? VK_LEFT : VK_UP);
         uint flags = mode == "injected" ? LLKHF_INJECTED : 0;
-        direct.Key(11, before, key, true, false, 0, flags);
+        direct.Key(new(0, 11, 0, before, key, true, false, flags));
         router.Dispatch(new KeyPressEvent(1, 11, 0, before, key, true, false, flags));
         CancelRouterKeyboard(mode, direct, router);
         ObservedEvent terminal =
@@ -385,12 +391,13 @@ internal static partial class Program
         );
         Equal(1, output.Count);
         var direct = Tracker();
-        direct.Mouse(11, normal, HTMAXBUTTON, default, 0, 500, 0, false, true);
+        direct.Mouse(new(0, 11, 0, normal, HTMAXBUTTON, default, 500, 0, false, true));
         var directOutput = new List<object>();
         var directSink = new CandidateSink(directOutput.Add);
         directSink.Start(1, 2);
         directSink.Complete(
-            (WindowCandidate)direct.Complete(11, normal, maximized, 135, 11, "2026-10-11", null)!
+            (WindowCandidate)
+                direct.Complete(new(0, 11, 135, normal, maximized, 11, "2026-10-11", null))!
         );
         Equal(
             System.Text.Json.JsonSerializer.Serialize(directOutput),
