@@ -43,13 +43,16 @@ internal static class IndependentResultsTests
             using var doc = JsonDocument.Parse(line);
             var evidence = doc.RootElement.GetProperty("evidence");
             if (
-                evidence.GetProperty("kind").GetString() != "independent-results"
-                || evidence.GetProperty("profile").GetString() != "independent-results-v1"
+                !HasIndependentWireIdentity(evidence)
                 || evidence.GetProperty("results").GetArrayLength() != proofs.Length
             )
                 throw new Exception("Independent results serialization mismatch");
             Samples.Add(line);
         }
+
+        private static bool HasIndependentWireIdentity(JsonElement evidence) =>
+            evidence.GetProperty("kind").GetString() == "independent-results"
+            && evidence.GetProperty("profile").GetString() == "independent-results-v1";
 
         internal void AddResultCounts()
         {

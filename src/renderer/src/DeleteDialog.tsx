@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-export function DeleteDialog({
-  close,
-  confirm,
-}: {
-  close(): void;
-  confirm(token: string): Promise<void>;
-}) {
+function cancelConfirmation(token: string | null): void {
+  if (token) void window.coach.cancelDelete(token).catch(() => {});
+}
+
+function shouldDismissWhenHidden(submitting: boolean): boolean {
+  return document.hidden && !submitting;
+}
+
+function useDeleteConfirmation(close: () => void) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const token = useRef<string | null>(null);
@@ -34,7 +36,7 @@ export function DeleteDialog({
       },
     );
     const hide = () => {
-      if (document.hidden && !submitting.current) {
+      if (shouldDismissWhenHidden(submitting.current)) {
         dialog.current?.close();
         close();
       }
@@ -43,11 +45,59 @@ export function DeleteDialog({
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", hide);
-      if (token.current)
-        void window.coach.cancelDelete(token.current).catch(() => {});
+      cancelConfirmation(token.current);
       dialog.current?.close();
     };
   }, [close]);
+  return {
+    dialog,
+    cancel,
+    token,
+    submitting,
+    ready,
+    busy,
+    error,
+    setBusy,
+    dismiss,
+  };
+}
+
+function trapTabFocus(event: KeyboardEvent<HTMLDialogElement>): void {
+  if (event.key !== "Tab") return;
+  event.preventDefault();
+  const buttons = [
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      "button:not(:disabled)",
+    ),
+  ];
+  const index = buttons.findIndex(
+    (button) => button === document.activeElement,
+  );
+  (
+    buttons[
+      (index + (event.shiftKey ? buttons.length - 1 : 1)) % buttons.length
+    ] ?? event.currentTarget
+  ).focus();
+}
+
+export function DeleteDialog({
+  close,
+  confirm,
+}: {
+  close(): void;
+  confirm(token: string): Promise<void>;
+}) {
+  const {
+    dialog,
+    cancel,
+    token,
+    submitting,
+    ready,
+    busy,
+    error,
+    setBusy,
+    dismiss,
+  } = useDeleteConfirmation(close);
   return (
     <dialog
       ref={dialog}
@@ -56,23 +106,7 @@ export function DeleteDialog({
       aria-labelledby="delete-title"
       aria-describedby="delete-description"
       aria-busy={busy}
-      onKeyDown={(event) => {
-        if (event.key !== "Tab") return;
-        event.preventDefault();
-        const buttons = [
-          ...dialog.current!.querySelectorAll<HTMLButtonElement>(
-            "button:not(:disabled)",
-          ),
-        ];
-        const index = buttons.findIndex(
-          (button) => button === document.activeElement,
-        );
-        (
-          buttons[
-            (index + (event.shiftKey ? buttons.length - 1 : 1)) % buttons.length
-          ] ?? dialog.current
-        )?.focus();
-      }}
+      onKeyDown={trapTabFocus}
       onCancel={(event) => {
         event.preventDefault();
         if (!submitting.current) dismiss();

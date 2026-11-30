@@ -8,13 +8,13 @@ internal static partial class Program
             "child caption requires explicit HTCAPTION and same root/process; buttons retain priority",
             () =>
             {
-                Equal(HTCAPTION, WindowCaption.ResolveChildCaption(1, HTCAPTION, true, true));
-                Equal(1, WindowCaption.ResolveChildCaption(1, HTCAPTION, false, true));
-                Equal(1, WindowCaption.ResolveChildCaption(1, HTCAPTION, true, false));
+                Equal(HTCAPTION, WindowCaption.ResolveChildCaption((1, HTCAPTION), (true, true)));
+                Equal(1, WindowCaption.ResolveChildCaption((1, HTCAPTION), (false, true)));
+                Equal(1, WindowCaption.ResolveChildCaption((1, HTCAPTION), (true, false)));
                 foreach (int child in new[] { 1, -1, 0, HTMAXBUTTON, HTMINBUTTON, HTCLOSE })
-                    Equal(1, WindowCaption.ResolveChildCaption(1, child, true, true));
+                    Equal(1, WindowCaption.ResolveChildCaption((1, child), (true, true)));
                 foreach (int root in new[] { HTCAPTION, HTMAXBUTTON, HTMINBUTTON, HTCLOSE, -1, 0 })
-                    Equal(root, WindowCaption.ResolveChildCaption(root, HTCAPTION, true, true));
+                    Equal(root, WindowCaption.ResolveChildCaption((root, HTCAPTION), (true, true)));
             }
         );
     }
@@ -47,11 +47,9 @@ internal static partial class Program
                     var point = new Point { X = mode == "mismatch" ? 50 : 25, Y = 10 };
                     var reasons = new List<string>();
                     Equal(
-                        WindowCaption.Hit(title, window, point, HTMAXBUTTON),
+                        WindowCaption.Hit(new(title, window, point), HTMAXBUTTON),
                         WindowCaption.Hit(
-                            title,
-                            window,
-                            point,
+                            new(title, window, point),
                             HTMAXBUTTON,
                             r => reasons.Add(r.ToString())
                         )
@@ -94,7 +92,10 @@ internal static partial class Program
                     var tracker = Tracker();
                     var before = restore ? max : start;
                     var after = restore ? start : max;
-                    int hit = WindowCaption.ResolveChildCaption(1, child, sameRoot, sameProcess);
+                    int hit = WindowCaption.ResolveChildCaption(
+                        (1, child),
+                        (sameRoot, sameProcess)
+                    );
                     tracker.Mouse(new(0, 11, 0, before, hit, default, 500, 0, false, true));
                     tracker.Mouse(new(0, 11, 100, before, hit, default, 500, 0, false, true));
                     var evidence =
@@ -124,7 +125,7 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                int hit = WindowCaption.ResolveChildCaption(1, HTCAPTION, true, true);
+                int hit = WindowCaption.ResolveChildCaption((1, HTCAPTION), (true, true));
                 tracker.Mouse(new(0, 11, 0, start, hit, default, 500, 0, false, true));
                 tracker.MoveStart(11, 100);
                 Equal<object?>(
@@ -159,9 +160,15 @@ internal static partial class Program
                     Bottom = 20,
                 };
                 foreach (int hit in new[] { HTCAPTION, HTMINBUTTON, HTMAXBUTTON, HTCLOSE })
-                    Equal(hit, WindowCaption.Hit(title, window, new Point { X = 25, Y = 10 }, hit));
+                    Equal(
+                        hit,
+                        WindowCaption.Hit(new(title, window, new Point { X = 25, Y = 10 }), hit)
+                    );
                 foreach (int hit in new[] { 1, 0, -1, 10, 12 })
-                    Equal(-1, WindowCaption.Hit(title, window, new Point { X = 25, Y = 10 }, hit));
+                    Equal(
+                        -1,
+                        WindowCaption.Hit(new(title, window, new Point { X = 25, Y = 10 }), hit)
+                    );
                 CheckFallbackRestoreClicks(fixture, sample, title, window);
             }
         );
@@ -181,9 +188,7 @@ internal static partial class Program
         {
             var tracker = Tracker();
             int hit = WindowCaption.Hit(
-                title,
-                window,
-                default,
+                new(title, window, default),
                 doubleClick ? HTCAPTION : HTMAXBUTTON
             );
             tracker.Mouse(new(0, 11, 0, max, hit, default, 500, 0, false, true));
@@ -234,25 +239,28 @@ internal static partial class Program
                 };
                 Equal(
                     HTMINBUTTON,
-                    WindowCaption.Hit(info, window, new Point { X = 15, Y = 10 }, HTCAPTION)
+                    WindowCaption.Hit(new(info, window, new Point { X = 15, Y = 10 }), HTCAPTION)
                 );
                 Equal(
                     HTMAXBUTTON,
-                    WindowCaption.Hit(info, window, new Point { X = 25, Y = 10 }, HTCAPTION)
+                    WindowCaption.Hit(new(info, window, new Point { X = 25, Y = 10 }), HTCAPTION)
                 );
                 foreach (uint flag in new uint[] { 1, 0x8000, 0x10000 })
                 {
                     info.State[2] = flag;
                     Equal(
                         -1,
-                        WindowCaption.Hit(info, window, new Point { X = 15, Y = 10 }, HTMINBUTTON)
+                        WindowCaption.Hit(
+                            new(info, window, new Point { X = 15, Y = 10 }),
+                            HTMINBUTTON
+                        )
                     );
                 }
                 info.Bounds[3] = info.Bounds[2];
-                Equal(-1, WindowCaption.Hit(info, window, new Point { X = 15, Y = 10 }, -1));
+                Equal(-1, WindowCaption.Hit(new(info, window, new Point { X = 15, Y = 10 }), -1));
                 Equal(
                     HTMINBUTTON,
-                    WindowCaption.Hit(info, window, new Point { X = 15, Y = 10 }, HTMINBUTTON)
+                    WindowCaption.Hit(new(info, window, new Point { X = 15, Y = 10 }), HTMINBUTTON)
                 );
             }
         );
@@ -267,8 +275,8 @@ internal static partial class Program
     {
         var closeReasons = new List<CloseReason>();
         Equal(
-            WindowCaption.CloseButton(title, window, point),
-            WindowCaption.CloseButton(title, window, point, closeReasons.Add)
+            WindowCaption.CloseButton(new(title, window, point)),
+            WindowCaption.CloseButton(new(title, window, point), closeReasons.Add)
         );
         Equal(true, closeReasons.Contains(expected.Reason));
         if (!expected.CheckOutsideAndDisabled)
@@ -278,7 +286,10 @@ internal static partial class Program
         closeReasons.Clear();
         Equal(
             false,
-            WindowCaption.CloseButton(title, window, new Point { X = 35, Y = 10 }, closeReasons.Add)
+            WindowCaption.CloseButton(
+                new(title, window, new Point { X = 35, Y = 10 }),
+                closeReasons.Add
+            )
         );
         Equal(true, closeReasons.Contains(CloseReason.GeometryDisabled));
     }

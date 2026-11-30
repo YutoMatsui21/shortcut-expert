@@ -20,17 +20,20 @@ export type LegacyImport = {
   counts: Counts;
   settings: Settings;
 };
+type LegacyDocument = "counts.json" | "settings.json";
+
+function readLegacyBytes(root: string, name: LegacyDocument): Buffer | null {
+  try {
+    return readFileSync(join(root, name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 export function readLegacy(root: string): LegacyImport {
-  const read = (name: string) => {
-    try {
-      return readFileSync(join(root, name));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw error;
-    }
-  };
-  const countsBytes = read("counts.json"),
-    settingsBytes = read("settings.json");
+  const countsBytes = readLegacyBytes(root, "counts.json"),
+    settingsBytes = readLegacyBytes(root, "settings.json");
   const counts = countsDocument(
     countsBytes
       ? JSON.parse(countsBytes.toString("utf8"))
@@ -42,13 +45,21 @@ export function readLegacy(root: string): LegacyImport {
       : { schemaVersion: 1, muted: [], opened: false },
   );
   if (!counts || !settings) throw new Error("INVALID_LEGACY");
+  return {
+    identity: legacyIdentity(countsBytes, settingsBytes),
+    counts,
+    settings,
+  };
+}
+function legacyIdentity(...documents: (Buffer | null)[]): string {
   const digest = createHash("sha256");
-  for (const bytes of [countsBytes, settingsBytes]) {
+  for (const bytes of documents) {
     digest.update(bytes ? `${bytes.length}:` : "missing:");
     if (bytes) digest.update(bytes);
   }
-  return { identity: digest.digest("hex"), counts, settings };
+  return digest.digest("hex");
 }
+
 function syncDocument(file: string, value: unknown): void {
   const fd = openSync(file + ".tmp", "w");
   try {
@@ -59,19 +70,10 @@ function syncDocument(file: string, value: unknown): void {
   }
   renameSync(file + ".tmp", file);
 }
-// Called in the sole writer, before the SQLite authority is opened.
-export function prepareStorage(target: string): void {
-  if (fileExists(target)) return; // Committed authority always wins, including damaged/missing DBs.
-  const root = dirname(target),
-    staging = join(root, "migration-v1");
-  const legacy =
-    fileExists(join(root, "counts.json")) ||
-    fileExists(join(root, "settings.json"));
-  if (!legacy && !fileExists(staging)) {
-    mkdirSync(target);
-    return;
-  }
-  const source = readLegacy(root);
+function prepareStaging(
+  { root, staging }: { root: string; staging: string },
+  source: LegacyImport,
+): void {
   const owner = { schemaVersion: 1, identity: source.identity };
   const marker = join(staging, "source.json");
   if (fileExists(staging)) {
@@ -87,6 +89,9 @@ export function prepareStorage(target: string): void {
     syncDocument(join(preparing, "source.json"), owner);
     renameSync(preparing, staging);
   }
+}
+
+function importAndVerify(staging: string, source: LegacyImport): void {
   const store = new StorageStore(staging, "staging");
   try {
     store.importLegacy(source);
@@ -99,6 +104,23 @@ export function prepareStorage(target: string): void {
   } finally {
     reopened.close();
   }
+}
+
+// Called in the sole writer, before the SQLite authority is opened.
+export function prepareStorage(target: string): void {
+  if (fileExists(target)) return; // Committed authority always wins, including damaged/missing DBs.
+  const root = dirname(target),
+    staging = join(root, "migration-v1");
+  const legacy =
+    fileExists(join(root, "counts.json")) ||
+    fileExists(join(root, "settings.json"));
+  if (!legacy && !fileExists(staging)) {
+    mkdirSync(target);
+    return;
+  }
+  const source = readLegacy(root);
+  prepareStaging({ root, staging }, source);
+  importAndVerify(staging, source);
   if (readLegacy(root).identity !== source.identity)
     throw new Error("MIGRATION_SOURCE_CHANGED");
   // A same-volume directory rename atomically activates the complete, closed, verified storage set.

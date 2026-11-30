@@ -3,6 +3,42 @@ import { test } from "node:test";
 import { NaturalInputTrials } from "../../src/main/natural-input-acceptance.ts";
 import type { Snapshot } from "../../src/shared/coach.ts";
 
+function windowSwitchTrialsFixture() {
+  const snapshot: Snapshot = {
+    counts: {},
+    settings: { muted: [], opened: true },
+    observing: false,
+    notificationsPaused: false,
+    error: null,
+    pendingSave: false,
+  };
+  const trials = new NaturalInputTrials(
+    {
+      snapshot: () => snapshot,
+      idle: async () => {},
+      configure: async (state) => {
+        snapshot.settings.states = { W01: state };
+      },
+      start: async () => {
+        snapshot.observing = true;
+      },
+      stop: async () => {
+        snapshot.observing = false;
+      },
+    },
+    "W01",
+  );
+  return { snapshot, trials };
+}
+
+function trialKind(scenario: string) {
+  return scenario === "direct"
+    ? "mouse"
+    : ["alt-tab", "multi-tab"].includes(scenario)
+      ? "key"
+      : "negative";
+}
+
 test("W01 manual trial enforces scenario, Alt+Tab guidance and W12 coexistence independently", async () => {
   for (const scenario of [
     "direct",
@@ -12,36 +48,8 @@ test("W01 manual trial enforces scenario, Alt+Tab guidance and W12 coexistence i
     "taskbar-click",
     "win-digit",
   ]) {
-    const snapshot: Snapshot = {
-      counts: {},
-      settings: { muted: [], opened: true },
-      observing: false,
-      notificationsPaused: false,
-      error: null,
-      pendingSave: false,
-    };
-    const trials = new NaturalInputTrials(
-      {
-        snapshot: () => snapshot,
-        idle: async () => {},
-        configure: async (state) => {
-          snapshot.settings.states = { W01: state };
-        },
-        start: async () => {
-          snapshot.observing = true;
-        },
-        stop: async () => {
-          snapshot.observing = false;
-        },
-      },
-      "W01",
-    );
-    const kind =
-      scenario === "direct"
-        ? "mouse"
-        : ["alt-tab", "multi-tab"].includes(scenario)
-          ? "key"
-          : "negative";
+    const { snapshot, trials } = windowSwitchTrialsFixture();
+    const kind = trialKind(scenario);
     const plan = {
       kind,
       application: "standard",

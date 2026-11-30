@@ -23,6 +23,14 @@ type LoginApi = {
     enabled: boolean;
   }): void;
 };
+type LoginItem = ReturnType<
+  LoginApi["getLoginItemSettings"]
+>["launchItems"][number];
+
+function isUserLoginItem(item: LoginItem): boolean {
+  return item.name === loginItemName && item.scope === "user";
+}
+
 export class LoginStartup {
   private api: LoginApi | null;
   private path: string;
@@ -45,8 +53,7 @@ export class LoginStartup {
       // openAtLogin checks the AUMID-named Run value, not our custom name.
       const enabled = state.launchItems.some(
         (item) =>
-          item.name === loginItemName &&
-          item.scope === "user" &&
+          isUserLoginItem(item) &&
           item.enabled &&
           item.path.toLowerCase() === this.path.toLowerCase() &&
           item.args.length === loginItemArgs.length &&
@@ -68,17 +75,7 @@ export class LoginStartup {
     try {
       // Electron defaults enabled to true and clears StartupApproved on registration.
       // Refuse to rewrite an OS-disabled item, even after an explicit in-app ON.
-      if (
-        enabled &&
-        this.api
-          .getLoginItemSettings({ path: this.lookupPath, args: loginItemArgs })
-          .launchItems.some(
-            (item) =>
-              item.name === loginItemName &&
-              item.scope === "user" &&
-              !item.enabled,
-          )
-      ) {
+      if (enabled && this.disabledByWindows(this.api)) {
         this.error =
           "Windowsで自動起動が無効です。Windowsのスタートアップ設定から有効にしてください。";
         return this.read();
@@ -99,5 +96,10 @@ export class LoginStartup {
         "自動起動を変更できません。Windowsのスタートアップ設定を確認してください。";
     }
     return this.read();
+  }
+  private disabledByWindows(api: LoginApi): boolean {
+    return api
+      .getLoginItemSettings({ path: this.lookupPath, args: loginItemArgs })
+      .launchItems.some((item) => isUserLoginItem(item) && !item.enabled);
   }
 }

@@ -83,9 +83,10 @@ let panel,
   stopTimer,
   ready = false,
   ending = false;
+const productExited = () =>
+  product.exitCode !== null || product.signalCode !== null;
 const stop = async () => {
-  if (ending || product.exitCode !== null || product.signalCode !== null)
-    return;
+  if (ending || productExited()) return;
   ending = true;
   stopTimer = setTimeout(() => product.kill(), 6000);
   try {

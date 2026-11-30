@@ -4,6 +4,15 @@ internal static partial class Program
 {
     private static void CheckClickComparison()
     {
+        CheckDoubleClickHits();
+        CheckSingleMinimizeHits();
+        CheckMovementAndStateEvidence();
+        CheckClickForegroundEvidence();
+        CheckClickTimingAndIdentity();
+    }
+
+    private static void CheckDoubleClickHits()
+    {
         foreach (bool restore in new[] { false, true })
         foreach (int hit in new[] { HTCAPTION, 1 })
             Check(
@@ -26,6 +35,10 @@ internal static partial class Program
                     Equal(1, r.Double.Length);
                 }
             );
+    }
+
+    private static void CheckSingleMinimizeHits()
+    {
         foreach (int hit in new[] { HTMINBUTTON, 1 })
             Check(
                 $"three-way single minimize {hit}",
@@ -48,6 +61,10 @@ internal static partial class Program
                     Equal(0, r.Double.Length);
                 }
             );
+    }
+
+    private static void CheckMovementAndStateEvidence()
+    {
         Check(
             "three-way movement rejects client fallback and double",
             () =>
@@ -105,6 +122,10 @@ internal static partial class Program
                 Equal(1, r.Double.Length);
             }
         );
+    }
+
+    private static void CheckClickForegroundEvidence()
+    {
         Check(
             "three-way foreground loss rejects maximize",
             () =>
@@ -138,6 +159,10 @@ internal static partial class Program
                 Equal(0, r.Standard.Length + r.Fallback.Length + r.Double.Length);
             }
         );
+    }
+
+    private static void CheckClickTimingAndIdentity()
+    {
         Check(
             "three-way held click cannot use early state time",
             () =>

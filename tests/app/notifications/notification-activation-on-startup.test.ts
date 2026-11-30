@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test, mock } from "node:test";
 import { deferred } from "../../support/fixtures.ts";
 
-test("identity and global activation precede initialization; cold and second-instance use the common display request", async () => {
+function mockStartupActivation() {
   const ready = deferred<void>(),
     started = deferred<void>(),
     initialized = deferred<void>();
@@ -55,6 +55,19 @@ test("identity and global activation precede initialization; cold and second-ins
       showCoach: () => displays++,
     },
   });
+  return {
+    app,
+    ready,
+    started,
+    initialized,
+    calls,
+    activate: () => activate?.(),
+    displayCount: () => displays,
+  };
+}
+test("identity and global activation precede initialization; cold and second-instance use the common display request", async () => {
+  const { app, ready, started, initialized, calls, activate, displayCount } =
+    mockStartupActivation();
   await import("../../../src/main/index.ts");
   assert.deepEqual(calls, []);
   ready.resolve();
@@ -65,9 +78,9 @@ test("identity and global activation precede initialization; cold and second-ins
     "presenter",
     "run",
   ]);
-  activate?.();
+  activate();
   app.emit("second-instance", {}, [], "");
-  assert.equal(displays, 4);
+  assert.equal(displayCount(), 4);
   assert.equal(
     calls.filter((value) => value === "run").length,
     1,
@@ -75,10 +88,10 @@ test("identity and global activation precede initialization; cold and second-ins
   );
   initialized.resolve();
   await Promise.resolve();
-  activate?.();
+  activate();
   app.emit("second-instance", {}, [], "");
   assert.equal(
-    displays,
+    displayCount(),
     6,
     "late COM activation still shows the existing window",
   );

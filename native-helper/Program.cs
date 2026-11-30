@@ -6,21 +6,28 @@ internal static class Program
     private static int Main(string[] args)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        if (
-            args.Length == 2
-            && args[0] == "--taskbar-worker"
-            && int.TryParse(args[1], out int parent)
-        )
-            return TaskbarQuery.RunWorker(parent);
-        if (
-            args.Length == 2
-            && args[0] == "--taskbar-worker-fixture"
-            && int.TryParse(args[1], out int fixtureParent)
-        )
-            return TaskbarQuery.RunWorker(fixtureParent, fixture: true);
+        if (args.Length == 2)
+            return RunWorker(args[0], args[1]);
         if (args.Length != 1)
             return 2;
-        switch (args[0])
+        return RunObserver(args[0]);
+    }
+
+    private static int RunWorker(string mode, string parentArgument)
+    {
+        if (!int.TryParse(parentArgument, out int parent))
+            return 2;
+        return mode switch
+        {
+            "--taskbar-worker" => TaskbarQuery.RunWorker(parent),
+            "--taskbar-worker-fixture" => TaskbarQuery.RunWorker(parent, fixture: true),
+            _ => 2,
+        };
+    }
+
+    private static int RunObserver(string mode)
+    {
+        switch (mode)
         {
             case "--observe":
                 return ObserverHost.Run();

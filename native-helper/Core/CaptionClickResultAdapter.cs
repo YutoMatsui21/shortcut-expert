@@ -62,13 +62,9 @@ internal sealed class CaptionClickResultAdapter
 
     internal void Complete(CaptionCompletionFacts facts)
     {
-        if (
-            input is null
-            || pending is null
-            || input.Transaction != facts.Press.Transaction
-            || input.Window != facts.Press.Target
-            || facts.After.Process != input.Before.Process
-        )
+        if (input is null || pending is null)
+            return;
+        if (!MatchesPress(input, facts.Press) || facts.After.Process != input.Before.Process)
             return;
         now = facts.At;
         gestures.AwaitResult(input.Gesture, facts.ReleasedAt);
@@ -95,4 +91,7 @@ internal sealed class CaptionClickResultAdapter
                 pending.Confirm(name, identity, input.Gesture, proof);
         }
     }
+
+    private static bool MatchesPress(GestureManager.Input active, CaptionPressFacts press) =>
+        active.Transaction == press.Transaction && active.Window == press.Target;
 }

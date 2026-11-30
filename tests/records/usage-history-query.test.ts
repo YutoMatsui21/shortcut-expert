@@ -9,17 +9,8 @@ import { SqliteRepository } from "../../src/main/sqlite-repository.ts";
 import { v2Fixture } from "../support/fixtures.ts";
 import { candidateFixture } from "../support/fixtures.ts";
 
-test("record summary queries real Worker for seven days and serializes counts/settings/revision", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "coach-records-"));
-  const repository = new SqliteRepository(
-    root,
-    resolve("src/main/storage-worker.ts"),
-  );
-  t.after(async () => {
-    await repository.close();
-    await rm(root, { recursive: true, force: true });
-  });
-  await writeFile(
+function writeRecordHistory(root: string) {
+  return writeFile(
     join(root, "counts.json"),
     JSON.stringify({
       schemaVersion: 1,
@@ -30,6 +21,33 @@ test("record summary queries real Worker for seven days and serializes counts/se
       },
     }),
   );
+}
+
+async function assertDeletionKeepsMasteredState(
+  coach: DurableCoach,
+  today: string,
+) {
+  coach.stop();
+  await coach.deleteCounts();
+  assert.equal((await coach.getRecordSummary(today)).summary.total, null);
+  assert.equal(
+    (await coach.getRecordSummary(today)).rows.find((row) => row.id === "W03")
+      ?.state,
+    "mastered",
+  );
+}
+
+test("record summary queries real Worker for seven days and serializes counts/settings/revision", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "coach-records-"));
+  const repository = new SqliteRepository(
+    root,
+    resolve("src/main/storage-worker.ts"),
+  );
+  t.after(async () => {
+    await repository.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeRecordHistory(root);
   let today = "2026-10-19";
   const coach = new DurableCoach({
     repository,
@@ -81,12 +99,5 @@ test("record summary queries real Worker for seven days and serializes counts/se
     "stopped/idle display follows calendar without creating zeros",
   );
   today = "2026-10-19";
-  coach.stop();
-  await coach.deleteCounts();
-  assert.equal((await coach.getRecordSummary(today)).summary.total, null);
-  assert.equal(
-    (await coach.getRecordSummary(today)).rows.find((row) => row.id === "W03")
-      ?.state,
-    "mastered",
-  );
+  await assertDeletionKeepsMasteredState(coach, today);
 });

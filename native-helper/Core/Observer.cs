@@ -251,24 +251,26 @@ internal sealed class Observer : IDisposable
                 pid,
                 expectedProcess,
                 (uint)Environment.ProcessId,
-                style,
-                extended,
-                GetWindow(window, 4) != 0,
-                cloaked,
-                windowClass,
-                OrdinaryProcess(pid)
+                new(
+                    (style, extended),
+                    GetWindow(window, 4) != 0,
+                    cloaked,
+                    windowClass,
+                    OrdinaryProcess(pid)
+                )
             )
             : style is { } knownStyle
                 && extended is { } knownExtended
                 && WindowTargetPolicy.Allows(
                     pid,
                     (uint)Environment.ProcessId,
-                    knownStyle,
-                    knownExtended,
-                    GetWindow(window, 4) != 0,
-                    cloaked,
-                    windowClass,
-                    OrdinaryProcess(pid)
+                    new(
+                        (knownStyle, knownExtended),
+                        GetWindow(window, 4) != 0,
+                        cloaked,
+                        windowClass,
+                        OrdinaryProcess(pid)
+                    )
                 );
         if (!allowed)
             return null;

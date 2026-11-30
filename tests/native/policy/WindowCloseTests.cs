@@ -409,12 +409,12 @@ internal static class WindowCloseTests
         Check(
             passed,
             "hit-test fallback cannot prove window close",
-            !WindowCaption.CloseButton(title, rect, point)
+            !WindowCaption.CloseButton(new(title, rect, point))
         );
         Check(
             passed,
             "explicit identity-verified root HTCLOSE replaces absent custom button geometry",
-            WindowCaption.CloseButton(title, rect, point, rootCloseConfirmed: true)
+            WindowCaption.CloseButton(new(title, rect, point), rootCloseConfirmed: true)
         );
         foreach (int hit in new[] { 1, 0, -1, HTCAPTION, HTMAXBUTTON, HTMINBUTTON, 10, 12 })
             Check(
@@ -457,9 +457,7 @@ internal static class WindowCloseTests
             foreach (bool proof in new[] { false, true })
             {
                 bool button = WindowCaption.CloseButton(
-                    custom,
-                    rect,
-                    point,
+                    new(custom, rect, point),
                     rootCloseConfirmed: proof
                 );
                 Check(
@@ -497,28 +495,30 @@ internal static class WindowCloseTests
             Right = 300,
             Bottom = 30,
         };
-        Check(passed, "verified close rectangle", WindowCaption.CloseButton(title, rect, point));
+        Check(
+            passed,
+            "verified close rectangle",
+            WindowCaption.CloseButton(new(title, rect, point))
+        );
         Check(
             passed,
             "tab close outside window close",
-            !WindowCaption.CloseButton(title, rect, new Point { X = 200, Y = 50 })
+            !WindowCaption.CloseButton(new(title, rect, new Point { X = 200, Y = 50 }))
         );
         Check(
             passed,
             "valid geometry cannot be bypassed by root proof",
             !WindowCaption.CloseButton(
-                title,
-                rect,
-                new Point { X = 200, Y = 50 },
+                new(title, rect, new Point { X = 200, Y = 50 }),
                 rootCloseConfirmed: true
             )
         );
         title.State[5] = 1;
-        Check(passed, "disabled close", !WindowCaption.CloseButton(title, rect, point));
+        Check(passed, "disabled close", !WindowCaption.CloseButton(new(title, rect, point)));
         Check(
             passed,
             "valid geometry disabled state retains priority",
-            !WindowCaption.CloseButton(title, rect, point, rootCloseConfirmed: true)
+            !WindowCaption.CloseButton(new(title, rect, point), rootCloseConfirmed: true)
         );
     }
 }

@@ -160,7 +160,7 @@ test("calendar ranges include both endpoints across leap day/year and stay withi
   assert.equal(value.previous.total, 2);
 });
 
-test("three filters apply current states to both periods, rows/KPIs/coverage without modifying saved counts", () => {
+function comparativeRecords() {
   const records = empty();
   for (let day = "2026-10-04"; day <= "2026-10-17"; day = daysBefore(day, -1))
     records.coverage[day] = {
@@ -187,6 +187,11 @@ test("three filters apply current states to both periods, rows/KPIs/coverage wit
     W06: { mouse: 0, key: 4 },
     W11: { mouse: 200, key: 0 },
   };
+  return records;
+}
+
+test("three filters apply current states to both periods, rows/KPIs/coverage without modifying saved counts", () => {
+  const records = comparativeRecords();
   const original = structuredClone(records);
   const states: Settings = {
     muted: [],

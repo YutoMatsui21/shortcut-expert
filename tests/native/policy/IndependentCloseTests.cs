@@ -50,7 +50,9 @@ internal static partial class Program
         private readonly CloseWindow target = new(11, 7, 8, new(0, 0, 1920, 1080));
         private readonly WindowCloseDetector detector;
         private long at = 100;
-        private bool Accepted => mode is "valid" or "deferred" || !mouse && mode == "unreleased";
+        private bool Accepted => CompletedAtDestroy || mode == "deferred";
+        private bool CompletedAtDestroy => mode == "valid" || KeyChordCompletesWithoutRelease;
+        private bool KeyChordCompletesWithoutRelease => !mouse && mode == "unreleased";
 
         internal CloseReplayFixture(bool mouse, string mode)
         {
@@ -67,22 +69,28 @@ internal static partial class Program
         internal void Press()
         {
             if (mouse)
-            {
-                detector.Mouse(WM_LBUTTONDOWN, target, true, true, false, false, 100, at);
-                at = 150;
-                if (mode != "unreleased")
-                    detector.Mouse(WM_LBUTTONUP, target, true, true, false, false, 150, at);
-            }
+                PressCloseButton();
             else
-            {
-                detector.Key(VK_LMENU, true, false, target, 99, 99);
-                detector.Key(VK_F4, true, false, target, 100, at);
-            }
+                PressAltF4();
             Equal(true, gestures.IsCloseInput(160));
             Equal(false, gestures.IsCloseInput(1101));
             Equal(false, gestures.IsCloseInput(99));
             if (!mouse || mode != "unreleased")
                 Equal(mouse ? 150L : 100L, gestures.Current!.ReleasedAt!.Value);
+        }
+
+        private void PressCloseButton()
+        {
+            detector.Mouse(new(WM_LBUTTONDOWN, new(target, true, true), new(100, at)));
+            at = 150;
+            if (mode != "unreleased")
+                detector.Mouse(new(WM_LBUTTONUP, new(target, true, true), new(150, at)));
+        }
+
+        private void PressAltF4()
+        {
+            detector.Key(new(VK_LMENU, target, new(99, 99)) { Down = true, Injected = false });
+            detector.Key(new(VK_F4, target, new(100, at)) { Down = true, Injected = false });
         }
 
         internal void Interrupt()
@@ -106,7 +114,7 @@ internal static partial class Program
                     detector.Foreground(12, true, true);
                     break;
                 case "injected":
-                    detector.Key(0x41, true, true, null, 170, 170);
+                    detector.Key(new(0x41, null, new(170, 170)) { Down = true, Injected = true });
                     break;
                 case "reuse":
                     detector.Lifecycle(EVENT_OBJECT_CREATE, 11, 170);
@@ -121,13 +129,9 @@ internal static partial class Program
             at = mode == "timeout" ? 1101 : 200;
             if (mode != "hide")
                 detector.Destroy(
-                    mode == "foreign" ? 12 : 11,
-                    8,
-                    200,
-                    mode.StartsWith("deferred"),
-                    at
+                    new(mode == "foreign" ? 12 : 11, 8, mode.StartsWith("deferred"), new(200, at))
                 );
-            Equal(mode == "valid" || !mouse && mode == "unreleased" ? 1 : 0, messages.Count);
+            Equal(CompletedAtDestroy ? 1 : 0, messages.Count);
         }
 
         internal void Confirm()
@@ -137,7 +141,7 @@ internal static partial class Program
             if (mode == "deferred-stop")
                 detector.Stop();
             at = mode == "deferred-timeout" ? 1101 : 210;
-            detector.Poll(mode == "deferred-reuse", false, at);
+            detector.Poll(new(mode == "deferred-reuse", false, at));
         }
 
         internal void AssertOutput()
@@ -146,8 +150,8 @@ internal static partial class Program
             if (Accepted)
                 AssertProof();
             at = Accepted ? 220 : 1101;
-            detector.Poll(true, true, at);
-            detector.Destroy(11, 8, 220, false, at);
+            detector.Poll(new(true, true, at));
+            detector.Destroy(new(11, 8, false, new(220, at)));
             Equal(Accepted ? 1 : 0, messages.Count);
         }
 
@@ -167,17 +171,11 @@ internal static partial class Program
                 }
             );
             detector.Mouse(
-                WM_LBUTTONDOWN,
-                target with
+                new(WM_LBUTTONDOWN, new(target with { Handle = 12 }, false, false), new(220, 220))
                 {
-                    Handle = 12,
-                },
-                false,
-                false,
-                false,
-                false,
-                220,
-                220
+                    Injected = false,
+                    Modifiers = false,
+                }
             );
             Equal(false, gestures.IsCloseInput(220));
         }

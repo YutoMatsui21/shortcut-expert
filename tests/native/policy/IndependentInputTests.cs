@@ -74,7 +74,7 @@ internal static partial class Program
     {
         f.Press(null, VK_LWIN, 0);
         uint key = mode == InputScenario.KeyMax ? (uint)VK_UP : VK_LEFT;
-        f.Press(before, key, 10, mode == InputScenario.KeyMove);
+        f.Press(before, key, 10, new(Shift: mode == InputScenario.KeyMove));
         var after = IndependentKeyResult(before, mode);
         f.Release(key, 20);
         if (mode == InputScenario.KeyQuarter)

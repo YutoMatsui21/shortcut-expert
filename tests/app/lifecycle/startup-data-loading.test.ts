@@ -3,8 +3,7 @@ import { join } from "node:path";
 import { test, mock } from "node:test";
 import { startupMode } from "../../../src/main/startup-mode.ts";
 
-test("bootstrap preserves normal storage and requires isolated packaged natural acceptance", async () => {
-  const previous = process.env.COACH_TEST_DATA_DIR;
+function mockStartupDataEnvironment() {
   const created: string[] = [],
     selected: string[] = [],
     exits: number[] = [];
@@ -26,6 +25,22 @@ test("bootstrap preserves normal storage and requires isolated packaged natural 
       readdirSync: () => contents,
     },
   });
+  return {
+    app,
+    created,
+    selected,
+    exits,
+    readTemporaryCount: () => temporary,
+    setContents: (files: string[]) => {
+      contents = files;
+    },
+  };
+}
+
+test("bootstrap preserves normal storage and requires isolated packaged natural acceptance", async () => {
+  const previous = process.env.COACH_TEST_DATA_DIR;
+  const { app, created, selected, exits, readTemporaryCount, setContents } =
+    mockStartupDataEnvironment();
   const { configureStartupData } =
     await import("../../../src/main/startup-data.ts");
   try {
@@ -36,7 +51,7 @@ test("bootstrap preserves normal storage and requires isolated packaged natural 
       "normal-data",
       "normal launch ignores the fixture override",
     );
-    assert.equal(temporary, 0);
+    assert.equal(readTemporaryCount(), 0);
     app.isPackaged = false;
     configureStartupData(startupMode([]));
     assert.equal(selected.at(-1), join("application", ".tools", "coach-data"));
@@ -60,12 +75,12 @@ test("bootstrap preserves normal storage and requires isolated packaged natural 
         /new empty isolated directory/,
       );
       process.env.COACH_TEST_DATA_DIR = "empty-natural";
-      contents = ["existing-data"];
+      setContents(["existing-data"]);
       assert.throws(
         () => configureStartupData(mode),
         /new empty isolated directory/,
       );
-      contents = [];
+      setContents([]);
       assert.throws(
         () => configureStartupData(startupMode([flag, "--coach-smoke"])),
         /new empty isolated directory/,

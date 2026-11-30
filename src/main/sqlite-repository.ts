@@ -13,9 +13,11 @@ import type {
   StorageState,
 } from "../shared/storage.ts";
 
+type WorkerScript = ConstructorParameters<typeof Worker>[0];
+
 export async function selectRepository(
   root: string,
-  workerPath: string,
+  workerPath: WorkerScript,
 ): Promise<SqliteRepository> {
   // Probe before initialization so inaccessible storage still offers retry/cancel.
   // Only ENOENT means absent. Authority/migration validation remains in the Worker;
@@ -29,7 +31,7 @@ export async function selectRepository(
 }
 export async function selectRepositoryWithRetry(
   root: string,
-  workerPath: string,
+  workerPath: WorkerScript,
   recover: () => Promise<boolean>,
 ): Promise<SqliteRepository> {
   for (;;) {
@@ -40,6 +42,37 @@ export async function selectRepositoryWithRetry(
     }
   }
 }
+function waitForWorkerReady(worker: Worker): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      void worker.terminate();
+      reject(new Error("STORAGE_TIMEOUT"));
+    }, 60_000);
+    const finish = (error?: Error) => {
+      clearTimeout(timeout);
+      worker.off("message", message);
+      worker.off("error", failed);
+      worker.off("exit", exited);
+      error ? reject(error) : resolve();
+    };
+    const message = (v: { ready: boolean }) =>
+      finish(v.ready ? undefined : new Error("STORAGE_OPEN_FAILED"));
+    const failed = () => finish(new Error("STORAGE_OPEN_FAILED"));
+    const exited = () => finish(new Error("STORAGE_EXIT"));
+    worker.once("message", message);
+    worker.once("error", failed);
+    worker.once("exit", exited);
+  });
+}
+
+type RepositoryAction =
+  | "load"
+  | "claim"
+  | "commit"
+  | "query"
+  | "settings"
+  | "close";
+
 export class SqliteRepository implements DurableRepository {
   readonly session = randomUUID();
   private worker: Worker | null = null;
@@ -51,8 +84,8 @@ export class SqliteRepository implements DurableRepository {
   private claimed = false;
   private closed = false;
   private root: string;
-  private workerPath: string;
-  constructor(directory: string, workerPath: string) {
+  private workerPath: WorkerScript;
+  constructor(directory: string, workerPath: WorkerScript) {
     this.root = join(directory, "records-v1");
     this.workerPath = workerPath;
   }
@@ -87,26 +120,7 @@ export class SqliteRepository implements DurableRepository {
     // Both the startup and each request have bounded waits; errors never reach UI with paths.
     worker.on("error", () => {});
     try {
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          void worker.terminate();
-          reject(new Error("STORAGE_TIMEOUT"));
-        }, 60_000);
-        const finish = (error?: Error) => {
-          clearTimeout(timeout);
-          worker.off("message", message);
-          worker.off("error", failed);
-          worker.off("exit", exited);
-          error ? reject(error) : resolve();
-        };
-        const message = (v: { ready: boolean }) =>
-          finish(v.ready ? undefined : new Error("STORAGE_OPEN_FAILED"));
-        const failed = () => finish(new Error("STORAGE_OPEN_FAILED"));
-        const exited = () => finish(new Error("STORAGE_EXIT"));
-        worker.once("message", message);
-        worker.once("error", failed);
-        worker.once("exit", exited);
-      });
+      await waitForWorkerReady(worker);
     } catch (error) {
       await worker.terminate();
       throw error;
@@ -117,7 +131,10 @@ export class SqliteRepository implements DurableRepository {
     this.worker = worker;
     return worker;
   }
-  private async request<T>(action: string, ...args: unknown[]): Promise<T> {
+  private async request<T>(
+    action: RepositoryAction,
+    ...args: unknown[]
+  ): Promise<T> {
     const worker = await this.connect();
     const id = ++this.requestId;
     return new Promise<T>((resolve, reject) => {

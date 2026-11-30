@@ -1,6 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 
+function visibleAnchor(anchor: DOMRect): boolean {
+  return !(
+    anchor.width === 0 ||
+    anchor.bottom < 32 ||
+    anchor.top > innerHeight
+  );
+}
+
 export function MissingCoverageInfo({ label }: { label: string }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -31,11 +39,7 @@ export function MissingCoverageInfo({ label }: { label: string }) {
       if (!button.current || !tooltip.current) return;
       const anchor = button.current.getBoundingClientRect(),
         box = tooltip.current.getBoundingClientRect();
-      if (
-        anchor.width === 0 ||
-        anchor.bottom < 32 ||
-        anchor.top > innerHeight
-      ) {
+      if (!visibleAnchor(anchor)) {
         close();
         return;
       }
@@ -61,12 +65,11 @@ export function MissingCoverageInfo({ label }: { label: string }) {
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !button.current?.contains(event.target) &&
-        !tooltip.current?.contains(event.target)
-      )
-        close();
+      if (!(event.target instanceof Node)) return;
+      const inside =
+        button.current?.contains(event.target) ||
+        tooltip.current?.contains(event.target);
+      if (!inside) close();
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {

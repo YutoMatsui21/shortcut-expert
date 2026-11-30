@@ -33,30 +33,52 @@ internal static class MouseDetectionShadow
         var b = d.After;
         if (!d.Terminal)
             return Reject("intermediate");
-        if (!d.Physical || !d.Released || d.Cancelled || d.Resize || d.Injected || d.Conflict)
+        if (!HasDragInput(d))
             return Reject("input-invalid");
         if (!d.Target || a.Process != b.Process)
             return Reject("target-invalid");
-        if (!d.Stable || a.DisplayLayout is null || a.DisplayLayout != b.DisplayLayout)
+        if (!HasStableDragLayout(d))
             return Reject("layout-invalid");
         if (d.StartAge is < 0 or > 1000)
             return Reject("input-expired");
-        if (
-            a.Monitor is null
-            || b.Monitor is null
-            || a.Work is null
-            || b.Work is null
-            || a.Dpi == 0
-            || b.Dpi == 0
-            || a.Show is not (SW_SHOWNORMAL or SW_SHOWMAXIMIZED)
-            || b.Show is not (SW_SHOWNORMAL or SW_SHOWMAXIMIZED)
-        )
+        if (!HasStateGeometry(a) || !HasStateGeometry(b))
             return Reject("state-unknown");
         if (d.ReleaseMonitor != b.Monitor || d.ReleaseWork != b.Work)
             return Reject("release-mismatch");
         bool changed = a.Monitor != b.Monitor;
         if (!changed && (a.Work != b.Work || a.Dpi != b.Dpi))
             return Reject("geometry-changed");
+        return EvaluateDragOperations(d, changed);
+    }
+
+    private static bool HasDragInput(Drag d) =>
+        d
+            is {
+                Physical: true,
+                Released: true,
+                Cancelled: false,
+                Resize: false,
+                Injected: false,
+                Conflict: false
+            };
+
+    private static bool HasStableDragLayout(Drag d) =>
+        d.Stable
+        && d.Before.DisplayLayout is not null
+        && d.Before.DisplayLayout == d.After.DisplayLayout;
+
+    private static bool HasStateGeometry(WindowState state) =>
+        state
+            is {
+                Monitor: not null,
+                Work: not null,
+                Dpi: not 0,
+                Show: SW_SHOWNORMAL or SW_SHOWMAXIMIZED
+            };
+
+    private static Result EvaluateDragOperations(Drag d, bool changed)
+    {
+        var a = d.Before;
         var operations = new List<string>();
         if (changed)
             operations.Add("W02");
@@ -66,35 +88,51 @@ internal static class MouseDetectionShadow
             return new(operations.ToArray(), "start-shape-unknown");
         if (a.Arranged is null)
             return new(operations.ToArray(), "start-state-unknown");
-        var placement = d.InputCaption
-            ? PlacementGeometry.Drag(
-                a with
-                {
-                    Arranged = false,
-                },
-                b,
-                new(d.Release, b.Monitor, b.Work, d.StartAge, true)
-            )
-            : null;
-        if (placement is not null && (changed || initial != placement.shape))
-            operations.Add(placement.shape.EndsWith("-half") ? "W06" : "W07");
-        // B deliberately delegates its complete terminal validation to the current tracker.
-        if (a.Show == SW_SHOWNORMAL && b.Show == SW_SHOWMAXIMIZED)
-        {
-            bool confirmed =
-                d.CurrentMaximizeConfirmed
-                ?? (
-                    Current(d)
-                    is WindowCandidate { operation: "maximize" }
-                        or CompoundMoveResult { Terminal: "maximized" }
-                );
-            if (confirmed)
-                operations.Add("W03");
-        }
+        AddPlacement(d, changed, initial, operations);
+        if (WasMaximizedByCurrentDetector(d))
+            operations.Add("W03");
         return new(
             operations.ToArray(),
             operations.Count == 0 ? "unchanged-or-unconfirmed" : "confirmed"
         );
+    }
+
+    // Reuse the current release and shape checks, allowing a known arranged origin.
+    private static void AddPlacement(
+        Drag drag,
+        bool changed,
+        string? initial,
+        List<string> operations
+    )
+    {
+        if (!drag.InputCaption)
+            return;
+        var after = drag.After;
+        var placement = PlacementGeometry.Drag(
+            drag.Before with
+            {
+                Arranged = false,
+            },
+            after,
+            new(drag.Release, after.Monitor!, after.Work!, drag.StartAge, true)
+        );
+        if (placement is null)
+            return;
+        if (changed || initial != placement.shape)
+            operations.Add(placement.shape.EndsWith("-half") ? "W06" : "W07");
+    }
+
+    // B delegates terminal validation to the current tracker.
+    private static bool WasMaximizedByCurrentDetector(Drag drag)
+    {
+        if (drag.Before.Show != SW_SHOWNORMAL || drag.After.Show != SW_SHOWMAXIMIZED)
+            return false;
+        return drag.CurrentMaximizeConfirmed
+            ?? (
+                Current(drag)
+                is WindowCandidate { operation: "maximize" }
+                    or CompoundMoveResult { Terminal: "maximized" }
+            );
     }
 
     internal static object? Current(Drag d)
@@ -118,14 +156,20 @@ internal static class MouseDetectionShadow
             )
         );
         tracker.MoveStart(11, d.StartAge);
-        if (d.Cancelled || !d.Physical || !d.Stable)
+        if (DragInterrupted(d))
             tracker.ClearInput();
         if (d.Released)
             tracker.MouseReleased(d.Release, d.ReleaseMonitor, d.ReleaseWork, d.Injected ? 1u : 0u);
-        return d.Terminal
-            ? tracker.FinishMove(new(0, d.Target ? 11 : 12, 500, d.After, 11, "2026-11-07"))
-            : null;
+        return FinishCurrentDrag(tracker, d);
     }
+
+    private static bool DragInterrupted(Drag drag) =>
+        drag.Cancelled || !drag.Physical || !drag.Stable;
+
+    private static object? FinishCurrentDrag(CandidateTracker tracker, Drag drag) =>
+        drag.Terminal
+            ? tracker.FinishMove(new(0, drag.Target ? 11 : 12, 500, drag.After, 11, "2026-11-07"))
+            : null;
 
     internal static string[] CurrentOperations(object? value) =>
         value switch
@@ -152,16 +196,22 @@ internal static class MouseDetectionShadow
     );
 
     internal static Result DoubleClick(Click c) =>
-        c.SameTarget
-        && c.PhysicalReleases
-        && c.Nearby
-        && c.WithinDoubleClickTime
-        && !c.Conflict
-        && !c.Dragged
-        && !c.Injected
-        && c.StateChanged
-        && !c.FirstClickChangedState
-        && c.ResultWithinDeadline
+        EligibleClickPair(c) && EligibleClickResult(c)
             ? new(["state-change"], "causality-unproven")
             : new([], "click-rejected");
+
+    private static bool EligibleClickPair(Click c) =>
+        c
+            is {
+                SameTarget: true,
+                PhysicalReleases: true,
+                Nearby: true,
+                WithinDoubleClickTime: true,
+                Conflict: false,
+                Dragged: false,
+                Injected: false,
+            };
+
+    private static bool EligibleClickResult(Click c) =>
+        c.StateChanged && !c.FirstClickChangedState && c.ResultWithinDeadline;
 }

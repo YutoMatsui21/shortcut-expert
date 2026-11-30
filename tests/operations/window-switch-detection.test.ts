@@ -10,6 +10,63 @@ import { switchFixture } from "../support/fixtures.ts";
 mock.module("electron", { namedExports: { app: {} } });
 const { candidateV2 } = await import("../../src/main/observer.ts");
 
+function assertInvalidSwitchEvents(
+  value: ReturnType<typeof switchFixture>,
+  origin: "mouse" | "key",
+) {
+  for (const extra of [
+    { injected: true },
+    { conflicted: true },
+    { origin: "unknown" as const },
+    { route: "taskbar-click" },
+    { route: "win-digit" },
+    { date: "invalid" },
+  ])
+    assert.equal(classify({ ...value, ...extra }), null);
+  for (const extra of [
+    { windowsDifferent: false },
+    { eligible: false },
+    { inputTargetMatched: false },
+    { foregroundMatched: false },
+    { inputAgeMs: -1 },
+    { inputAgeMs: 0 },
+    { inputAgeMs: NaN },
+    { inputAgeMs: origin === "mouse" ? 1501 : 15001 },
+    { settleMs: -1 },
+    { settleMs: Infinity },
+    { settleMs: origin === "mouse" ? 1501 : 2001 },
+    ...(origin === "key" ? [{ settleMs: 249 }] : []),
+  ])
+    assert.equal(
+      classify({ ...value, evidence: { ...value.evidence, ...extra } }),
+      null,
+    );
+}
+function assertSwitchProtocol(value: ReturnType<typeof switchFixture>) {
+  for (const field of Object.keys(value.evidence)) {
+    const evidence: Record<string, unknown> = { ...value.evidence };
+    delete evidence[field];
+    assert.equal(candidateV2({ ...value, evidence }), null, field);
+  }
+  for (const extra of [
+    { profile: "unverified" },
+    { eligible: null },
+    { inputAgeMs: "500" },
+    { monitor: {} },
+  ])
+    assert.equal(
+      candidateV2({ ...value, evidence: { ...value.evidence, ...extra } }),
+      null,
+    );
+  assert.deepEqual(
+    candidateV2({
+      ...value,
+      hwnd: 123,
+      evidence: { ...value.evidence, title: "private", hwnd: 123 },
+    }),
+    value,
+  );
+}
 test("W01 requires matched input, different eligible windows and current foreground; only Alt+Tab guidance", () => {
   for (const origin of ["mouse", "key"] as const) {
     const value = switchFixture(origin);
@@ -22,56 +79,8 @@ test("W01 requires matched input, different eligible windows and current foregro
       shortcut: "Alt + Tab",
       monitor: value.evidence.monitor,
     });
-    for (const extra of [
-      { injected: true },
-      { conflicted: true },
-      { origin: "unknown" as const },
-      { route: "taskbar-click" },
-      { route: "win-digit" },
-      { date: "invalid" },
-    ])
-      assert.equal(classify({ ...value, ...extra }), null);
-    for (const extra of [
-      { windowsDifferent: false },
-      { eligible: false },
-      { inputTargetMatched: false },
-      { foregroundMatched: false },
-      { inputAgeMs: -1 },
-      { inputAgeMs: 0 },
-      { inputAgeMs: NaN },
-      { inputAgeMs: origin === "mouse" ? 1501 : 15001 },
-      { settleMs: -1 },
-      { settleMs: Infinity },
-      { settleMs: origin === "mouse" ? 1501 : 2001 },
-      ...(origin === "key" ? [{ settleMs: 249 }] : []),
-    ])
-      assert.equal(
-        classify({ ...value, evidence: { ...value.evidence, ...extra } }),
-        null,
-      );
-    for (const field of Object.keys(value.evidence)) {
-      const evidence: Record<string, unknown> = { ...value.evidence };
-      delete evidence[field];
-      assert.equal(candidateV2({ ...value, evidence }), null, field);
-    }
-    for (const extra of [
-      { profile: "unverified" },
-      { eligible: null },
-      { inputAgeMs: "500" },
-      { monitor: {} },
-    ])
-      assert.equal(
-        candidateV2({ ...value, evidence: { ...value.evidence, ...extra } }),
-        null,
-      );
-    assert.deepEqual(
-      candidateV2({
-        ...value,
-        hwnd: 123,
-        evidence: { ...value.evidence, title: "private", hwnd: 123 },
-      }),
-      value,
-    );
+    assertInvalidSwitchEvents(value, origin);
+    assertSwitchProtocol(value);
   }
 });
 
@@ -114,10 +123,11 @@ test("W01 SQLite: replay, pause/stop, generation, save failure and retry do not 
   coach.begin(2);
   await coach.accept(switchFixture("mouse", 5)); // obsolete generation
   const commit = repository.commit.bind(repository);
+  const writesCounts = (value: Parameters<typeof commit>[0]) =>
+    Boolean(value.count || value.counts?.length);
   let fail = true;
   repository.commit = async (value) => {
-    if (fail && (value.count || value.counts?.length))
-      throw new Error("fixture-write-failure");
+    if (fail && writesCounts(value)) throw new Error("fixture-write-failure");
     return commit(value);
   };
   await coach.accept({ ...switchFixture("mouse", 1), generation: 2 });

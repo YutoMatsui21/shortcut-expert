@@ -12,22 +12,34 @@ export const defaultRecordsQuery: RecordsQuery = {
   filter: "learning-mastered",
   sort: "rate",
 };
+const recordsFilters: readonly unknown[] = [
+  "learning-mastered",
+  "learning",
+  "all",
+] satisfies RecordsFilter[];
+const recordsSorts: readonly unknown[] = [
+  "rate",
+  "mouse",
+  "improvement",
+  "key",
+  "total",
+] satisfies RecordsSort[];
+
+function hasQueryFields(
+  value: object,
+): value is Record<keyof RecordsQuery, unknown> {
+  return "period" in value && "filter" in value && "sort" in value;
+}
+
 export function isRecordsQuery(value: unknown): value is RecordsQuery {
   if (!value || typeof value !== "object") return false;
-  if (!("period" in value) || !("filter" in value) || !("sort" in value))
+  if (!hasQueryFields(value)) return false;
+  if (Object.keys(value).sort().join(",") !== "filter,period,sort")
     return false;
-  const query = value;
   return (
-    Object.keys(query).sort().join(",") === "filter,period,sort" &&
-    (query.period === 7 || query.period === 30) &&
-    (query.filter === "learning-mastered" ||
-      query.filter === "learning" ||
-      query.filter === "all") &&
-    (query.sort === "rate" ||
-      query.sort === "mouse" ||
-      query.sort === "improvement" ||
-      query.sort === "key" ||
-      query.sort === "total")
+    (value.period === 7 || value.period === 30) &&
+    recordsFilters.includes(value.filter) &&
+    recordsSorts.includes(value.sort)
   );
 }
 export type RecordMetrics = {

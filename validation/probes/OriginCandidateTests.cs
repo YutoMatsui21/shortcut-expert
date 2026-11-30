@@ -16,6 +16,14 @@ class OriginCandidateTests
 
     static int Main()
     {
+        CheckInputOrigin();
+        CheckMonitorCrossings();
+        CheckReturnToOrigin();
+        return failed == 0 ? 0 : 1;
+    }
+
+    static void CheckInputOrigin()
+    {
         InputOriginCandidate shortClick = new InputOriginCandidate();
         shortClick.MouseDown(0, false, false);
         Check("short maximize click", shortClick.Resolve(5), "nearby-mouse");
@@ -49,6 +57,10 @@ class OriginCandidateTests
         InputOriginCandidate key = new InputOriginCandidate();
         key.KeyDown(0, false);
         Check("short shortcut event", key.Resolve(8), "nearby-key");
+    }
+
+    static void CheckMonitorCrossings()
+    {
         WindowStateSequence crossings = new WindowStateSequence();
         crossings.Observe(1, 0, "initial");
         crossings.BeginMoveSize();
@@ -76,6 +88,10 @@ class OriginCandidateTests
             crossings.Observe(1, 1, "state-change") == null ? "none" : "record",
             "none"
         );
+    }
+
+    static void CheckReturnToOrigin()
+    {
         WindowStateSequence returns = new WindowStateSequence();
         returns.Observe(1, 0, "initial");
         returns.BeginMoveSize();
@@ -86,6 +102,5 @@ class OriginCandidateTests
             returns.Observe(1, 0, "move-size-end") == null ? "none" : "record",
             "none"
         );
-        return failed == 0 ? 0 : 1;
     }
 }

@@ -185,8 +185,13 @@ test("invalid proof rejects whole envelope and never salvages siblings", () => {
   ])
     assert.equal(candidateV2({ ...envelope(), ...patch }), null);
 });
-test("all legal routes preserve origin and state transition requirements", () => {
-  const cases: [number, string, string, Record<string, unknown>][] = [
+function legalRouteCases(): [
+  number,
+  string,
+  string,
+  Record<string, unknown>,
+][] {
+  return [
     [0, "alt-tab", "key", { settleMs: 250, inputAgeMs: 250 }],
     [
       1,
@@ -247,7 +252,9 @@ test("all legal routes preserve origin and state transition requirements", () =>
     [4, "alt-f4", "key", {}],
     [5, "win-digit", "key", {}],
   ];
-  for (const [index, route, origin, patch] of cases) {
+}
+test("all legal routes preserve origin and state transition requirements", () => {
+  for (const [index, route, origin, patch] of legalRouteCases()) {
     const proof = { ...proofs[index], route, ...patch };
     const candidate = accepts(proof, origin);
     assert.ok(candidate, JSON.stringify(proof));
@@ -289,7 +296,7 @@ test("Core rejects invalid common input and conflicting proofs even without Main
     ["W02", "W06"],
   );
 });
-test("integer age, slot and geometry boundaries are enforced", () => {
+function assertInputAgeBoundaries() {
   for (const [index, origin, route, max, min] of [
     [0, "mouse", "direct-click", 1500, 0],
     [0, "key", "alt-tab", 15000, 250],
@@ -313,6 +320,8 @@ test("integer age, slot and geometry boundaries are enforced", () => {
     for (const inputAgeMs of [-1, 0.1, max + 1, Infinity, NaN])
       assert.equal(accepts({ ...proof, inputAgeMs }, origin), null);
   }
+}
+function assertTaskbarBoundaries() {
   for (const slot of [1, 10]) assert.ok(accepts({ ...proofs[5], slot }));
   for (const patch of [
     { slot: 0 },
@@ -323,6 +332,10 @@ test("integer age, slot and geometry boundaries are enforced", () => {
     { mappingConfirmed: false },
   ])
     assert.equal(accepts({ ...proofs[5], ...patch }), null);
+}
+test("integer age, slot and geometry boundaries are enforced", () => {
+  assertInputAgeBoundaries();
+  assertTaskbarBoundaries();
   for (const shape of [
     "left-half",
     "right-half",

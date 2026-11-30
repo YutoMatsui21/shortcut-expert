@@ -130,7 +130,11 @@ internal static partial class Program
     }
 
     private static WindowState? ReadCaptionlessTarget(WindowState state) =>
-        WindowTargetPolicy.Allows(state.Process, 99, 0, 0, false, false, "fixture-root", true)
+        WindowTargetPolicy.Allows(
+            state.Process,
+            99,
+            new((0, 0), false, false, "fixture-root", true)
+        )
             ? state with
             {
                 HasCaption = false,
@@ -202,12 +206,7 @@ internal static partial class Program
             WindowTargetPolicy.Allows(
                 Process,
                 SelfProcess,
-                Style!.Value,
-                Extended!.Value,
-                Owned,
-                Cloaked,
-                Class,
-                Ordinary
+                new((Style!.Value, Extended!.Value), Owned, Cloaked, Class, Ordinary)
             );
     }
 

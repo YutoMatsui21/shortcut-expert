@@ -1,7 +1,6 @@
 import { naturalInputOperation } from "./natural-input-mode.ts";
 
-// Secondary smoke flags only select a runner after a fixture entry was requested.
-export function startupMode(argv: readonly string[]) {
+function fixtureMode(argv: readonly string[]) {
   const osAcceptance = argv.includes("--os-notification-acceptance");
   const uiAcceptance = argv.includes("--ui-acceptance");
   const migration = argv.includes("--migration-smoke");
@@ -11,28 +10,60 @@ export function startupMode(argv: readonly string[]) {
     argv.includes("--coach-smoke") ||
     argv.includes("--storage-smoke") ||
     migration;
-  const naturalOperation = naturalInputOperation(argv);
+  return { osAcceptance, uiAcceptance, migration, fixture };
+}
+
+function diagnosticMode(
+  argv: readonly string[],
+  fixture: boolean,
+  naturalOperation: ReturnType<typeof naturalInputOperation>,
+) {
+  const windowDiagnostics =
+    !fixture &&
+    naturalOperation === "ALL" &&
+    argv.includes("--caption-diagnostics");
+  return {
+    naturalOperation,
+    windowDiagnostics,
+    validation: fixture || naturalOperation !== null,
+  };
+}
+
+function backgroundMode(
+  argv: readonly string[],
+  fixture: boolean,
+  activation: boolean,
+): boolean {
+  return fixture
+    ? activation && argv.includes("--login-startup-smoke")
+    : argv.includes("shortcut-expert-login-startup") ||
+        argv.includes("--login-startup");
+}
+
+function activationMode(argv: readonly string[], fixture: boolean) {
   const activation = fixture && argv.includes("--activation-smoke");
   return {
-    background: !fixture
-      ? argv.includes("shortcut-expert-login-startup") ||
-        argv.includes("--login-startup")
-      : activation && argv.includes("--login-startup-smoke"),
-    fixture,
-    osAcceptance,
-    uiAcceptance,
-    naturalOperation,
-    windowDiagnostics:
-      !fixture &&
-      naturalOperation === "ALL" &&
-      argv.includes("--caption-diagnostics"),
-    validation: fixture || naturalOperation !== null,
-    migration,
     activation,
     activationFailure:
       activation && argv.includes("--activation-failure-smoke"),
     activationStopped:
       activation && argv.includes("--activation-stopped-smoke"),
+  };
+}
+
+// Secondary smoke flags only select a runner after a fixture entry was requested.
+export function startupMode(argv: readonly string[]) {
+  const { osAcceptance, uiAcceptance, migration, fixture } = fixtureMode(argv);
+  const naturalOperation = naturalInputOperation(argv);
+  const activation = activationMode(argv, fixture);
+  return {
+    background: backgroundMode(argv, fixture, activation.activation),
+    fixture,
+    osAcceptance,
+    uiAcceptance,
+    ...diagnosticMode(argv, fixture, naturalOperation),
+    migration,
+    ...activation,
     comparison: fixture && argv.includes("--comparison-smoke"),
     settings: argv.includes("--settings-smoke"),
     uiExit: argv.includes("--ui-acceptance-exit"),
@@ -41,7 +72,7 @@ export function startupMode(argv: readonly string[]) {
         !fixture ||
         osAcceptance ||
         uiAcceptance ||
-        (activation && argv.includes("--login-startup-smoke"))
+        (activation.activation && argv.includes("--login-startup-smoke"))
       );
     },
     get systemNotifications() {

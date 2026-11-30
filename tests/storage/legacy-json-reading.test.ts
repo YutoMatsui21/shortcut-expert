@@ -71,12 +71,12 @@ test("未作成ファイルと空の記録・操作日は受理し、設定を�
   assert.deepEqual(readLegacy(path).counts, { "2026-10-11": {} });
 });
 
-test("段階別に不正な保存文書を拒否し、両方の原本を保持する", async (t) => {
-  const validCounts = {
-    schemaVersion: 1,
-    days: { "2026-10-11": { W03: { mouse: 1, key: 0 } } },
-  };
-  const validSettings = { schemaVersion: 1, muted: ["W03"], opened: true };
+const validCounts = {
+  schemaVersion: 1,
+  days: { "2026-10-11": { W03: { mouse: 1, key: 0 } } },
+};
+const validSettings = { schemaVersion: 1, muted: ["W03"], opened: true };
+function invalidCountsDocuments() {
   const countDocuments: [string, unknown][] = [
     ["文書がnull", null],
     ["文書が配列", []],
@@ -109,7 +109,10 @@ test("段階別に不正な保存文書を拒否し、両方の原本を保持�
       `カウンター${name}`,
       { schemaVersion: 1, days: { "2026-10-11": { W03: counter } } },
     ]);
-  const settingDocuments: [string, unknown][] = [
+  return countDocuments;
+}
+function invalidSettingsDocuments(): [string, unknown][] {
+  return [
     ["版欠落", { muted: [], opened: false }],
     ["版違い", { ...validSettings, schemaVersion: 2 }],
     ["muted欠落", { schemaVersion: 1, opened: false }],
@@ -120,9 +123,11 @@ test("段階別に不正な保存文書を拒否し、両方の原本を保持�
     ["mute重複", { ...validSettings, muted: ["W03", "W03"] }],
     ["余分な属性", { ...validSettings, extra: true }],
   ];
+}
+test("段階別に不正な保存文書を拒否し、両方の原本を保持する", async (t) => {
   for (const [file, cases] of [
-    ["counts", countDocuments],
-    ["settings", settingDocuments],
+    ["counts", invalidCountsDocuments()],
+    ["settings", invalidSettingsDocuments()],
   ] as const) {
     for (const [name, document] of cases)
       await t.test(`${file}: ${name}`, async (t) => {

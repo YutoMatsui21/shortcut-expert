@@ -10,16 +10,53 @@ import { learningState } from "../../src/shared/learning.ts";
 import { v2Fixture } from "../support/fixtures.ts";
 import { candidateFixture, deferred } from "../support/fixtures.ts";
 
-test("three states: real worker persistence, restart, unchanged history and notification eligibility", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "coach-learning-"));
-  let repository = new SqliteRepository(
-    root,
-    resolve("src/main/storage-worker.ts"),
+async function assertNoticeEligibility(
+  coach: DurableCoach,
+  state: Parameters<DurableCoach["setLearningState"]>[1],
+  notices: ShortcutNotice[],
+  {
+    mouse,
+    key,
+  }: {
+    mouse: () => Promise<unknown>;
+    key: () => Promise<unknown>;
+  },
+) {
+  await coach.setLearningState("W03", state);
+  const snapshot = coach.snapshot(),
+    model = await coach.getLearning("2026-10-19");
+  assert.equal(model.revision, snapshot.revision);
+  assert.equal(model.rows.find((row) => row.id === "W03")?.state, state);
+  const before = notices.length;
+  const expected = state === "learning" ? 2 : 0;
+  await mouse();
+  await mouse();
+  await key();
+  assert.equal(
+    notices.length - before,
+    expected,
+    "consecutive requests have no cooldown",
   );
-  t.after(async () => {
-    await repository.close();
-    await rm(root, { recursive: true, force: true });
-  });
+  if (state === "learning")
+    assert.equal(notices.at(-1)?.label, "ウィンドウを最大化する");
+  coach.pauseNotifications(true);
+  await mouse();
+  await key();
+  coach.pauseNotifications(false);
+  assert.equal(
+    notices.length - before,
+    expected,
+    "pause only disables notices",
+  );
+  coach.stop();
+  const stoppedCounts = coach.snapshot().counts;
+  await mouse();
+  await key();
+  assert.deepEqual(coach.snapshot().counts, stoppedCounts);
+  assert.equal(notices.length - before, expected, "stop disables all notices");
+}
+
+async function writeLegacyLearningHistory(root: string) {
   // Exercise the production legacy migration, including muted -> excluded.
   await writeFile(
     join(root, "settings.json"),
@@ -32,21 +69,39 @@ test("three states: real worker persistence, restart, unchanged history and noti
       days: { "2026-10-18": { W03: { mouse: 4, key: 2 } } },
     }),
   );
+}
+
+function recordingCoach(
+  repository: SqliteRepository,
+  notices: ShortcutNotice[],
+) {
+  return new DurableCoach({
+    repository,
+    session: repository.session,
+    date: () => "2026-10-19",
+    now: () => 0,
+    capabilities: () => [],
+    changed: () => {},
+    notify: async (notice) => {
+      notices.push(notice);
+      return true;
+    },
+  });
+}
+
+test("three states: real worker persistence, restart, unchanged history and notification eligibility", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "coach-learning-"));
+  let repository = new SqliteRepository(
+    root,
+    resolve("src/main/storage-worker.ts"),
+  );
+  t.after(async () => {
+    await repository.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeLegacyLearningHistory(root);
   const notices: ShortcutNotice[] = [];
-  const makeCoach = () =>
-    new DurableCoach({
-      repository,
-      session: repository.session,
-      date: () => "2026-10-19",
-      now: () => 0,
-      capabilities: () => [],
-      changed: () => {},
-      notify: async (notice) => {
-        notices.push(notice);
-        return true;
-      },
-    });
-  let coach = makeCoach();
+  let coach = recordingCoach(repository, notices);
   await coach.initialize();
   coach.begin(1);
   assert.equal(learningState(coach.snapshot().settings, "W03"), "excluded");
@@ -69,41 +124,7 @@ test("three states: real worker persistence, restart, unchanged history and noti
   assert.equal(notices.length, 0, "migrated excluded still records");
   const countsBefore = structuredClone(coach.snapshot().counts);
   for (const state of ["learning", "mastered", "excluded"] as const) {
-    await coach.setLearningState("W03", state);
-    const snapshot = coach.snapshot(),
-      model = await coach.getLearning("2026-10-19");
-    assert.equal(model.revision, snapshot.revision);
-    assert.equal(model.rows.find((row) => row.id === "W03")?.state, state);
-    const before: number = notices.length;
-    await mouse();
-    await mouse();
-    await key();
-    assert.equal(
-      notices.length - before,
-      state === "learning" ? 2 : 0,
-      "consecutive requests have no cooldown",
-    );
-    if (state === "learning")
-      assert.equal(notices.at(-1)?.label, "ウィンドウを最大化する");
-    coach.pauseNotifications(true);
-    await mouse();
-    await key();
-    coach.pauseNotifications(false);
-    assert.equal(
-      notices.length - before,
-      state === "learning" ? 2 : 0,
-      "pause only disables notices",
-    );
-    coach.stop();
-    const stoppedCounts = coach.snapshot().counts;
-    await mouse();
-    await key();
-    assert.deepEqual(coach.snapshot().counts, stoppedCounts);
-    assert.equal(
-      notices.length - before,
-      state === "learning" ? 2 : 0,
-      "stop disables all notices",
-    );
+    await assertNoticeEligibility(coach, state, notices, { mouse, key });
     coach.begin(++generation);
   }
   assert.deepEqual(
@@ -126,7 +147,7 @@ test("three states: real worker persistence, restart, unchanged history and noti
     root,
     resolve("src/main/storage-worker.ts"),
   );
-  coach = makeCoach();
+  coach = recordingCoach(repository, notices);
   await coach.initialize();
   assert.equal(learningState(coach.snapshot().settings, "W12"), "mastered");
   assert.equal(learningState(coach.snapshot().settings, "W13"), "excluded");

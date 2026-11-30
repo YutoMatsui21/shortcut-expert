@@ -199,12 +199,13 @@ internal sealed class ShadowPanel : Form
             && WindowTargetPolicy.Allows(
                 process,
                 (uint)Environment.ProcessId,
-                style,
-                extended,
-                GetWindow(w, 4) != 0,
-                cloaked,
-                cls.ToString(),
-                GetAncestor(w, GA_ROOT) == w
+                new(
+                    (style, extended),
+                    GetWindow(w, 4) != 0,
+                    cloaked,
+                    cls.ToString(),
+                    GetAncestor(w, GA_ROOT) == w
+                )
             );
     }
 
@@ -352,14 +353,12 @@ internal sealed class ShadowPanel : Form
             nint child = WindowFromPhysicalPoint(point);
             GetWindowThreadProcessId(child, out uint childProcess);
             hit = WindowCaption.ResolveChildCaption(
-                hit,
-                child == w ? 1 : WindowCaption.QueryRootHit(child, point),
-                GetAncestor(child, GA_ROOT) == w,
-                childProcess == state.Process
+                (hit, child == w ? 1 : WindowCaption.QueryRootHit(child, point)),
+                (GetAncestor(child, GA_ROOT) == w, childProcess == state.Process)
             );
         }
         if (WindowCaption.Read(w, out var title) && GetWindowRect(w, out var rect))
-            hit = WindowCaption.Hit(title, rect, point, hit);
+            hit = WindowCaption.Hit(new(title, rect, point), hit);
         return hit;
     }
 

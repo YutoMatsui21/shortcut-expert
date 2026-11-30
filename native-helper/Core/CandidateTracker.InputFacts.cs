@@ -35,22 +35,30 @@ internal sealed partial class CandidateTracker
 
     internal nint? ResultTarget(long now, nint excluded = 0)
     {
-        if (MaximizeTarget(now) is { } key)
-            return key != excluded ? key : null;
-        if (!UsesLegacyBaseline && Placement.PendingResultTarget(now) is { } series)
-            return series != excluded ? series : null;
+        nint? target = MaximizeTarget(now) ?? PlacementOrClickResultTarget(now);
+        return target != excluded ? target : null;
+    }
+
+    private nint? PlacementOrClickResultTarget(long now)
+    {
+        if (UsesLegacyBaseline)
+            return null;
+        return Placement.PendingResultTarget(now) ?? PendingClickResultTarget(now);
+    }
+
+    private nint? PendingClickResultTarget(long now)
+    {
+        if (gestures.Drags.Count != 0 || gestures.Pending is not { } click)
+            return null;
         if (
-            UsesLegacyBaseline
-            || gestures.Drags.Count != 0
-            || gestures.Pending is not { } click
-            || click.Route
-                is not (
-                    "max-button"
-                    or "min-button"
-                    or "caption-double-click"
-                    or "unknown"
-                    or "win-down"
-                )
+            click.Route
+            is not (
+                "max-button"
+                or "min-button"
+                or "caption-double-click"
+                or "unknown"
+                or "win-down"
+            )
         )
             return null;
         if (now - click.At is < 0 or > 1000)
@@ -58,7 +66,7 @@ internal sealed partial class CandidateTracker
             ClearInput();
             return null;
         }
-        return click.Window != excluded ? click.Window : null;
+        return click.Window;
     }
 
     internal uint? MaximizeProcess(nint window, long now) =>

@@ -124,7 +124,9 @@ internal sealed class ResultComposer(
 
         private void Publish()
         {
-            if (!Valid() || !sealedInput || !results.AllFinished)
+            if (!Valid())
+                return;
+            if (!sealedInput || !results.AllFinished)
                 return;
             var accepted = IndependentProofSet.Select(results.Confirmed);
             // Close before crossing the sink boundary, even for an empty result.

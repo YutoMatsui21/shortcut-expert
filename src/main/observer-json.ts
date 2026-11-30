@@ -37,9 +37,6 @@ const independentDiscriminators = new Map([
   ['["evidence","kind"]', "independent-results"],
   ['["evidence","profile"]', "independent-results-v1"],
 ]);
-function isIndependentDiscriminator(path: string[], content: string): boolean {
-  return independentDiscriminators.get(JSON.stringify(path)) === content;
-}
 
 // This scanner only tracks names and wire discriminators. JSON.parse remains
 // responsible for syntax; an explicit stack keeps valid deep legacy JSON legal.
@@ -60,13 +57,13 @@ class DuplicateKeyScanner {
     return this.independent && this.duplicate;
   }
 
-  private beginScope(char: string): void {
+  private beginScope(isObject: boolean): void {
     const path = valuePath(this.scopes.at(-1));
     this.scopes.push({
       path,
-      keys: char === "{" ? new Set() : null,
+      keys: isObject ? new Set() : null,
       key: "",
-      expectingKey: char === "{",
+      expectingKey: isObject,
     });
   }
 
@@ -80,20 +77,23 @@ class DuplicateKeyScanner {
     if (scope) scope.expectingKey = false;
   }
 
-  private registerPropertyName(scope: Scope, content: string): void {
+  private registerPropertyName(scope: Scope, { content }: StringToken): void {
     if (scope.keys?.has(content)) this.duplicate = true;
     scope.keys?.add(content);
     scope.key = content;
   }
 
   private consumeString(): void {
-    const { content, next } = readStringToken(this.line, this.position);
+    const token = readStringToken(this.line, this.position);
     const scope = this.scopes.at(-1);
     if (scope?.keys && scope.expectingKey)
-      this.registerPropertyName(scope, content);
-    else if (isIndependentDiscriminator(valuePath(scope), content))
+      this.registerPropertyName(scope, token);
+    else if (
+      independentDiscriminators.get(JSON.stringify(valuePath(scope))) ===
+      token.content
+    )
       this.independent = true;
-    this.position = next;
+    this.position = token.next;
   }
 
   private consumeToken(): void {
@@ -104,7 +104,7 @@ class DuplicateKeyScanner {
         return;
       case "{":
       case "[":
-        this.beginScope(char);
+        this.beginScope(char === "{");
         break;
       case "}":
       case "]":
