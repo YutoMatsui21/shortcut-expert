@@ -73,11 +73,7 @@ internal static class MouseDetectionShadow
                     Arranged = false,
                 },
                 b,
-                d.Release,
-                b.Monitor,
-                b.Work,
-                d.StartAge,
-                true
+                new(d.Release, b.Monitor, b.Work, d.StartAge, true)
             )
             : null;
         if (placement is not null && (changed || initial != placement.shape))

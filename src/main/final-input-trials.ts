@@ -7,33 +7,21 @@ import type {
   ShortcutNoticeItem,
   Counts,
 } from "../shared/coach.ts";
-import {
-  learningOperations,
-  learningState,
-  isLearningState,
-} from "../shared/learning.ts";
+import { learningOperations, learningState } from "../shared/learning.ts";
 import type { WindowDiagnosticCounts } from "../shared/window-diagnostics.ts";
-import { finalInputCases, type FinalCase } from "./final-input-cases.ts";
+import type { FinalCase } from "./final-input-cases.ts";
 import {
   finalCandidateDiagnostics,
   type FinalDiagnosticKey,
 } from "./final-input-diagnostics.ts";
+import {
+  readFinalPlan,
+  readConfirmation,
+  type Plan,
+  type Confirmation,
+} from "./final-input-plan.ts";
 import { taskbarCandidateSlot } from "./taskbar-candidate.ts";
 
-type Plan = {
-  caseId: string;
-  application: "standard" | "chrome" | "edge" | "external";
-  state: LearningState;
-  secondaryState: LearningState;
-  paused: boolean;
-  stopped: boolean;
-  slot: number;
-};
-type Confirmation = {
-  result: "matched" | "different" | "not-observed";
-  notification: "matched" | "different" | "not-seen" | "not-expected";
-  equivalence: "matched" | "different" | "not-tested";
-};
 type Deps = {
   snapshot(): Snapshot;
   start(paused: boolean): Promise<void>;
@@ -70,55 +58,195 @@ const operationIds = Array.from(
 ) as OperationId[];
 function differences(before: Counts, after: Counts): Counts {
   const result: Counts = {};
-  for (const day of new Set([...Object.keys(before), ...Object.keys(after)]))
-    for (const op of operationIds) {
-      const mouse =
-        (after[day]?.[op]?.mouse ?? 0) - (before[day]?.[op]?.mouse ?? 0);
-      const key = (after[day]?.[op]?.key ?? 0) - (before[day]?.[op]?.key ?? 0);
-      if (mouse || key) (result[day] ??= {})[op] = { mouse, key };
-    }
+  for (const day of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const changes = dailyDifferences(before[day], after[day]);
+    if (Object.keys(changes).length) result[day] = changes;
+  }
   return result;
 }
-function readConfirmation(value: unknown): Confirmation | null {
-  if (!value || typeof value !== "object") return null;
-  const c = value as Record<string, unknown>;
-  if (
-    Object.keys(c).some(
-      (key) => !["result", "notification", "equivalence"].includes(key),
-    ) ||
-    !["matched", "different", "not-observed"].includes(String(c.result)) ||
-    !["matched", "different", "not-seen", "not-expected"].includes(
-      String(c.notification),
-    ) ||
-    !["matched", "different", "not-tested"].includes(String(c.equivalence))
-  )
-    return null;
-  return c as Confirmation;
+
+function dailyDifferences(
+  before: Counts[string] | undefined,
+  after: Counts[string] | undefined,
+) {
+  const changes: Counts[string] = {};
+  for (const op of operationIds) {
+    const { mouse, key } = countDifference(before?.[op], after?.[op]);
+    if (mouse || key) changes[op] = { mouse, key };
+  }
+  return changes;
+}
+
+function countDifference(
+  before: Counts[string][OperationId],
+  after: Counts[string][OperationId],
+) {
+  return {
+    mouse: (after?.mouse ?? 0) - (before?.mouse ?? 0),
+    key: (after?.key ?? 0) - (before?.key ?? 0),
+  };
+}
+type ActiveTrial = {
+  plan: Plan;
+  definition: FinalCase;
+  before: Counts;
+  day: string;
+  expires: number;
+  expired: boolean;
+  interrupted: boolean;
+  tracking: boolean;
+  states: Partial<Record<OperationId, LearningState>>;
+  requests: number;
+  noticeMatch: boolean;
+  notificationOperations: Partial<Record<OperationId, number>>;
+  candidates: number;
+  slotMatched: boolean;
+  classified: Partial<Record<OperationId, number>>;
+  diagnostics: Partial<Record<FinalDiagnosticKey, number>>;
+  nativeDiagnostics: WindowDiagnosticCounts | null;
+};
+
+function trialLearningStates(plan: Plan, definition: FinalCase) {
+  const states = Object.fromEntries(
+    learningOperations.map((op) => [op.id, "learning"]),
+  ) as Partial<Record<OperationId, LearningState>>;
+  if (definition.records[0]) states[definition.records[0]] = plan.state;
+  if (definition.records[1])
+    states[definition.records[1]] = plan.secondaryState;
+  return states;
+}
+
+function unexpectedSlot(
+  trial: ActiveTrial,
+  operation: OperationId,
+  candidate: ObserverCandidate,
+) {
+  return (
+    operation === "W12" &&
+    trial.definition.records.includes("W12") &&
+    taskbarCandidateSlot(candidate) !== trial.plan.slot
+  );
+}
+
+function confirmedSlot(trial: ActiveTrial) {
+  return (
+    trial.slotMatched &&
+    (!needsSlotEvidence(trial) || (trial.classified.W12 ?? 0) > 0)
+  );
+}
+
+function needsSlotEvidence(trial: ActiveTrial) {
+  return trial.definition.records.includes("W12") && !trial.plan.stopped;
+}
+
+function unsettledSnapshot(snapshot: Snapshot) {
+  return snapshot.error || snapshot.pendingSave;
+}
+
+function trialInterrupted(trial: ActiveTrial, snapshot: Snapshot) {
+  return (
+    snapshot.observing === trial.plan.stopped ||
+    unsettledSnapshot(snapshot) ||
+    learningChanged(trial, snapshot) ||
+    noticePauseChanged(trial.plan, snapshot)
+  );
+}
+
+function noticePauseChanged(plan: Plan, snapshot: Snapshot) {
+  return !plan.stopped && snapshot.notificationsPaused !== plan.paused;
+}
+
+function learningChanged(trial: ActiveTrial, snapshot: Snapshot) {
+  return Object.entries(trial.states).some(
+    ([op, state]) =>
+      learningState(snapshot.settings, op as OperationId) !== state,
+  );
+}
+
+type Notice = Pick<ShortcutNoticeItem, "operation" | "shortcut">;
+function noticesMatch(actual: Notice[], expected: Notice[]) {
+  return (
+    actual.length === expected.length &&
+    actual.every((item, i) => sameNotice(item, expected[i]))
+  );
+}
+
+function sameNotice(actual: Notice, expected: Notice | undefined) {
+  return (
+    actual.operation === expected?.operation &&
+    actual.shortcut === expected?.shortcut
+  );
+}
+
+function countNotice(trial: ActiveTrial, operation: OperationId) {
+  if (operationIds.includes(operation))
+    trial.notificationOperations[operation] = Math.min(
+      1000,
+      (trial.notificationOperations[operation] ?? 0) + 1,
+    );
+}
+
+function validTrial(
+  trial: ActiveTrial,
+  completed: boolean,
+  snapshot: Snapshot,
+) {
+  return (
+    completed &&
+    !trial.expired &&
+    !trial.interrupted &&
+    !unsettledSnapshot(snapshot) &&
+    !snapshot.observing
+  );
+}
+
+function expectedRecords(trial: ActiveTrial): Counts {
+  const expected: Counts = {};
+  const { origin, records } = trial.definition;
+  if (trial.plan.stopped || origin === "negative") return expected;
+  for (const op of records)
+    (expected[trial.day] ??= {})[op] = {
+      mouse: origin === "mouse" ? 1 : 0,
+      key: origin === "key" ? 1 : 0,
+    };
+  return expected;
+}
+
+function recordsMatch(counts: Counts, expected: Counts) {
+  return (
+    Object.keys(counts).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([day, ops]) =>
+      dailyRecordsMatch(counts[day], ops),
+    )
+  );
+}
+
+function dailyRecordsMatch(
+  actual: Counts[string] | undefined,
+  expected: Counts[string],
+) {
+  return (
+    Object.keys(expected).length === Object.keys(actual ?? {}).length &&
+    Object.entries(expected).every(([op, value]) => {
+      const found = actual?.[op as OperationId];
+      return value!.mouse === found?.mouse && value!.key === found?.key;
+    })
+  );
+}
+
+function operatorConfirmation(confirmation: Confirmation | null) {
+  return {
+    equivalence: confirmation?.equivalence ?? "not-tested",
+    operatorResult: confirmation?.result ?? "not-observed",
+    visibleNotification: confirmation?.notification ?? "not-seen",
+  } as const;
 }
 
 // Fixed case IDs and bounded aggregate counts only. No raw candidate, HWND, input trace or title is retained.
 export class FinalInputTrials {
   readonly results: Result[] = [];
   private deps: Deps;
-  private active: {
-    plan: Plan;
-    definition: FinalCase;
-    before: Counts;
-    day: string;
-    expires: number;
-    expired: boolean;
-    interrupted: boolean;
-    tracking: boolean;
-    states: Partial<Record<OperationId, LearningState>>;
-    requests: number;
-    noticeMatch: boolean;
-    notificationOperations: Partial<Record<OperationId, number>>;
-    candidates: number;
-    slotMatched: boolean;
-    classified: Partial<Record<OperationId, number>>;
-    diagnostics: Partial<Record<FinalDiagnosticKey, number>>;
-    nativeDiagnostics: WindowDiagnosticCounts | null;
-  } | null = null;
+  private active: ActiveTrial | null = null;
   constructor(deps: Deps) {
     this.deps = deps;
   }
@@ -149,31 +277,16 @@ export class FinalInputTrials {
         1000,
         (trial.classified[item.operation] ?? 0) + 1,
       );
-      if (
-        item.operation === "W12" &&
-        trial.definition.records.includes("W12") &&
-        taskbarCandidateSlot(value) !== trial.plan.slot
-      )
+      if (unexpectedSlot(trial, item.operation, value))
         trial.slotMatched = false;
     }
   }
   observe(snapshot: Snapshot) {
     const trial = this.active;
     if (!trial?.tracking) return;
-    if (
-      snapshot.observing === trial.plan.stopped ||
-      snapshot.error ||
-      snapshot.pendingSave ||
-      Object.entries(trial.states).some(
-        ([op, state]) =>
-          learningState(snapshot.settings, op as OperationId) !== state,
-      ) ||
-      (!trial.plan.stopped &&
-        snapshot.notificationsPaused !== trial.plan.paused)
-    )
-      trial.interrupted = true;
+    if (trialInterrupted(trial, snapshot)) trial.interrupted = true;
   }
-  private expectedNotices(trial: NonNullable<FinalInputTrials["active"]>) {
+  private expectedNotices(trial: ActiveTrial) {
     return trial.plan.paused || trial.plan.stopped
       ? []
       : trial.definition.notices
@@ -196,78 +309,19 @@ export class FinalInputTrials {
     trial.requests = Math.min(1000, trial.requests + 1);
     const expected = this.expectedNotices(trial),
       actual = items ?? [{ operation, label: "", shortcut }];
-    if (
-      actual.length !== expected.length ||
-      actual.some(
-        (item, i) =>
-          item.operation !== expected[i]?.operation ||
-          item.shortcut !== expected[i]?.shortcut,
-      )
-    )
-      trial.noticeMatch = false;
-    for (const item of actual)
-      if (operationIds.includes(item.operation))
-        trial.notificationOperations[item.operation] = Math.min(
-          1000,
-          (trial.notificationOperations[item.operation] ?? 0) + 1,
-        );
+    if (!noticesMatch(actual, expected)) trial.noticeMatch = false;
+    for (const item of actual) countNotice(trial, item.operation);
   }
   async arm(value: unknown) {
-    if (
-      this.active ||
-      this.results.length >= 200 ||
-      !value ||
-      typeof value !== "object"
-    )
+    if (this.active || this.results.length >= 200)
       throw new Error("invalid-plan");
-    const p = value as Record<string, unknown>;
-    const definition = finalInputCases.find((c) => c.id === p.caseId);
-    if (
-      !definition ||
-      Object.keys(p).some(
-        (key) =>
-          ![
-            "caseId",
-            "application",
-            "state",
-            "secondaryState",
-            "paused",
-            "stopped",
-            "slot",
-          ].includes(key),
-      ) ||
-      !["standard", "chrome", "edge", "external"].includes(
-        String(p.application),
-      ) ||
-      !isLearningState(p.state) ||
-      !isLearningState(p.secondaryState) ||
-      typeof p.paused !== "boolean" ||
-      typeof p.stopped !== "boolean" ||
-      !Number.isInteger(p.slot) ||
-      Number(p.slot) < 1 ||
-      Number(p.slot) > 10
-    )
-      throw new Error("invalid-plan");
-    const plan: Plan = {
-      caseId: definition.id,
-      application: p.application as Plan["application"],
-      state: p.state,
-      secondaryState: p.secondaryState,
-      paused: p.paused,
-      stopped: p.stopped,
-      slot: Number(p.slot),
-    };
+    const { plan, definition } = readFinalPlan(value);
     await this.deps.stop();
     await this.deps.idle();
-    const states = Object.fromEntries(
-      learningOperations.map((op) => [op.id, "learning"]),
-    ) as Partial<Record<OperationId, LearningState>>;
-    if (definition.records[0]) states[definition.records[0]] = plan.state;
-    if (definition.records[1])
-      states[definition.records[1]] = plan.secondaryState;
+    const states = trialLearningStates(plan, definition);
     await this.deps.configure(states);
     const snapshot = this.deps.snapshot();
-    if (snapshot.error || snapshot.pendingSave || snapshot.observing)
+    if (unsettledSnapshot(snapshot) || snapshot.observing)
       throw new Error("product-error");
     this.active = {
       plan,
@@ -288,20 +342,33 @@ export class FinalInputTrials {
       diagnostics: {},
       nativeDiagnostics: null,
     };
+    await this.startTracking(plan);
+  }
+
+  private async startTracking(plan: Plan) {
     try {
       if (!plan.stopped) await this.deps.start(plan.paused);
-      if (
-        this.deps.snapshot().observing === plan.stopped ||
-        this.deps.snapshot().error
-      )
-        throw new Error("observation-state");
-      this.active.expires = this.now() + 45_000;
-      this.active.tracking = true;
+      this.checkObservation(plan);
+      this.active!.expires = this.now() + 45_000;
+      this.active!.tracking = true;
     } catch (error) {
       this.active = null;
       await this.deps.stop();
       throw error;
     }
+  }
+  private noticeCountMatches(trial: ActiveTrial) {
+    return (
+      trial.noticeMatch &&
+      trial.requests === (this.expectedNotices(trial).length ? 1 : 0)
+    );
+  }
+  private checkObservation(plan: Plan) {
+    if (
+      this.deps.snapshot().observing === plan.stopped ||
+      this.deps.snapshot().error
+    )
+      throw new Error("observation-state");
   }
   async finish(completed: boolean, value?: unknown) {
     const trial = this.active;
@@ -315,38 +382,10 @@ export class FinalInputTrials {
     const snapshot = this.deps.snapshot(),
       counts = differences(trial.before, snapshot.counts);
     const dateChanged = this.deps.date() !== trial.day;
-    const slotMatched =
-      trial.slotMatched &&
-      (!trial.definition.records.includes("W12") ||
-        trial.plan.stopped ||
-        (trial.classified.W12 ?? 0) > 0);
+    const slotMatched = confirmedSlot(trial);
     const valid =
-      completed &&
-      !!confirmation &&
-      !dateChanged &&
-      !trial.expired &&
-      !trial.interrupted &&
-      !snapshot.error &&
-      !snapshot.pendingSave &&
-      !snapshot.observing;
-    const expected: Counts = {};
-    if (!trial.plan.stopped && trial.definition.origin !== "negative")
-      for (const op of trial.definition.records)
-        (expected[trial.day] ??= {})[op] = {
-          mouse: trial.definition.origin === "mouse" ? 1 : 0,
-          key: trial.definition.origin === "key" ? 1 : 0,
-        };
-    const recordMatch =
-      Object.keys(counts).length === Object.keys(expected).length &&
-      Object.entries(expected).every(
-        ([day, ops]) =>
-          Object.keys(ops).length === Object.keys(counts[day] ?? {}).length &&
-          Object.entries(ops).every(
-            ([op, value]) =>
-              value!.mouse === counts[day]?.[op as OperationId]?.mouse &&
-              value!.key === counts[day]?.[op as OperationId]?.key,
-          ),
-      );
+      !!confirmation && !dateChanged && validTrial(trial, completed, snapshot);
+    const recordMatch = recordsMatch(counts, expectedRecords(trial));
     this.results.push({
       trial: this.results.length + 1,
       ...trial.plan,
@@ -359,18 +398,13 @@ export class FinalInputTrials {
       dateChanged,
       recordsPassed: valid && recordMatch && slotMatched,
       notificationRequests: trial.requests,
-      notificationRequestPassed:
-        valid &&
-        trial.noticeMatch &&
-        trial.requests === (this.expectedNotices(trial).length ? 1 : 0),
+      notificationRequestPassed: valid && this.noticeCountMatches(trial),
       notificationOperations: trial.notificationOperations,
       candidates: trial.candidates,
       classified: trial.classified,
       diagnostics: trial.diagnostics,
       nativeDiagnostics: trial.nativeDiagnostics,
-      equivalence: confirmation?.equivalence ?? "not-tested",
-      operatorResult: confirmation?.result ?? "not-observed",
-      visibleNotification: confirmation?.notification ?? "not-seen",
+      ...operatorConfirmation(confirmation),
     });
     this.active = null;
   }

@@ -112,11 +112,7 @@ internal sealed partial class CandidateTracker
         var placement = PlacementGeometry.Drag(
             drag.Before,
             terminal.After,
-            release.Point,
-            release.Monitor,
-            release.Work,
-            drag.At,
-            terminal.InForeground,
+            new(release.Point, release.Monitor, release.Work, drag.At, terminal.InForeground),
             Diagnostic
         );
         if (placement is null)

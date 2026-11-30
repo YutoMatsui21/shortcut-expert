@@ -11,16 +11,24 @@ import {
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withCleanup } from "./cleanup.mjs";
+import { issueSection } from "./github-issue-section.mjs";
+
+import {
+  summarizePullRequest,
+  validateHead,
+} from "./github-pull-request-summary.mjs";
+
+export { summarizePullRequest } from "./github-pull-request-summary.mjs";
+export { issueSection } from "./github-issue-section.mjs";
 
 function validateTarget(repo, number) {
-  if (
-    !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
-    !Number.isSafeInteger(number) ||
-    number < 1
-  )
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !positiveNumber(number))
     throw new Error(
       "Expected --repo=owner/name and a positive issue/PR number",
     );
+}
+function positiveNumber(number) {
+  return Number.isSafeInteger(number) && number >= 1;
 }
 function hash(body) {
   return createHash("sha256").update(body).digest("hex");
@@ -72,26 +80,14 @@ export function cacheIssue({
   const file = join(directory, `${number}.json`);
   if (existsSync(file) && !refresh) {
     const cached = readJson(file);
-    if (
-      cached.repo !== repo ||
-      cached.number !== number ||
-      cached.url !== `https://github.com/${repo}/issues/${number}` ||
-      typeof cached.updatedAt !== "string" ||
-      typeof cached.body !== "string" ||
-      cached.sha256 !== hash(cached.body)
-    )
+    if (!validIssueCache(cached, repo, number))
       throw new Error(
         "Issue cache is invalid; use --refresh to fetch a verified replacement",
       );
     return { ...cached, cached: true };
   }
   const issue = fetchJson(["api", `repos/${repo}/issues/${number}`]);
-  if (
-    issue.number !== number ||
-    issue.html_url !== `https://github.com/${repo}/issues/${number}` ||
-    typeof issue.body !== "string" ||
-    typeof issue.updated_at !== "string"
-  )
+  if (!validIssueResponse(issue, repo, number))
     throw new Error(
       "Issue response identity/body/revision is invalid; cache was not replaced",
     );
@@ -107,48 +103,28 @@ export function cacheIssue({
   return { ...cached, cached: false };
 }
 
-export function issueSection(body, title) {
-  const lines = body.split("\n");
-  let fence = null;
-  const headings = lines.flatMap((line, index) => {
-    const matchFence = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
-    const delimiter = matchFence?.[1],
-      suffix = matchFence?.[2];
-    if (fence) {
-      if (
-        delimiter &&
-        delimiter[0] === fence[0] &&
-        delimiter.length >= fence.length &&
-        /^[ \t\r]*$/.test(suffix)
-      )
-        fence = null;
-      return [];
-    }
-    if (delimiter && (delimiter[0] === "~" || !suffix.includes("`"))) {
-      fence = delimiter;
-      return [];
-    }
-    const match = /^ {0,3}(#{1,6})([ \t][^\r\n]*)?\r?$/.exec(line);
-    return match
-      ? [
-          {
-            index,
-            level: match[1].length,
-            title: (match[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim(),
-          },
-        ]
-      : [];
-  });
-  if (title === undefined)
-    return headings.map((h) => "#".repeat(h.level) + " " + h.title).join("\n");
-  const matches = headings.filter((h) => h.title === title);
-  if (matches.length !== 1)
-    throw new Error("Choose exactly one heading from the cached heading list");
-  const start = matches[0],
-    end =
-      headings.find((h) => h.index > start.index && h.level <= start.level)
-        ?.index ?? lines.length;
-  return lines.slice(start.index, end).join("\n");
+function issueUrl(repo, number) {
+  return `https://github.com/${repo}/issues/${number}`;
+}
+
+function validIssueCache(cached, repo, number) {
+  return (
+    cached.repo === repo &&
+    cached.number === number &&
+    cached.url === issueUrl(repo, number) &&
+    typeof cached.updatedAt === "string" &&
+    typeof cached.body === "string" &&
+    cached.sha256 === hash(cached.body)
+  );
+}
+
+function validIssueResponse(issue, repo, number) {
+  return (
+    issue.number === number &&
+    issue.html_url === issueUrl(repo, number) &&
+    typeof issue.body === "string" &&
+    typeof issue.updated_at === "string"
+  );
 }
 
 const prQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
@@ -161,83 +137,7 @@ const prQuery = `query($owner:String!,$name:String!,$number:Int!){repository(own
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved isOutdated comments(first:100){pageInfo{hasNextPage} nodes{path body author{login}}}}}
 }}}`;
 
-export function summarizePullRequest(pr, expectedHead) {
-  if (!/^[a-f0-9]{40}$/i.test(expectedHead))
-    throw new Error("Expected a full --head SHA");
-  if (!pr || pr.headRefOid !== expectedHead)
-    throw new Error("PR head changed; inspect the new head before checking it");
-  const contexts = pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts;
-  const checks = (contexts?.nodes ?? []).map((c) =>
-    c.__typename === "CheckRun"
-      ? { name: c.name, status: c.status, conclusion: c.conclusion }
-      : { name: c.context, status: c.state, conclusion: c.state },
-  );
-  const truncated =
-    !!contexts?.pageInfo.hasNextPage ||
-    !!pr.reviews.pageInfo.hasPreviousPage ||
-    !!pr.reviewThreads.pageInfo.hasNextPage ||
-    pr.reviewThreads.nodes.some(
-      (thread) => thread.comments.pageInfo.hasNextPage,
-    );
-  // This repository's Quality job is required even when unrelated bot checks finish first.
-  const requiredChecks = ["windows-quality"];
-  const requiredChecksPassed = requiredChecks.every((name) =>
-    checks.some(
-      (c) =>
-        c.name === name &&
-        (c.status === "SUCCESS" ||
-          (c.status === "COMPLETED" && c.conclusion === "SUCCESS")),
-    ),
-  );
-  return {
-    head: expectedHead,
-    state: pr.state,
-    mergeable: pr.mergeable,
-    checks,
-    truncated,
-    requiredChecks,
-    checksPassed:
-      !truncated &&
-      requiredChecksPassed &&
-      checks.every(
-        (c) =>
-          c.status === "SUCCESS" ||
-          (c.status === "COMPLETED" &&
-            ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)),
-      ),
-    reviews: pr.reviews.nodes.map((r) => ({
-      id: r.databaseId,
-      author: r.author?.login,
-      state: r.state,
-      head: r.commit?.oid,
-    })),
-    comments: pr.comments.nodes.map((c) => ({
-      id: c.databaseId,
-      author: c.author?.login,
-      createdAt: c.createdAt,
-    })),
-    feedbackRevision: hash(
-      JSON.stringify([pr.reviews, pr.comments, pr.reviewThreads]),
-    ),
-    earlierCommentsOmitted: pr.comments.pageInfo.hasPreviousPage,
-    unresolvedThreads: pr.reviewThreads.nodes.filter((t) => !t.isResolved)
-      .length,
-    reviewDecision:
-      "Inspect Codex feedback for this head; comment IDs and zero threads alone do not certify review completion.",
-  };
-}
-
-export function pullRequestStatus({
-  root,
-  repo,
-  number,
-  head,
-  details = false,
-  fetchJson = githubJson,
-}) {
-  validateTarget(repo, number);
-  if (!/^[a-f0-9]{40}$/i.test(head))
-    throw new Error("Expected a full --head SHA");
+function fetchPullRequest(repo, number, fetchJson) {
   const [owner, name] = repo.split("/");
   const data = fetchJson([
     "api",
@@ -253,27 +153,55 @@ export function pullRequestStatus({
   ]);
   if (data.errors?.length)
     throw new Error("GitHub GraphQL response has errors; no status accepted");
-  const pr = data.data?.repository?.pullRequest;
-  const summary = summarizePullRequest(pr, head);
+  return data.data?.repository?.pullRequest;
+}
+
+function cachePullRequestStatus(root, repo, number, summary) {
   const directory = join(root, ".tools/pr-status", repo.replace("/", "--"));
   mkdirSync(directory, { recursive: true });
   const file = join(directory, `${number}.json`);
   const digest = hash(JSON.stringify(summary));
   const previous = existsSync(file) ? readJson(file) : null;
   const changed = previous?.digest !== digest;
-  writeJson(file, { digest, head });
+  writeJson(file, { digest, head: summary.head });
+  return changed;
+}
+
+function compactStatus(summary) {
+  const {
+    head,
+    checksPassed,
+    requiredChecks,
+    unresolvedThreads,
+    truncated,
+    earlierCommentsOmitted,
+  } = summary;
+  return {
+    head,
+    checksPassed,
+    requiredChecks,
+    unresolvedThreads,
+    truncated,
+    earlierCommentsOmitted,
+  };
+}
+
+export function pullRequestStatus({
+  root,
+  repo,
+  number,
+  head,
+  details = false,
+  fetchJson = githubJson,
+}) {
+  validateTarget(repo, number);
+  validateHead(head);
+  const pr = fetchPullRequest(repo, number, fetchJson);
+  const summary = summarizePullRequest(pr, head);
+  const changed = cachePullRequestStatus(root, repo, number, summary);
   return {
     changed,
-    ...(changed || details
-      ? summary
-      : {
-          head,
-          checksPassed: summary.checksPassed,
-          requiredChecks: summary.requiredChecks,
-          unresolvedThreads: summary.unresolvedThreads,
-          truncated: summary.truncated,
-          earlierCommentsOmitted: summary.earlierCommentsOmitted,
-        }),
+    ...(changed || details ? summary : compactStatus(summary)),
     ...(details
       ? {
           feedback: {
@@ -286,8 +214,7 @@ export function pullRequestStatus({
   };
 }
 
-export function main(args) {
-  const [command, rawNumber, ...options] = args;
+function readOptions(options) {
   const values = {};
   for (const option of options) {
     const match = /^--(repo|head|section)=(.+)$/.exec(option);
@@ -298,6 +225,39 @@ export function main(args) {
       throw new Error("Unknown or repeated option");
     values[key] = match ? match[2] : true;
   }
+  return values;
+}
+
+function printIssue(root, repo, number, values) {
+  if (values.head || values.details)
+    throw new Error("Issue options: --repo, --refresh, --section");
+  const { body, ...metadata } = cacheIssue({
+    root,
+    repo,
+    number,
+    refresh: values.refresh,
+  });
+  console.log(JSON.stringify(metadata));
+  console.log(issueSection(body, values.section));
+}
+
+function printPullRequestStatus(root, repo, number, values) {
+  if (values.section || values.refresh)
+    throw new Error("PR options: --repo, --head, --details");
+  const result = pullRequestStatus({
+    root,
+    repo,
+    number,
+    head: values.head,
+    details: values.details,
+  });
+  console.log(JSON.stringify(result));
+  if (result.truncated) process.exitCode = 1;
+}
+
+export function main(args) {
+  const [command, rawNumber, ...options] = args;
+  const values = readOptions(options);
   if (
     !["issue", "pr-status"].includes(command) ||
     !/^\d+$/.test(rawNumber ?? "")
@@ -306,26 +266,8 @@ export function main(args) {
   const number = Number(rawNumber),
     repo = values.repo ?? "";
   const root = resolve(".");
-  if (command === "issue") {
-    if (values.head || values.details)
-      throw new Error("Issue options: --repo, --refresh, --section");
-    const issue = cacheIssue({ root, repo, number, refresh: values.refresh });
-    const { body, ...metadata } = issue;
-    console.log(JSON.stringify(metadata));
-    console.log(issueSection(body, values.section));
-  } else {
-    if (values.section || values.refresh)
-      throw new Error("PR options: --repo, --head, --details");
-    const result = pullRequestStatus({
-      root,
-      repo,
-      number,
-      head: values.head,
-      details: values.details,
-    });
-    console.log(JSON.stringify(result));
-    if (result.truncated) process.exitCode = 1;
-  }
+  if (command === "issue") printIssue(root, repo, number, values);
+  else printPullRequestStatus(root, repo, number, values);
 }
 if (
   process.argv[1] &&

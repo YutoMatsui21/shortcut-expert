@@ -32,19 +32,19 @@ internal static class WindowCloseTests
     private static WindowClosePolicy Begin(bool mouse, uint tick = 100)
     {
         var policy = new WindowClosePolicy();
-        policy.Neutral(true);
+        policy.Neutral();
         if (mouse)
-            policy.Mouse(WM_LBUTTONDOWN, a, true, true, false, false, tick, 100);
+            policy.Mouse(new(WM_LBUTTONDOWN, new(a, true, true), new(tick, 100)));
         else
         {
-            policy.Key(VK_LMENU, true, false, a, tick - 1, 99);
-            policy.Key(VK_F4, true, false, a, tick, 100);
+            policy.Key(new(VK_LMENU, a, new(tick - 1, 99)) { Down = true, Injected = false });
+            policy.Key(new(VK_F4, a, new(tick, 100)) { Down = true, Injected = false });
         }
         return policy;
     }
 
     private static void Release(WindowClosePolicy policy) =>
-        policy.Mouse(WM_LBUTTONUP, a, true, true, false, false, 150, 150);
+        policy.Mouse(new(WM_LBUTTONUP, new(a, true, true), new(150, 150)));
 
     private static void CheckCompletion(List<object> samples, List<string> passed)
     {
@@ -57,9 +57,9 @@ internal static class WindowCloseTests
             Check(
                 passed,
                 "other window destroy cannot complete " + mouse,
-                p.Destroy(12, 8, 200, false, 200) is null && p.Target == a
+                p.Destroy(new(12, 8, false, new(200, 200))) is null && p.Target == a
             );
-            var result = p.Destroy(11, 8, 200, false, 200);
+            var result = p.Destroy(new(11, 8, false, new(200, 200)));
             Check(
                 passed,
                 "same target destroyed " + mouse,
@@ -67,7 +67,11 @@ internal static class WindowCloseTests
                     && result.Origin == (mouse ? "mouse" : "key")
                     && result.Monitor == a.Monitor
             );
-            Check(passed, "duplicate destroy " + mouse, p.Destroy(11, 8, 201, false, 201) is null);
+            Check(
+                passed,
+                "duplicate destroy " + mouse,
+                p.Destroy(new(11, 8, false, new(201, 201))) is null
+            );
             RecordCloseCandidate(samples, passed, mouse, result);
         }
     }
@@ -141,13 +145,17 @@ internal static class WindowCloseTests
                 passed,
                 reason,
                 p.Destroy(
-                    11,
-                    reason == "thread" ? 9u : 8u,
-                    reason == "stale-tick" ? 99u
-                        : reason == "future-tick" ? 1101u
-                        : 200u,
-                    false,
-                    reason == "negative-age" ? 99 : 200
+                    new(
+                        11,
+                        reason == "thread" ? 9u : 8u,
+                        false,
+                        new(
+                            reason == "stale-tick" ? 99u
+                                : reason == "future-tick" ? 1101u
+                                : 200u,
+                            reason == "negative-age" ? 99 : 200
+                        )
+                    )
                 )
                     is null
             );
@@ -161,7 +169,7 @@ internal static class WindowCloseTests
         if (reason is "restart" or "program")
         {
             p = new();
-            p.Neutral(true);
+            p.Neutral();
             return;
         }
         ApplyMouseInterruption(reason, p);
@@ -175,16 +183,16 @@ internal static class WindowCloseTests
                 p.Cancel();
                 break;
             case "identity-change":
-                p.Poll(false, 180);
+                p.Poll(new(true, false, 180));
                 break;
             case "timeout":
-                p.Poll(true, 1101);
+                p.Poll(new(true, true, 1101));
                 break;
             case "mixed-key":
-                p.Key(0x41, true, false, a, 160, 160);
+                p.Key(new(0x41, a, new(160, 160)) { Down = true, Injected = false });
                 break;
             case "injected":
-                p.Key(VK_F4, true, true, a, 160, 160);
+                p.Key(new(VK_F4, a, new(160, 160)) { Down = true, Injected = true });
                 break;
             default:
                 ApplyReleaseConflict(reason, p);
@@ -197,16 +205,28 @@ internal static class WindowCloseTests
         switch (reason)
         {
             case "release-outside":
-                p.Mouse(WM_LBUTTONUP, a, false, true, false, false, 160, 160);
+                p.Mouse(new(WM_LBUTTONUP, new(a, false, true), new(160, 160)));
                 break;
             case "release-other":
-                p.Mouse(WM_LBUTTONUP, b, true, true, false, false, 160, 160);
+                p.Mouse(new(WM_LBUTTONUP, new(b, true, true), new(160, 160)));
                 break;
             case "release-modifier":
-                p.Mouse(WM_LBUTTONUP, a, true, true, false, true, 160, 160);
+                p.Mouse(
+                    new(WM_LBUTTONUP, new(a, true, true), new(160, 160))
+                    {
+                        Injected = false,
+                        Modifiers = true,
+                    }
+                );
                 break;
             case "release-injected":
-                p.Mouse(WM_LBUTTONUP, a, true, true, true, false, 160, 160);
+                p.Mouse(
+                    new(WM_LBUTTONUP, new(a, true, true), new(160, 160))
+                    {
+                        Injected = true,
+                        Modifiers = false,
+                    }
+                );
                 break;
         }
     }
@@ -221,11 +241,12 @@ internal static class WindowCloseTests
                 passed,
                 "Alt+F4 " + reason,
                 p.Destroy(
-                    11,
-                    8,
-                    reason == "repeat" ? 1150u : 200u,
-                    false,
-                    reason == "repeat" ? 1150 : 200
+                    new(
+                        11,
+                        8,
+                        false,
+                        new(reason == "repeat" ? 1150u : 200u, reason == "repeat" ? 1150 : 200)
+                    )
                 )
                     is null
             );
@@ -235,25 +256,29 @@ internal static class WindowCloseTests
     private static void ApplyKeyCancellation(string reason, WindowClosePolicy p)
     {
         if (reason == "repeat")
-            p.Key(VK_F4, true, false, a, 1090, 1090);
+            p.Key(new(VK_F4, a, new(1090, 1090)) { Down = true, Injected = false });
         if (reason == "ctrl")
-            p.Key(VK_CONTROL, true, false, a, 160, 160);
+            p.Key(new(VK_CONTROL, a, new(160, 160)) { Down = true, Injected = false });
         if (reason == "shift")
-            p.Key(VK_SHIFT, true, false, a, 160, 160);
+            p.Key(new(VK_SHIFT, a, new(160, 160)) { Down = true, Injected = false });
         if (reason == "injected")
-            p.Key(VK_F4, true, true, a, 160, 160);
+            p.Key(new(VK_F4, a, new(160, 160)) { Down = true, Injected = true });
     }
 
     private static void CheckTimingAndDeparture(List<string> passed)
     {
         var wrapped = Begin(false, uint.MaxValue - 10);
-        Check(passed, "native tick wrap", wrapped.Destroy(11, 8, 5, false, 120) is not null);
+        Check(
+            passed,
+            "native tick wrap",
+            wrapped.Destroy(new(11, 8, false, new(5, 120))) is not null
+        );
         var departure = Begin(false);
         departure.Foreground(12, false, true);
         Check(
             passed,
             "close activates B while A exists before destroy",
-            departure.Destroy(11, 8, 200, false, 200) is not null
+            departure.Destroy(new(11, 8, false, new(200, 200))) is not null
         );
     }
 
@@ -271,7 +296,7 @@ internal static class WindowCloseTests
             Check(
                 passed,
                 mode + " cancellation is latched before destroy",
-                p.Destroy(11, 8, 200, false, 200) is null
+                p.Destroy(new(11, 8, false, new(200, 200))) is null
             );
         }
     }
@@ -284,42 +309,42 @@ internal static class WindowCloseTests
             if (mouse)
                 Release(p);
             p.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
-            p.Poll(true, 170); // Same hidden HWND/process/thread, before DESTROY.
+            p.Poll(new(true, true, 170)); // Same hidden HWND/process/thread, before DESTROY.
             p.Foreground(12, false, true);
             Check(
                 passed,
                 "observed normal close hide-before-destroy " + mouse,
-                p.Destroy(11, 8, 180, false, 180) is not null
+                p.Destroy(new(11, 8, false, new(180, 180))) is not null
             );
         }
         var hideOnly = Begin(false);
         hideOnly.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
-        hideOnly.Poll(true, 180);
+        hideOnly.Poll(new(true, true, 180));
         Check(
             passed,
             "hide-only cannot complete without DESTROY",
-            hideOnly.ConfirmGone(false, false, 190) is null
+            hideOnly.ConfirmGone(new(false, false, 190)) is null
         );
-        hideOnly.Poll(true, 1101);
+        hideOnly.Poll(new(true, true, 1101));
         Check(
             passed,
             "hide-only expires and cannot revive",
-            hideOnly.Destroy(11, 8, 200, false, 1102) is null
+            hideOnly.Destroy(new(11, 8, false, new(200, 1102))) is null
         );
         var oldHide = Begin(false);
         oldHide.Lifecycle(EVENT_OBJECT_HIDE, 11, 99);
         Check(
             passed,
             "stale hide cannot cancel new input",
-            oldHide.Destroy(11, 8, 200, false, 200) is not null
+            oldHide.Destroy(new(11, 8, false, new(200, 200))) is not null
         );
         var released = Begin(false);
-        released.Key(VK_F4, false, false, a, 110, 110);
-        released.Key(VK_LMENU, false, false, a, 120, 120);
+        released.Key(new(VK_F4, a, new(110, 110)) { Down = false, Injected = false });
+        released.Key(new(VK_LMENU, a, new(120, 120)) { Down = false, Injected = false });
         Check(
             passed,
             "ordinary key releases preserve result",
-            released.Destroy(11, 8, 200, false, 200) is not null
+            released.Destroy(new(11, 8, false, new(200, 200))) is not null
         );
     }
 
@@ -335,22 +360,22 @@ internal static class WindowCloseTests
             Check(
                 passed,
                 "DESTROY while HWND still exists waits " + mouse,
-                p.Destroy(11, 8, 180, true, 180) is null && p.Target == a
+                p.Destroy(new(11, 8, true, new(180, 180))) is null && p.Target == a
             );
             Check(
                 passed,
                 "surviving HWND is not a close " + mouse,
-                p.ConfirmGone(true, true, 190) is null
+                p.ConfirmGone(new(true, true, 190)) is null
             );
             Check(
                 passed,
                 "observed DESTROY plus eventual HWND disappearance " + mouse,
-                p.ConfirmGone(false, false, 200) is not null
+                p.ConfirmGone(new(false, false, 200)) is not null
             );
             Check(
                 passed,
                 "confirmation emits once " + mouse,
-                p.ConfirmGone(false, false, 210) is null
+                p.ConfirmGone(new(false, false, 210)) is null
             );
         }
     }
@@ -361,7 +386,7 @@ internal static class WindowCloseTests
         {
             var p = Begin(false);
             if (mode != "no-destroy")
-                p.Destroy(11, 8, 180, true, 180);
+                p.Destroy(new(11, 8, true, new(180, 180)));
             if (mode == "create")
                 p.Lifecycle(EVENT_OBJECT_CREATE, 11, 190);
             if (mode == "stop")
@@ -369,13 +394,13 @@ internal static class WindowCloseTests
             Check(
                 passed,
                 "deferred confirmation rejects " + mode,
-                p.ConfirmGone(mode == "reuse", false, mode == "timeout" ? 1101 : 200) is null
+                p.ConfirmGone(new(mode == "reuse", false, mode == "timeout" ? 1101 : 200)) is null
             );
             if (mode == "reuse")
                 Check(
                     passed,
                     "reuse cancellation is latched",
-                    p.ConfirmGone(false, false, 210) is null
+                    p.ConfirmGone(new(false, false, 210)) is null
                 );
         }
     }
@@ -447,13 +472,13 @@ internal static class WindowCloseTests
                     button == proof
                 );
                 var policy = new WindowClosePolicy();
-                policy.Neutral(true);
-                policy.Mouse(WM_LBUTTONDOWN, a, button, true, false, false, 100, 100);
-                policy.Mouse(WM_LBUTTONUP, a, button, true, false, false, 150, 150);
+                policy.Neutral();
+                policy.Mouse(new(WM_LBUTTONDOWN, new(a, button, true), new(100, 100)));
+                policy.Mouse(new(WM_LBUTTONUP, new(a, button, true), new(150, 150)));
                 Check(
                     passed,
                     "custom close still requires same-target destroy " + missingGeometry + proof,
-                    (policy.Destroy(11, 8, 200, false, 200) is not null) == proof
+                    (policy.Destroy(new(11, 8, false, new(200, 200))) is not null) == proof
                 );
             }
         }

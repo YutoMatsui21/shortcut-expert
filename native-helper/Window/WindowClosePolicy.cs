@@ -49,19 +49,24 @@ internal sealed class WindowClosePolicy
     private readonly HashSet<uint> held = new();
     private bool ready,
         released,
-        mouse,
         destroying;
+    private CloseRoute route;
     private CloseWindow? target;
-    private uint inputTick;
-    private long started;
+    private Timestamp started;
     internal CloseWindow? Target => target;
     internal bool Ready => ready;
     internal bool DestroyPending => destroying;
     internal long? ReleasedAt { get; private set; }
 
-    internal void Neutral(bool neutral)
+    private enum CloseRoute
     {
-        if (neutral && target is null)
+        Key,
+        Mouse,
+    }
+
+    internal void Neutral()
+    {
+        if (target is null)
         {
             ready = true;
             held.Clear();
@@ -76,106 +81,141 @@ internal sealed class WindowClosePolicy
         ReleasedAt = null;
     }
 
-    private void Begin(CloseWindow window, bool isMouse, uint tick, long at)
+    private void Begin(CloseWindow window, CloseRoute source, Timestamp time)
     {
         target = window;
-        mouse = isMouse;
-        released = !isMouse;
-        ReleasedAt = isMouse ? null : at;
-        inputTick = tick;
-        started = at;
+        route = source;
+        released = source == CloseRoute.Key;
+        ReleasedAt = released ? time.At : null;
+        started = time;
     }
 
-    internal void Key(
-        uint key,
-        bool down,
-        bool injected,
-        CloseWindow? foreground,
-        uint tick,
-        long at
-    )
+    internal readonly record struct Timestamp(uint Tick, long At);
+
+    internal readonly record struct KeyInput(uint Key, CloseWindow? Foreground, Timestamp Time)
     {
-        bool repeat = down && !held.Add(key);
-        if (!down)
-            held.Remove(key);
-        if (!ready || injected)
+        internal bool Down { get; init; }
+        internal bool Injected { get; init; }
+        internal bool Repeat { get; init; }
+        internal bool IsAlt => Key is VK_MENU or VK_LMENU or VK_RMENU;
+        internal bool IsF4 => Key == VK_F4;
+    }
+
+    internal readonly record struct ClickTarget(CloseWindow? Window, bool Button, bool Foreground)
+    {
+        internal bool OnCloseButton => Window is not null && Button && Foreground;
+    }
+
+    internal readonly record struct MouseInput(nint Message, ClickTarget Hit, Timestamp Time)
+    {
+        internal bool Injected { get; init; }
+        internal bool Modifiers { get; init; }
+        internal bool IsPhysicalMove => Message == 0x200 && !Injected;
+    }
+
+    internal readonly record struct DestroyEvent(
+        nint Window,
+        uint Thread,
+        bool WindowExists,
+        Timestamp Time
+    );
+
+    internal readonly record struct Presence(bool Exists, bool SameIdentity, long At)
+    {
+        internal bool Replaced => Exists && !SameIdentity;
+    }
+
+    internal void Key(KeyInput input)
+    {
+        input = TrackKey(input);
+        if (!AcceptsKey(input))
         {
             Cancel();
             return;
         }
-        bool alt = key is VK_MENU or VK_LMENU or VK_RMENU;
-        if (!down && !mouse && target is not null && (alt || key == VK_F4))
+        if (ContinuesKeyInput(input))
             return;
-        if (repeat && key == VK_F4 && target is not null && !mouse)
-            return;
-        if (alt && down && target is null && held.Count == 1)
-            return;
-        if (
-            key == VK_F4
-            && down
-            && !repeat
-            && target is null
-            && foreground is not null
-            && held.Count == 2
-            && held.Any(k => k is VK_MENU or VK_LMENU or VK_RMENU)
-        )
-        {
-            Begin(foreground, false, tick, at);
-            return;
-        }
-        Cancel();
+        if (CanStartKey(input))
+            Begin(input.Foreground!, CloseRoute.Key, input.Time);
+        else
+            Cancel();
     }
 
-    internal void Mouse(
-        nint message,
-        CloseWindow? hit,
-        bool closeButton,
-        bool foreground,
-        bool injected,
-        bool modifiers,
-        uint tick,
-        long at
-    )
+    private KeyInput TrackKey(KeyInput input)
     {
-        if (message == 0x200 && !injected)
+        if (input.Down)
+            return input with { Repeat = !held.Add(input.Key) };
+        held.Remove(input.Key);
+        return input with { Repeat = false };
+    }
+
+    private bool AcceptsKey(KeyInput input) => ready && !input.Injected;
+
+    private bool ContinuesKeyInput(KeyInput input) =>
+        (target is not null && route == CloseRoute.Key)
+            ? PreservesPendingChord(input)
+            : StartsAltChord(input);
+
+    private static bool PreservesPendingChord(KeyInput input)
+    {
+        if (!input.Down)
+            return input.IsAlt || input.IsF4;
+        return input.Repeat && input.IsF4;
+    }
+
+    private bool StartsAltChord(KeyInput input) =>
+        target is null && input is { IsAlt: true, Down: true } && held.Count == 1;
+
+    private bool CanStartKey(KeyInput input) =>
+        input is { IsF4: true, Down: true, Foreground: not null, Repeat: false }
+        && target is null
+        && HasAltF4Chord();
+
+    private bool HasAltF4Chord() =>
+        held.Count == 2 && held.Any(key => key is VK_MENU or VK_LMENU or VK_RMENU);
+
+    internal void Mouse(MouseInput input)
+    {
+        if (input.IsPhysicalMove)
             return;
-        if (!ready || injected || modifiers || held.Count != 0)
+        if (!AcceptsMouse(input))
         {
             Cancel();
             return;
         }
-        if (
-            message == WM_LBUTTONDOWN
-            && target is null
-            && hit is not null
-            && closeButton
-            && foreground
-        )
-        {
-            Begin(hit, true, tick, at);
-            return;
-        }
-        if (
-            message == WM_LBUTTONUP
-            && target is not null
-            && mouse
-            && !released
-            && hit == target
-            && closeButton
-            && foreground
-            && at - started is >= 0 and <= 1000
-        )
+        if (CanStartMouse(input))
+            Begin(input.Hit.Window!, CloseRoute.Mouse, input.Time);
+        else if (CanReleaseMouse(input))
         {
             released = true;
-            ReleasedAt = at;
-            return;
+            ReleasedAt = input.Time.At;
         }
-        Cancel();
+        else
+            Cancel();
     }
 
-    internal void Poll(bool identityUnchanged, long at)
+    private bool AcceptsMouse(MouseInput input) =>
+        ready && input is { Injected: false, Modifiers: false } && held.Count == 0;
+
+    private bool CanStartMouse(MouseInput input) =>
+        target is null && input is { Message: WM_LBUTTONDOWN, Hit.OnCloseButton: true };
+
+    private bool CanReleaseMouse(MouseInput input) =>
+        IsAwaitingMouseRelease
+        && input is { Message: WM_LBUTTONUP, Hit.OnCloseButton: true }
+        && input.Hit.Window == target
+        && InTime(input.Time.At);
+
+    private bool IsAwaitingMouseRelease =>
+        target is not null && route == CloseRoute.Mouse && !released;
+
+    private bool InTime(long at) => at - started.At is >= 0 and <= 1000;
+
+    internal void Poll(Presence presence)
     {
-        if (target is not null && (!identityUnchanged || at - started is < 0 or > 1000))
+        if (target is null)
+            return;
+        if (presence.Replaced || !InTime(presence.At))
             Cancel();
     }
 
@@ -183,70 +223,77 @@ internal sealed class WindowClosePolicy
     {
         // A normal close can activate B before A's DESTROY. Only a verified modal/disabled
         // target cancels here; independent input, hide, identity change and deadline still cancel.
-        if (target is not null && window != target.Handle && (ownedDialog || !targetEnabled))
+        if (target is null || window == target.Handle)
+            return;
+        if (ownedDialog || !targetEnabled)
             Cancel();
     }
 
     internal void Lifecycle(uint kind, nint window, uint tick)
     {
-        if (target is null || target.Handle != window || unchecked((int)(tick - inputTick)) < 0)
+        if (target?.Handle != window)
             return;
         // HIDE also precedes a normal close in observed Windows callbacks. It cannot
         // prove either cancellation or closure. Hide-only expires without any completion.
-        if (kind == EVENT_OBJECT_CREATE)
+        if (kind == EVENT_OBJECT_CREATE && unchecked((int)(tick - started.Tick)) >= 0)
             Cancel();
     }
 
-    internal CloseCompletion? Destroy(
-        nint window,
-        uint thread,
-        uint tick,
-        bool windowExists,
-        long at,
-        Action<CloseReason>? diagnostic = null
-    )
+    private bool ValidDestroyTick(DestroyEvent notice) =>
+        unchecked((int)(notice.Time.Tick - started.Tick)) is >= 0 and <= 1000;
+
+    internal CloseCompletion? Destroy(DestroyEvent notice, Action<CloseReason>? diagnostic = null)
     {
-        if (target is null || target.Handle != window)
+        if (target?.Handle != notice.Window)
             return null;
-        diagnostic?.Invoke(CloseReason.DestroyTarget);
-        if (windowExists)
-            diagnostic?.Invoke(CloseReason.DestroyAlive);
-        if (thread != target.Thread)
-            diagnostic?.Invoke(CloseReason.DestroyThread);
-        if (unchecked((int)(tick - inputTick)) < 0 || unchecked((uint)(tick - inputTick)) > 1000)
-            diagnostic?.Invoke(CloseReason.DestroyTick);
-        if (at - started is < 0 or > 1000)
-            diagnostic?.Invoke(CloseReason.DestroyAge);
-        if (!released)
-            diagnostic?.Invoke(CloseReason.DestroyUnreleased);
-        bool confirmed =
-            released
-            && thread == target.Thread
-            && unchecked((int)(tick - inputTick)) >= 0
-            && unchecked((uint)(tick - inputTick)) <= 1000
-            && at - started is >= 0 and <= 1000;
-        if (!confirmed)
+        ReportDestroy(notice, diagnostic);
+        if (!ConfirmedDestroy(notice))
         {
             Cancel();
             return null;
         }
         destroying = true;
-        return ConfirmGone(windowExists, true, at);
+        return ConfirmGone(new(notice.WindowExists, true, notice.Time.At));
     }
 
-    internal CloseCompletion? ConfirmGone(bool windowExists, bool sameIdentity, long at)
+    private bool ConfirmedDestroy(DestroyEvent notice) =>
+        released
+        && notice.Thread == target!.Thread
+        && ValidDestroyTick(notice)
+        && InTime(notice.Time.At);
+
+    private void ReportDestroy(DestroyEvent notice, Action<CloseReason>? diagnostic)
+    {
+        diagnostic?.Invoke(CloseReason.DestroyTarget);
+        if (notice.WindowExists)
+            diagnostic?.Invoke(CloseReason.DestroyAlive);
+        if (notice.Thread != target!.Thread)
+            diagnostic?.Invoke(CloseReason.DestroyThread);
+        if (!ValidDestroyTick(notice))
+            diagnostic?.Invoke(CloseReason.DestroyTick);
+        if (!InTime(notice.Time.At))
+            diagnostic?.Invoke(CloseReason.DestroyAge);
+        if (!released)
+            diagnostic?.Invoke(CloseReason.DestroyUnreleased);
+    }
+
+    internal CloseCompletion? ConfirmGone(Presence presence)
     {
         if (target is null || !destroying)
             return null;
-        if (at - started is < 0 or > 1000 || windowExists && !sameIdentity)
+        if (!InTime(presence.At) || presence.Replaced)
         {
             Cancel();
             return null;
         }
-        if (windowExists)
+        if (presence.Exists)
             return null;
         var before = target;
         Cancel();
-        return new(mouse ? "mouse" : "key", at - started, before.Monitor);
+        return new(
+            route == CloseRoute.Mouse ? "mouse" : "key",
+            presence.At - started.At,
+            before.Monitor
+        );
     }
 }
