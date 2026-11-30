@@ -166,15 +166,18 @@ internal sealed class WindowCloseObserver(
         bool button = hit is not null && CloseButton(hit, input.Point, diagnostic);
         if (button)
             diagnostic?.Invoke(CloseReason.CloseRectangle);
+        var target = new WindowClosePolicy.ClickTarget(
+            hit,
+            button,
+            GetForegroundWindow() == window
+        );
+        bool injected = MouseInjected(input);
+        bool modifiers = ModifiersHeld();
         policy.Mouse(
-            new(
-                input.Message,
-                new(hit, button, GetForegroundWindow() == window),
-                new(input.InputTime, now())
-            )
+            new(input.Message, target, new(input.InputTime, now()))
             {
-                Injected = MouseInjected(input),
-                Modifiers = ModifiersHeld(),
+                Injected = injected,
+                Modifiers = modifiers,
             }
         );
         ReportMouseResult(input, previous);
