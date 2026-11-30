@@ -157,11 +157,7 @@ internal static class IndependentDetection
                 ? PlacementGeometry.Drag(
                     g.Before,
                     g.After,
-                    g.Release,
-                    g.ReleaseMonitor,
-                    g.ReleaseWork,
-                    g.StartAge,
-                    true
+                    new(g.Release, g.ReleaseMonitor, g.ReleaseWork, g.StartAge, true)
                 )
                 : null;
         return p is not null && !p.shape.EndsWith("-half") ? new(g.Id, "W07") : null;
@@ -225,11 +221,7 @@ internal static class IndependentDetection
                     PlacementGeometry.Drag(
                         g.Before,
                         g.After,
-                        g.Release,
-                        g.ReleaseMonitor,
-                        g.ReleaseWork,
-                        g.StartAge,
-                        true
+                        new(g.Release, g.ReleaseMonitor, g.ReleaseWork, g.StartAge, true)
                     )!
                 )
             );

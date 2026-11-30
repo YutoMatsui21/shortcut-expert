@@ -90,6 +90,7 @@
       Link="InactiveCaptionPolicy.cs"
     />
     <Compile Include="../../../native-helper/Window/PlacementPolicy.cs" Link="PlacementPolicy.cs" />
+    <Compile Include="../../../native-helper/Window/KeyGestureSeries.cs" Link="KeyGestureSeries.cs" />
     <Compile Include="../../../native-helper/Platform/NativeMethods.cs" Link="NativeMethods.cs" />
     <Compile
       Include="../../../native-helper/Platform/DisplayTopology.cs"

@@ -168,8 +168,9 @@ internal sealed partial class CandidateTracker
 
     internal void KeyReleased(uint key, long? now = null)
     {
-        ReleaseReductionKey(new(key, now));
-        Placement.Released(key, now);
+        var release = new KeySequenceRelease(key, now);
+        ReleaseReductionKey(release);
+        Placement.Released(release);
         if (!Placement.WinHeld && gestures.Current?.Source == "key")
             gestures.AwaitResult(gestures.Current, now);
         injectedWin.Remove(key);
@@ -504,16 +505,7 @@ internal sealed partial class CandidateTracker
 
     private void TrackModifier(KeyPressEvent input, KeySequenceInput keyPress)
     {
-        Placement.Key(
-            input.Target,
-            input.Before,
-            input.Key,
-            input.Win,
-            input.Modified,
-            input.At,
-            input.Flags,
-            NextTransaction
-        );
+        Placement.Key(input, input.Modified, NextTransaction);
         BaselineModifier(input.Key, keyPress.Injected);
         if (gestures.Pending is { } pending)
             gestures.Pending = pending with { Conflicted = true };
@@ -537,18 +529,7 @@ internal sealed partial class CandidateTracker
             Placement.Cancel();
             return false;
         }
-        if (
-            !Placement.Key(
-                input.Target,
-                input.Before,
-                input.Key,
-                input.Win,
-                conflict,
-                input.At,
-                input.Flags,
-                NextTransaction
-            )
-        )
+        if (!Placement.Key(input, conflict, NextTransaction))
             return false;
         gestures.Pending = null;
         ClearBaselineReduction();

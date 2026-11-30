@@ -41,11 +41,13 @@ namespace ShortcutExpert.Detection
                 .Drag(
                     facts.Before,
                     facts.After,
-                    facts.ReleasePoint,
-                    facts.ReleaseMonitor,
-                    facts.ReleaseWork,
-                    facts.StartAge,
-                    true
+                    new(
+                        facts.ReleasePoint,
+                        facts.ReleaseMonitor,
+                        facts.ReleaseWork,
+                        facts.StartAge,
+                        true
+                    )
                 )
                 ?.shape;
         }

@@ -843,7 +843,7 @@ internal sealed class Observer : IDisposable
         );
     }
 
-    private readonly record struct WindowEvent(
+    internal readonly record struct WindowEvent(
         uint Kind,
         nint Window,
         (int Id, int Child) Object,
@@ -860,11 +860,11 @@ internal sealed class Observer : IDisposable
             return;
         try
         {
-            var (kind, window, obj, source) = notification;
+            var (_, window, _, source) = notification;
             var time = source.Time;
             var foreground = ObserveForeground(notification);
             UpdateCaptionFromEvent(notification);
-            closing.Event(kind, window, obj.Id, obj.Child, source.Thread, time);
+            closing.Event(notification);
             if (foreground is not null)
             {
                 router.Dispatch(foreground);

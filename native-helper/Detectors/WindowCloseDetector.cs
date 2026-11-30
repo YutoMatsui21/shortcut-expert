@@ -41,7 +41,11 @@ internal sealed class WindowCloseDetector(
         gestures.Reset(generation);
     }
 
-    internal void Neutral(bool neutral) => policy.Neutral(neutral);
+    internal void Neutral(bool neutral)
+    {
+        if (neutral)
+            policy.Neutral();
+    }
 
     internal void Mouse(
         nint message,
@@ -58,7 +62,13 @@ internal sealed class WindowCloseDetector(
             return;
         if (input is null && message != 0x200)
             gestures.Reset(generation);
-        policy.Mouse(message, hit, button, foreground, injected, modifiers, tick, at);
+        policy.Mouse(
+            new(message, new(hit, button, foreground), new(tick, at))
+            {
+                Injected = injected,
+                Modifiers = modifiers,
+            }
+        );
         Synchronize("mouse", at);
     }
 
@@ -75,7 +85,7 @@ internal sealed class WindowCloseDetector(
             return;
         if (input is null && down)
             gestures.Reset(generation);
-        policy.Key(key, down, injected, foreground, tick, at);
+        policy.Key(new(key, foreground, new(tick, at)) { Down = down, Injected = injected });
         Synchronize("key", at);
     }
 
@@ -157,7 +167,7 @@ internal sealed class WindowCloseDetector(
         Action<CloseReason>? diagnostic = null
     )
     {
-        Complete(policy.Destroy(window, thread, tick, exists, at, diagnostic), at);
+        Complete(policy.Destroy(new(window, thread, exists, new(tick, at)), diagnostic), at);
     }
 
     internal void Poll(bool exists, bool sameIdentity, long at)
@@ -171,7 +181,7 @@ internal sealed class WindowCloseDetector(
     private void ConfirmDisappearance(bool exists, bool sameIdentity, long at)
     {
         var before = input;
-        var completed = policy.ConfirmGone(exists, sameIdentity, at);
+        var completed = policy.ConfirmGone(new(exists, sameIdentity, at));
         Complete(completed, at);
         if (before is not null && policy.Target is null && completed is null)
             diagnostic?.Invoke(CloseReason.PollCancel);
@@ -179,7 +189,7 @@ internal sealed class WindowCloseDetector(
 
     private void CheckIdentityAndDeadline(bool exists, bool sameIdentity, long at)
     {
-        policy.Poll(!exists || sameIdentity, at);
+        policy.Poll(new(exists, sameIdentity, at));
         if (policy.Target is not null || input is null)
             return;
         diagnostic?.Invoke(CloseReason.PollCancel);

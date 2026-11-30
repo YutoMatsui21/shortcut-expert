@@ -184,11 +184,7 @@ internal static partial class Program
             PlacementGeometry.Drag(
                 states.Before,
                 states.After,
-                At(distance),
-                States.Before.Monitor!,
-                States.Before.Work!,
-                age,
-                matched
+                new(At(distance), States.Before.Monitor!, States.Before.Work!, age, matched)
             );
     }
 
@@ -339,16 +335,16 @@ internal static partial class Program
             after = after with { Frame = after.Frame! with { x = after.Frame!.x + 3 } };
         long age = scenario.Age;
         bool matched = scenario.Matched;
-        var expected = PlacementGeometry.Drag(start, after, point, monitor, work, age, matched);
+        var expected = PlacementGeometry.Drag(
+            start,
+            after,
+            new(point, monitor, work, age, matched)
+        );
         var reasons = new List<WindowDiagnosticReason>();
         var actual = PlacementGeometry.Drag(
             start,
             after,
-            point,
-            monitor,
-            work,
-            age,
-            matched,
+            new(point, monitor, work, age, matched),
             reasons.Add
         );
         Equal(expected, actual);
@@ -405,11 +401,13 @@ internal static partial class Program
                         PlacementGeometry.Drag(
                             before,
                             after,
-                            new Point { X = work.x + work.width - 1, Y = work.y },
-                            monitor,
-                            work,
-                            100,
-                            true
+                            new(
+                                new Point { X = work.x + work.width - 1, Y = work.y },
+                                monitor,
+                                work,
+                                100,
+                                true
+                            )
                         )
                             is not null
                     );
