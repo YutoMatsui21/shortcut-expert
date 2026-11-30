@@ -24,18 +24,21 @@ const recordsSorts: readonly unknown[] = [
   "key",
   "total",
 ] satisfies RecordsSort[];
+const recordsQueryFields = new Set(["period", "filter", "sort"]);
 
 function hasQueryFields(
   value: object,
 ): value is Record<keyof RecordsQuery, unknown> {
-  return "period" in value && "filter" in value && "sort" in value;
+  const fields = Object.keys(value);
+  return (
+    fields.length === recordsQueryFields.size &&
+    fields.every((field) => recordsQueryFields.has(field))
+  );
 }
 
 export function isRecordsQuery(value: unknown): value is RecordsQuery {
   if (!value || typeof value !== "object") return false;
   if (!hasQueryFields(value)) return false;
-  if (Object.keys(value).sort().join(",") !== "filter,period,sort")
-    return false;
   return (
     (value.period === 7 || value.period === 30) &&
     recordsFilters.includes(value.filter) &&
