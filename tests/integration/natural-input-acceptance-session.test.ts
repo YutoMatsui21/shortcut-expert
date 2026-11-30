@@ -18,50 +18,56 @@ mock.module("node:fs/promises", {
 const { runNaturalInputAcceptance } =
   await import("../../src/main/natural-input-acceptance.ts");
 
+function startSessionWithBlockedRead() {
+  const heldRead = deferred<string>();
+  let reads = 0,
+    quit = 0;
+  const snapshot: Snapshot = {
+    counts: {},
+    settings: { muted: [], opened: true, states: { W08: "learning" } },
+    observing: false,
+    notificationsPaused: false,
+    error: null,
+    pendingSave: false,
+  };
+  readNext = async () =>
+    ++reads === 1
+      ? JSON.stringify({
+          sequence: 1,
+          action: "arm",
+          plan: {
+            kind: "negative",
+            application: "standard",
+            state: "learning",
+            paused: false,
+          },
+        })
+      : heldRead.promise;
+  const controller = runNaturalInputAcceptance(
+    "isolated-fixture",
+    {
+      snapshot: () => snapshot,
+      configure: async () => {},
+      idle: async () => {},
+      start: async () => {
+        snapshot.observing = true;
+      },
+      stop: async () => {
+        snapshot.observing = false;
+      },
+    },
+    async () => {
+      quit++;
+    },
+  );
+  return { controller, heldRead, snapshot, quitCount: () => quit };
+}
+
 test("blocked file reads cannot allow late FINISH or cancel the session shutdown retry", async (t) => {
   for (const sessionExpiry of [false, true]) {
     t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-    const heldRead = deferred<string>();
-    let reads = 0,
-      quit = 0;
-    const snapshot: Snapshot = {
-      counts: {},
-      settings: { muted: [], opened: true, states: { W08: "learning" } },
-      observing: false,
-      notificationsPaused: false,
-      error: null,
-      pendingSave: false,
-    };
-    readNext = async () =>
-      ++reads === 1
-        ? JSON.stringify({
-            sequence: 1,
-            action: "arm",
-            plan: {
-              kind: "negative",
-              application: "standard",
-              state: "learning",
-              paused: false,
-            },
-          })
-        : heldRead.promise;
-    const controller = runNaturalInputAcceptance(
-      "isolated-fixture",
-      {
-        snapshot: () => snapshot,
-        configure: async () => {},
-        idle: async () => {},
-        start: async () => {
-          snapshot.observing = true;
-        },
-        stop: async () => {
-          snapshot.observing = false;
-        },
-      },
-      async () => {
-        quit++;
-      },
-    );
+    const { controller, heldRead, snapshot, quitCount } =
+      startSessionWithBlockedRead();
     await setImmediate();
     t.mock.timers.tick(150);
     await setImmediate();
@@ -85,7 +91,7 @@ test("blocked file reads cannot allow late FINISH or cancel the session shutdown
       "late FINISH remains invalid",
     );
     assert.equal(
-      quit,
+      quitCount(),
       sessionExpiry ? 1 : 0,
       "late FINISH cannot cancel mandatory session shutdown",
     );

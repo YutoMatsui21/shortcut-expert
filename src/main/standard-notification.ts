@@ -9,6 +9,30 @@ export type NotificationResult = {
 };
 export type NotificationApi = EventEmitter & { show(): void };
 
+function notificationOptions(
+  id: string,
+  value: ShortcutNotice,
+): Electron.NotificationConstructorOptions {
+  const items = value.items ?? [value];
+  return {
+    id,
+    title: items.length === 1 ? items[0].shortcut : "ショートカットのヒント",
+    body:
+      items.length === 1
+        ? items[0].label
+        : [
+            ...items
+              .slice(0, 2)
+              .map((item) => `${item.label}: ${item.shortcut}`),
+            ...(items.length > 2
+              ? [`ほか${items.length - 2}件のショートカット`]
+              : []),
+          ].join("\n"),
+    silent: true,
+    timeoutType: "default",
+  };
+}
+
 // References cover asynchronous events, not Action Center history. Global activation
 // handles clicks after release; releasing never calls close() or removes OS history.
 export class StandardNotifications {
@@ -40,45 +64,10 @@ export class StandardNotifications {
     const report = (status: NotificationResult["status"]) =>
       this.result({ id, status });
     try {
-      const items = value.items ?? [value];
-      const notification = this.create({
-        id,
-        title:
-          items.length === 1 ? items[0].shortcut : "ショートカットのヒント",
-        body:
-          items.length === 1
-            ? items[0].label
-            : [
-                ...items
-                  .slice(0, 2)
-                  .map((item) => `${item.label}: ${item.shortcut}`),
-                ...(items.length > 2
-                  ? [`ほか${items.length - 2}件のショートカット`]
-                  : []),
-              ].join("\n"),
-        silent: true,
-        timeoutType: "default",
-      });
-      const timer = setTimeout(() => {
+      const notification = this.create(notificationOptions(id, value));
+      this.retain(id, notification, () => {
         if (!settled) report("unknown");
-        this.release(id);
-      }, 60_000);
-      timer.unref();
-      this.active.set(id, {
-        notification,
-        timer,
-        unknown: () => {
-          if (!settled) report("unknown");
-        },
       });
-      // A resource cap releases JS references only. Every operation still issues show().
-      if (this.active.size > 256) {
-        const oldest = this.active.keys().next().value;
-        if (oldest) {
-          this.active.get(oldest)?.unknown();
-          this.release(oldest);
-        }
-      }
       notification.on("show", () => {
         settled = true;
         report("show-event");
@@ -103,6 +92,30 @@ export class StandardNotifications {
       report("failed");
       this.release(id);
       return false;
+    }
+  }
+  private retain(
+    id: string,
+    notification: NotificationApi,
+    unknown: () => void,
+  ): void {
+    const timer = setTimeout(() => {
+      unknown();
+      this.release(id);
+    }, 60_000);
+    timer.unref();
+    this.active.set(id, {
+      notification,
+      timer,
+      unknown,
+    });
+    // A resource cap releases JS references only. Every operation still issues show().
+    if (this.active.size > 256) {
+      const oldest = this.active.keys().next().value;
+      if (oldest) {
+        this.active.get(oldest)?.unknown();
+        this.release(oldest);
+      }
     }
   }
   private release(id: string): void {

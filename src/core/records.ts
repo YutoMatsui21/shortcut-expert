@@ -7,7 +7,11 @@ import {
   type RecordsQuery,
   type RecordsReadModel,
 } from "../shared/records.ts";
-import { daysBefore, type RecordRange } from "../shared/storage.ts";
+import {
+  daysBefore,
+  type Coverage,
+  type RecordRange,
+} from "../shared/storage.ts";
 
 type Fraction = { numerator: bigint; denominator: bigint };
 function rateFraction(value: RecordMetrics): Fraction | null {
@@ -59,6 +63,37 @@ export function recordRanges(today: string, period: 7 | 30) {
     priorTo: daysBefore(today, period),
   };
 }
+function hasCoverageGap(
+  coverage: Coverage | undefined,
+  dayMs: number,
+): boolean {
+  if (coverage?.knowledge !== "observed") return true;
+  return coverage.gap || coverage.activeMs < dayMs;
+}
+function dailyTotals(
+  records: RecordRange,
+  ids: OperationId[],
+  day: string,
+  dayMs: number,
+) {
+  let mouse = 0n,
+    key = 0n,
+    known = false,
+    missing = false;
+  for (const id of ids) {
+    const count = records.counts[day]?.[id],
+      coverage = records.coverage[day]?.[id];
+    if (count) {
+      mouse += BigInt(count.mouse);
+      key += BigInt(count.key);
+      known = true;
+    }
+    if (coverage?.knowledge === "observed") known = true;
+    if (hasCoverageGap(coverage, dayMs)) missing = true;
+  }
+  return { mouse, key, known, missing };
+}
+
 function aggregate(
   records: RecordRange,
   ids: OperationId[],
@@ -74,23 +109,11 @@ function aggregate(
     const dayMs =
       new Date(next + "T00:00:00").getTime() -
       new Date(day + "T00:00:00").getTime();
-    for (const id of ids) {
-      const count = records.counts[day]?.[id],
-        coverage = records.coverage[day]?.[id];
-      if (count) {
-        mouse += BigInt(count.mouse);
-        key += BigInt(count.key);
-        known = true;
-      }
-      if (coverage?.knowledge === "observed") known = true;
-      if (
-        !coverage ||
-        coverage.knowledge !== "observed" ||
-        coverage.gap ||
-        coverage.activeMs < dayMs
-      )
-        missing = true;
-    }
+    const daily = dailyTotals(records, ids, day, dayMs);
+    mouse += daily.mouse;
+    key += daily.key;
+    known ||= daily.known;
+    missing ||= daily.missing;
   }
   return { metrics: recordMetrics(mouse, key, known), missing };
 }

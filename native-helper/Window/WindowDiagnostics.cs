@@ -261,10 +261,20 @@ internal sealed class WindowDragReleaseProbe
             injected = true;
             return;
         }
+        SampleHorizontal(point);
+        SampleVertical(point);
+    }
+
+    private void SampleHorizontal(NativeMethods.Point point)
+    {
         if (left is null || point.X <= left.Value.X)
             left = point;
         if (right is null || point.X >= right.Value.X)
             right = point;
+    }
+
+    private void SampleVertical(NativeMethods.Point point)
+    {
         if (top is null || point.Y <= top.Value.Y)
             top = point;
         if (bottom is null || point.Y >= bottom.Value.Y)

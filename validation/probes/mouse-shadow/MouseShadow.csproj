@@ -108,6 +108,10 @@
       Link="LegacyDragMaximizeReplay.cs"
     />
     <Compile
+      Include="../../../tests/native/policy/LegacyDragTopEdge.cs"
+      Link="LegacyDragTopEdge.cs"
+    />
+    <Compile
       Include="../../../tests/native/policy/LegacyReductionReplay.cs"
       Link="LegacyReductionReplay.cs"
     />

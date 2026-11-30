@@ -153,7 +153,7 @@ internal sealed class WindowCloseObserver(
                 thread == target.Thread
             );
         }
-        return WindowCaption.CloseButton(title, rect, point, diagnostic, rootCloseConfirmed);
+        return WindowCaption.CloseButton(new(title, rect, point), diagnostic, rootCloseConfirmed);
     }
 
     private void Mouse(RawMouseEvent input)
@@ -166,15 +166,19 @@ internal sealed class WindowCloseObserver(
         bool button = hit is not null && CloseButton(hit, input.Point, diagnostic);
         if (button)
             diagnostic?.Invoke(CloseReason.CloseRectangle);
-        policy.Mouse(
-            input.Message,
+        var target = new WindowClosePolicy.ClickTarget(
             hit,
             button,
-            GetForegroundWindow() == window,
-            MouseInjected(input),
-            ModifiersHeld(),
-            input.InputTime,
-            now()
+            GetForegroundWindow() == window
+        );
+        bool injected = MouseInjected(input);
+        bool modifiers = ModifiersHeld();
+        policy.Mouse(
+            new(input.Message, target, new(input.InputTime, now()))
+            {
+                Injected = injected,
+                Modifiers = modifiers,
+            }
         );
         ReportMouseResult(input, previous);
     }
@@ -225,12 +229,15 @@ internal sealed class WindowCloseObserver(
         if (f4Pressed)
             ReportF4();
         policy.Key(
-            input.Key,
-            input.Down,
-            KeyInjected(input),
-            f4Pressed ? Read(GetForegroundWindow()) : null,
-            input.InputTime,
-            now()
+            new(
+                input.Key,
+                f4Pressed ? Read(GetForegroundWindow()) : null,
+                new(input.InputTime, now())
+            )
+            {
+                Down = input.Down,
+                Injected = KeyInjected(input),
+            }
         );
         if (previous is null && policy.Target is not null)
             diagnostic?.Invoke(CloseReason.PendingKey);
@@ -262,11 +269,12 @@ internal sealed class WindowCloseObserver(
                 break;
             case EVENT_OBJECT_DESTROY:
                 policy.Destroy(
-                    notification.Window,
-                    notification.Source.Thread,
-                    notification.Time,
-                    IsWindow(notification.Window),
-                    now(),
+                    new(
+                        notification.Window,
+                        notification.Source.Thread,
+                        IsWindow(notification.Window),
+                        new(notification.Time, now())
+                    ),
                     diagnostic
                 );
                 break;
@@ -319,7 +327,7 @@ internal sealed class WindowCloseObserver(
         bool exists = IsWindow(target.Handle);
         uint pid = 0;
         uint thread = exists ? GetWindowThreadProcessId(target.Handle, out pid) : 0;
-        policy.Poll(exists, pid == target.Process && thread == target.Thread, now());
+        policy.Poll(new(exists, pid == target.Process && thread == target.Thread, now()));
     }
 
     public void Dispose()

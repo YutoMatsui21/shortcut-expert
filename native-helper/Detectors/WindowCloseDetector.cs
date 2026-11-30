@@ -47,49 +47,33 @@ internal sealed class WindowCloseDetector(
             policy.Neutral();
     }
 
-    internal void Mouse(
-        nint message,
-        CloseWindow? hit,
-        bool button,
-        bool foreground,
-        bool injected,
-        bool modifiers,
-        uint tick,
-        long at
-    )
+    internal void Mouse(WindowClosePolicy.MouseInput observed)
     {
         if (generation == 0)
             return;
-        if (input is null && message != 0x200)
+        if (input is null && observed.Message != 0x200)
             gestures.Reset(generation);
-        policy.Mouse(
-            new(message, new(hit, button, foreground), new(tick, at))
-            {
-                Injected = injected,
-                Modifiers = modifiers,
-            }
-        );
-        Synchronize("mouse", at);
+        policy.Mouse(observed);
+        Synchronize(CloseInputSource.Mouse, observed.Time);
     }
 
-    internal void Key(
-        uint key,
-        bool down,
-        bool injected,
-        CloseWindow? foreground,
-        uint tick,
-        long at
-    )
+    internal void Key(WindowClosePolicy.KeyInput observed)
     {
         if (generation == 0)
             return;
-        if (input is null && down)
+        if (input is null && observed.Down)
             gestures.Reset(generation);
-        policy.Key(new(key, foreground, new(tick, at)) { Down = down, Injected = injected });
-        Synchronize("key", at);
+        policy.Key(observed);
+        Synchronize(CloseInputSource.Key, observed.Time);
     }
 
-    private void Synchronize(string origin, long at)
+    private enum CloseInputSource
+    {
+        Mouse,
+        Key,
+    }
+
+    private void Synchronize(CloseInputSource source, WindowClosePolicy.Timestamp time)
     {
         if (policy.Target is not { } target)
         {
@@ -97,7 +81,7 @@ internal sealed class WindowCloseDetector(
             return;
         }
         if (input is null)
-            Begin(target, origin, at);
+            Begin(target, source, time);
         else
             ObserveRelease();
     }
@@ -114,18 +98,21 @@ internal sealed class WindowCloseDetector(
             gestures.AwaitResult(current.Gesture, released);
     }
 
-    private void Begin(CloseWindow target, string origin, long at)
+    private void Begin(
+        CloseWindow target,
+        CloseInputSource source,
+        WindowClosePolicy.Timestamp time
+    )
     {
+        var (origin, route) =
+            source == CloseInputSource.Mouse ? ("mouse", "close-button") : ("key", "alt-f4");
+        long at = time.At;
         // Close needs identity only: no live post-destruction state is fabricated or serialized.
         var identity = new WindowState(target.Process, "", 0, null, target.Monitor);
         input = gestures.Begin(
             new(target.Handle, new(at, identity)),
             new(false, false, true),
-            new(
-                origin,
-                origin == "mouse" ? "close-button" : "alt-f4",
-                session.Allocator(generation)()
-            )
+            new(origin, route, session.Allocator(generation)())
         );
         if (policy.ReleasedAt is { } accepted)
             gestures.AwaitResult(input.Gesture, accepted);
@@ -157,37 +144,33 @@ internal sealed class WindowCloseDetector(
     }
 
     internal void Destroy(
-        nint window,
-        uint thread,
-        uint tick,
-        bool exists,
-        long at,
+        WindowClosePolicy.DestroyEvent observed,
         Action<CloseReason>? diagnostic = null
-    )
-    {
-        Complete(policy.Destroy(new(window, thread, exists, new(tick, at)), diagnostic), at);
-    }
+    ) => Complete(policy.Destroy(observed, diagnostic), observed.Time.At);
 
-    internal void Poll(bool exists, bool sameIdentity, long at)
+    internal void Poll(WindowClosePolicy.Presence presence)
     {
         if (policy.DestroyPending)
-            ConfirmDisappearance(exists, sameIdentity, at);
+            ConfirmDisappearance(presence);
         else
-            CheckIdentityAndDeadline(exists, sameIdentity, at);
+            CheckIdentityAndDeadline(presence);
     }
 
-    private void ConfirmDisappearance(bool exists, bool sameIdentity, long at)
+    private void ConfirmDisappearance(WindowClosePolicy.Presence presence)
     {
         var before = input;
-        var completed = policy.ConfirmGone(new(exists, sameIdentity, at));
-        Complete(completed, at);
-        if (before is not null && policy.Target is null && completed is null)
+        var completed = policy.ConfirmGone(presence);
+        Complete(completed, presence.At);
+        if (completed is null && PreviousInputLost(before))
             diagnostic?.Invoke(CloseReason.PollCancel);
     }
 
-    private void CheckIdentityAndDeadline(bool exists, bool sameIdentity, long at)
+    private bool PreviousInputLost(GestureManager.Input? previous) =>
+        previous is not null && policy.Target is null;
+
+    private void CheckIdentityAndDeadline(WindowClosePolicy.Presence presence)
     {
-        policy.Poll(new(exists, sameIdentity, at));
+        policy.Poll(presence);
         if (policy.Target is not null || input is null)
             return;
         diagnostic?.Invoke(CloseReason.PollCancel);

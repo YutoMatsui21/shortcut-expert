@@ -36,13 +36,8 @@ internal sealed partial class CandidateTracker
     private object BuildDragMove(DragTerminal terminal) =>
         Build(
             "monitor-move",
-            terminal.Start.Before,
-            terminal.After,
-            terminal.Start,
-            terminal.Start.At,
-            terminal.InForeground,
-            false,
-            terminal.Date,
-            terminal.After.Monitor
+            (terminal.Start.Before, terminal.After),
+            new(terminal.Start, terminal.Start.At, terminal.InForeground, false),
+            (terminal.Date, terminal.After.Monitor)
         );
 }

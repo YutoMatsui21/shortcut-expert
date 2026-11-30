@@ -98,6 +98,16 @@ function coverageChanged(prior: Coverage | undefined, next: Coverage): boolean {
   return next.knowledge === "observed" && prior.knowledge !== "observed";
 }
 
+function shouldRecordChange(
+  change: RecordChange,
+  dayChanged: boolean,
+  coverageUpdated: boolean,
+): boolean {
+  return Boolean(
+    change.counts.length || change.reset || dayChanged || coverageUpdated,
+  );
+}
+
 // Pure preparation: no sequence allocation, persistence or baseline mutation.
 export function prepareRecordChange(
   data: Pick<StorageState, "coverage" | "highWater">,
@@ -113,12 +123,7 @@ export function prepareRecordChange(
   const changed = coverage.some((row) =>
     coverageChanged(data.coverage[row.day]?.[row.operation], row.value),
   );
-  if (
-    !change.counts.length &&
-    !change.reset &&
-    current.day === data.highWater &&
-    !changed
-  )
+  if (!shouldRecordChange(change, current.day !== data.highWater, changed))
     return null;
   return {
     today: current.day,

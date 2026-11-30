@@ -100,6 +100,32 @@ async function waitFile(file, child) {
   }
   return JSON.parse(await readFile(file, "utf8"));
 }
+async function resumeOrKillPausedRun(
+  root,
+  requestedPhase,
+  options,
+  { child, completion },
+) {
+  const phase = await waitFile(join(root, "phase.json"), child);
+  assert.equal(phase.phase, requestedPhase);
+  if (options.atPause) await options.atPause(root, child);
+  if (options.kill) {
+    child.kill("SIGKILL");
+    await completion;
+    return { killed: true, phase };
+  }
+  await writeFile(join(root, "release"), "continue");
+  return null;
+}
+async function readRunResult(root, options) {
+  const result = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
+  assertRuntime(result.runtime, pinnedElectron, packaged);
+  if (packaged) assert.equal(result.workerOutsideAsar, true);
+  evidence.runtime ??= result.runtime;
+  if (!options.failure) assert.equal(result.ok, true, JSON.stringify(result));
+  else assert.equal(result.ok, false, "expected safe failure");
+  return result;
+}
 async function run(root, action, request = {}, options = {}) {
   await writeFile(join(root, "request.json"), JSON.stringify(request));
   const args = [
@@ -130,26 +156,15 @@ async function run(root, action, request = {}, options = {}) {
   const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
   try {
     if (options.pause) {
-      const phase = await waitFile(join(root, "phase.json"), child);
-      assert.equal(phase.phase, request.pause);
-      if (options.atPause) await options.atPause(root, child);
-      if (options.kill) {
-        child.kill("SIGKILL");
-        await completion;
-        return { killed: true, phase };
-      }
-      await writeFile(join(root, "release"), "continue");
+      const killed = await resumeOrKillPausedRun(root, request.pause, options, {
+        child,
+        completion,
+      });
+      if (killed) return killed;
     }
     const exit = await completion;
     assert.equal(exit.code, 0, stderr);
-    const result = JSON.parse(
-      await readFile(join(root, "result.json"), "utf8"),
-    );
-    assertRuntime(result.runtime, pinnedElectron, packaged);
-    if (packaged) assert.equal(result.workerOutsideAsar, true);
-    evidence.runtime ??= result.runtime;
-    if (!options.failure) assert.equal(result.ok, true, JSON.stringify(result));
-    else assert.equal(result.ok, false, "expected safe failure");
+    const result = await readRunResult(root, options);
     return { ...result, elapsedMs: Math.round(performance.now() - start) };
   } finally {
     clearTimeout(timer);
@@ -496,33 +511,38 @@ await test("json-full-migration-byte-identity-and-repeat", async () => {
   await unchanged(directory, bytes);
   return first.result;
 });
+const legacyFiles = ["counts.json", "settings.json"];
+async function assertLegacyFilePresence(directory, present, bytes) {
+  for (const [index, file] of legacyFiles.entries()) {
+    const existsInFixture = present.includes(file);
+    assert.equal(await exists(join(directory, file)), existsInFixture);
+    if (existsInFixture)
+      assert.deepEqual(await readFile(join(directory, file)), bytes[index]);
+  }
+}
+async function migratePartialLegacyFixture(present, index) {
+  const { directory, bytes } = await legacyFixture("missing-json-" + index);
+  for (const file of legacyFiles)
+    if (!present.includes(file)) await unlink(join(directory, file));
+  const first = await run(directory, "migrate");
+  assert.equal(first.result.rows, present.includes("counts.json") ? 807 : 0);
+  assert.equal(
+    first.result.countsHash === "absent",
+    !present.includes("counts.json"),
+  );
+  assert.equal(
+    first.result.settingsHash === "absent",
+    !present.includes("settings.json"),
+  );
+  const repeat = await run(directory, "migrate");
+  assert.deepEqual(repeat.result, first.result);
+  await assertLegacyFilePresence(directory, present, bytes);
+  return { present, ...first.result };
+}
 await test("missing-legacy-json-defaults-and-original-preservation", async () => {
   const results = [];
-  for (const present of [[], ["counts.json"], ["settings.json"]]) {
-    const { directory, bytes } = await legacyFixture(
-      "missing-json-" + results.length,
-    );
-    for (const file of ["counts.json", "settings.json"])
-      if (!present.includes(file)) await unlink(join(directory, file));
-    const first = await run(directory, "migrate");
-    assert.equal(first.result.rows, present.includes("counts.json") ? 807 : 0);
-    assert.equal(
-      first.result.countsHash === "absent",
-      !present.includes("counts.json"),
-    );
-    assert.equal(
-      first.result.settingsHash === "absent",
-      !present.includes("settings.json"),
-    );
-    const repeat = await run(directory, "migrate");
-    assert.deepEqual(repeat.result, first.result);
-    for (const [index, file] of ["counts.json", "settings.json"].entries()) {
-      assert.equal(await exists(join(directory, file)), present.includes(file));
-      if (present.includes(file))
-        assert.deepEqual(await readFile(join(directory, file)), bytes[index]);
-    }
-    results.push({ present, ...first.result });
-  }
+  for (const present of [[], ["counts.json"], ["settings.json"]])
+    results.push(await migratePartialLegacyFixture(present, results.length));
   return results;
 });
 for (const phase of [

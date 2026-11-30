@@ -20,12 +20,7 @@ internal static partial class Program
                         WindowTargetPolicy.Allows(
                             start.Process,
                             99,
-                            style,
-                            0,
-                            false,
-                            false,
-                            "fixture-root",
-                            true
+                            new((style, 0), false, false, "fixture-root", true)
                         );
                     Equal(true, BeforeAllowed(WS_CAPTION));
                     Equal(true, BeforeAllowed(0));
@@ -36,12 +31,7 @@ internal static partial class Program
                         start.Process,
                         expected!.Value,
                         99,
-                        0,
-                        0,
-                        false,
-                        false,
-                        "fixture-root",
-                        true
+                        new((0, 0), false, false, "fixture-root", true)
                     );
                     Equal(true, resultAllowed);
                     // A location event can arrive after caption disappears but before showCmd updates.
@@ -125,12 +115,13 @@ internal static partial class Program
                             target.Process,
                             7,
                             target.SelfProcess,
-                            target.Style,
-                            target.Extended,
-                            target.Owned,
-                            target.Cloaked,
-                            target.Class,
-                            target.Ordinary
+                            new(
+                                (target.Style, target.Extended),
+                                target.Owned,
+                                target.Cloaked,
+                                target.Class,
+                                target.Ordinary
+                            )
                         )
                     )
             );

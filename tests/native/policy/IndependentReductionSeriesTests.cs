@@ -67,7 +67,7 @@ internal static partial class Program
         nint target = 11
     )
     {
-        f.Press(transition.Before, VK_DOWN, at, target: target);
+        f.Press(transition.Before, VK_DOWN, at, new(Target: target));
         f.Release(VK_DOWN, at + 10);
         f.State(transition.After, at + 20, target, target);
         f.State(transition.After, at + 30, target, target);

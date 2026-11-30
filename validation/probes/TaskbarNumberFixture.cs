@@ -12,9 +12,7 @@ class TaskbarNumberFixture
     [STAThread]
     static void Main(string[] args)
     {
-        int index;
-        if (args.Length != 1 || !int.TryParse(args[0], out index) || index < 1 || index > 24)
-            throw new ArgumentException("Fixture index 1..24 required");
+        int index = ReadIndex(args);
         int result = SetCurrentProcessExplicitAppUserModelID(
             "ShortcutExpert.Research.W12Fixture." + index
         );
@@ -49,5 +47,21 @@ class TaskbarNumberFixture
         timer.Start();
         Application.Run(form);
         timer.Dispose();
+    }
+
+    static int ReadIndex(string[] args)
+    {
+        int index;
+        if (args.Length == 1 && int.TryParse(args[0], out index))
+        {
+            if (InRange(index))
+                return index;
+        }
+        throw new ArgumentException("Fixture index 1..24 required");
+    }
+
+    static bool InRange(int index)
+    {
+        return index >= 1 && index <= 24;
     }
 }

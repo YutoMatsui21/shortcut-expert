@@ -14,48 +14,53 @@ internal sealed partial class CandidateTracker
         sequence = 0;
     }
 
+    private readonly record struct LegacyInputEvidence(
+        GestureManager.Input? Input,
+        long Age,
+        bool Matched,
+        bool Moving
+    );
+
     private WindowCandidate Build(
         string operation,
-        WindowState before,
-        WindowState after,
-        GestureManager.Input? candidate,
-        long age,
-        bool target,
-        bool isMoving,
-        string date,
-        MonitorBounds? monitor
+        (WindowState Before, WindowState After) snapshots,
+        LegacyInputEvidence input,
+        (string Date, MonitorBounds? Monitor) observation
     )
     {
-        bool recent = RecentInput(candidate, age);
+        var (before, after) = snapshots;
+        var candidate = input.Input;
+        bool recent = RecentInput(candidate, input.Age);
         string? direction = MoveDirection(before, after);
-        return new WindowCandidate(
-            "candidate",
-            1,
-            generation,
-            checked(++sequence),
-            before.App,
-            operation,
-            date,
-            new(State(before.Show), before.Arranged),
-            new(operation == "close" ? "closed" : State(after.Show)),
-            after.Arranged,
-            recent ? candidate!.Origin : "unknown",
-            recent && candidate!.Origin != "unknown" ? candidate.Route : "unknown",
-            candidate?.Injected ?? false,
-            candidate?.Conflicted ?? false,
-            isMoving,
-            false,
-            recent && candidate!.Matched && target,
-            age,
-            monitor,
-            before.Monitor,
-            after.Monitor,
-            direction,
-            operation == "monitor-move" && StableMove(before, after, candidate?.Origin != "mouse"),
-            operation == "monitor-move"
-                && TwoDisplayLayout(before, after, candidate?.Origin != "mouse")
-        )
+        bool moved = operation == "monitor-move";
+        bool requireCaption = candidate?.Origin != "mouse";
+        string origin = recent ? candidate!.Origin : "unknown";
+        return new WindowCandidate
         {
+            type = "candidate",
+            protocolVersion = 1,
+            generation = generation,
+            sequence = checked(++sequence),
+            app = before.App,
+            operation = operation,
+            date = observation.Date,
+            before = new(State(before.Show), before.Arranged),
+            after = new(operation == "close" ? "closed" : State(after.Show)),
+            afterArranged = after.Arranged,
+            origin = origin,
+            route = origin != "unknown" ? candidate!.Route : "unknown",
+            injected = candidate?.Injected ?? false,
+            conflicted = candidate?.Conflicted ?? false,
+            moving = input.Moving,
+            elevated = false,
+            targetMatched = recent && candidate!.Matched && input.Matched,
+            inputAgeMs = input.Age,
+            monitor = observation.Monitor,
+            fromMonitor = before.Monitor,
+            toMonitor = after.Monitor,
+            moveDirection = direction,
+            moveConfirmed = moved && StableMove(before, after, requireCaption),
+            twoDisplayLayoutConfirmed = moved && TwoDisplayLayout(before, after, requireCaption),
             Transaction = candidate?.Transaction ?? NextTransaction(),
         };
     }

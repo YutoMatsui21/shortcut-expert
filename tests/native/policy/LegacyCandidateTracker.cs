@@ -31,14 +31,9 @@ internal sealed partial class CandidateTracker
         Placement.Cancel();
         return (WindowCandidate)Build(
             "maximize",
-            pending.Before,
-            after,
-            pending,
-            now - pending.At,
-            true,
-            false,
-            date,
-            after.Monitor
+            (pending.Before, after),
+            new(pending, now - pending.At, true, false),
+            (date, after.Monitor)
         );
     }
 

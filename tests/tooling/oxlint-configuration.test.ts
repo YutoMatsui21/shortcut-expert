@@ -4,6 +4,22 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+function runLint(file: string, typeAware: boolean) {
+  return spawnSync(
+    process.execPath,
+    [
+      resolve("node_modules/oxlint/bin/oxlint"),
+      "--config",
+      resolve(".oxlintrc.json"),
+      ...(typeAware ? ["--type-aware"] : []),
+      "--format",
+      "json",
+      file,
+    ],
+    { encoding: "utf8", windowsHide: true },
+  );
+}
+
 test("lint distinguishes errors, warnings, and unawaited test promises", (t) => {
   mkdirSync(".tools/tests", { recursive: true });
   const root = mkdtempSync(resolve(".tools/tests/oxlint-"));
@@ -26,20 +42,6 @@ test("lint distinguishes errors, warnings, and unawaited test promises", (t) => 
     }),
   );
   const file = join(directory, "probe.ts");
-  const lint = () =>
-    spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/oxlint/bin/oxlint"),
-        "--config",
-        resolve(".oxlintrc.json"),
-        "--type-aware",
-        "--format",
-        "json",
-        file,
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
   writeFileSync(
     file,
     `import { test } from "node:test";
@@ -50,7 +52,7 @@ test("parent", async (t) => {
 });
 `,
   );
-  const warnings = lint();
+  const warnings = runLint(file, true);
   assert.equal(warnings.status, 0, warnings.stderr);
   const diagnostics = JSON.parse(warnings.stdout).diagnostics;
   assert.deepEqual(
@@ -65,7 +67,7 @@ test("parent", async (t) => {
     [3, 4, 5],
   );
   writeFileSync(file, `const x = 1;\nx = 2;\n`);
-  const error = lint();
+  const error = runLint(file, true);
   assert.notEqual(error.status, 0);
   assert.ok(
     JSON.parse(error.stdout).diagnostics.some(
@@ -97,19 +99,7 @@ test("Core and Shared reject Node and Electron imports but allow ordinary module
       file,
       `import "node:fs";\nimport "fs";\nimport "node:fs/promises";\nimport "fs/promises";\nimport "electron";\nimport "ordinary-package";\nimport("node:path");\nrequire("node:fs");\n`,
     );
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/oxlint/bin/oxlint"),
-        "--config",
-        resolve(".oxlintrc.json"),
-        "--type-aware",
-        "--format",
-        "json",
-        file,
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
+    const result = runLint(file, true);
     assert.notEqual(result.status, 0, result.stderr);
     const diagnostics = JSON.parse(result.stdout).diagnostics;
     assert.deepEqual(
@@ -133,18 +123,7 @@ test("Core and Shared reject Node and Electron imports but allow ordinary module
     );
     const jsFile = join(directory, "probe.js");
     writeFileSync(jsFile, 'require("fs");\n');
-    const js = spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/oxlint/bin/oxlint"),
-        "--config",
-        resolve(".oxlintrc.json"),
-        "--format",
-        "json",
-        jsFile,
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
+    const js = runLint(jsFile, false);
     assert.notEqual(js.status, 0, js.stderr);
     assert.ok(
       JSON.parse(js.stdout).diagnostics.some(

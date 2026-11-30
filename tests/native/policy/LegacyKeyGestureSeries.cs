@@ -10,16 +10,11 @@ internal sealed partial class KeyGestureSeries
             return null;
         string? shape = PlacementGeometry.Shape(after!);
         string? initial = PlacementGeometry.Shape(pending.Before);
+        if (shape is null || shape == initial)
+            return null;
         if (
-            shape is null
-            || shape == initial
-            || pending.Horizontal is null
-            || !shape.StartsWith(pending.Horizontal + "-")
-            || (
-                shape.EndsWith("-half")
-                    ? pending.Vertical is not null
-                    : !shape.EndsWith("-" + pending.Vertical)
-            )
+            !MatchesHorizontal(shape, pending.Horizontal)
+            || !MatchesVertical(shape, pending.Vertical)
         )
             return null;
         return new(
@@ -28,4 +23,10 @@ internal sealed partial class KeyGestureSeries
             new(shape, true, now - pending.Started, false, after!.Monitor)
         );
     }
+
+    private static bool MatchesHorizontal(string shape, string? horizontal) =>
+        horizontal is not null && shape.StartsWith(horizontal + "-");
+
+    private static bool MatchesVertical(string shape, string? vertical) =>
+        shape.EndsWith("-half") ? vertical is null : shape.EndsWith("-" + vertical);
 }

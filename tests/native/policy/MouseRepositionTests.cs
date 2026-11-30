@@ -42,122 +42,127 @@ internal static partial class Program
         )
             Check(
                 $"production reposition {operation}/{mode}",
-                () =>
-                {
-                    var before =
-                        operation == "max"
-                            ? start with
-                            {
-                                Show = SW_SHOWMAXIMIZED,
-                                Arranged = false,
-                            }
-                        : operation == "quarter" ? start with { Frame = new(0, 0, 960, 520) }
-                        : start;
-                    var after = operation switch
-                    {
-                        "max" => before with
-                        {
-                            Monitor = new(1920, 0, 1920, 1080),
-                            Work = new(1920, 0, 1920, 1040),
-                        },
-                        "half" => start with { Frame = new(0, 0, 960, 1040) },
-                        _ => start with { Frame = new(960, 0, 960, 520) },
-                    };
-                    if (mode == "same")
-                        after = before;
-                    if (mode == "unknown")
-                        before = before with { Arranged = true, Frame = null };
-                    if (mode == "unknown-arranged")
-                        before = before with { Arranged = null };
-                    if (mode == "layout")
-                        after = after with { DisplayLayout = "changed" };
-                    if (mode == "process")
-                        after = after with { Process = 99 };
-                    if (mode == "work-change")
-                        after = after with { Work = after.Work! with { height = 1000 } };
-                    if (mode is "dpi-change" or "mixed-dpi")
-                        after = after with { Dpi = 144 };
-                    // An unknown-hit ordinary resize changes size, not monitor/show/arranged placement.
-                    if (mode == "custom-resize")
-                        after = before with { Frame = new(100, 100, 700, 600), Arranged = false };
-                    var tracker = Tracker();
-                    if (mode != "no-press")
-                        tracker.Mouse(
-                            new(
-                                0,
-                                11,
-                                0,
-                                before,
-                                mode == "resize" ? 10
-                                    : mode == "custom-resize" ? 1
-                                    : HTCAPTION,
-                                default,
-                                500,
-                                mode == "injected" ? 1u : 0u,
-                                false,
-                                true
-                            )
-                        );
-                    if (mode != "no-start")
-                        tracker.MoveStart(11, mode == "expired" ? 1001 : 100);
-                    if (mode == "cancel")
-                        tracker.Key(new(0, 11, 200, null, 0x1b, false, false, 0));
-                    if (mode != "release")
-                        tracker.MouseReleased(
-                            new Point
-                            {
-                                X =
-                                    operation == "max" ? 2800
-                                    : operation == "half" ? 0
-                                    : 1919,
-                                Y = 0,
-                            },
-                            after.Monitor,
-                            mode == "release-work"
-                                ? before.Work! with
-                                {
-                                    height = 900,
-                                }
-                                : after.Work,
-                            0
-                        );
-                    if (mode == "late-end-after-cancel")
-                        tracker.ClearInput();
-                    var result = tracker.FinishMove(
-                        new(0, 11, 500, after, mode == "foreground" ? 12 : 11, "2026-10-28")
-                    );
-                    bool accepted =
-                        mode is "valid" or "duplicate"
-                        || operation == "max"
-                            && mode
-                                is "unknown"
-                                    or "unknown-arranged"
-                                    or "mixed-dpi"
-                                    or "dpi-change"
-                                    or "work-change";
-                    Equal(
-                        accepted
-                            ? operation == "max"
-                                ? "W02"
-                                : operation == "half"
-                                    ? "W06"
-                                    : "W07"
-                            : "",
-                        string.Join(',', MouseDetectionShadow.CurrentOperations(result))
-                    );
-                    if (mode == "duplicate")
-                        Equal<object?>(
-                            null,
-                            tracker.FinishMove(new(0, 11, 600, after, 11, "2026-11-07"))
-                        );
-                    RecordRepositionResult(placementSamples, operation, result);
-                }
+                () => CheckRepositionCase(start, new(operation, mode), placementSamples)
             );
+    }
+
+    private readonly record struct RepositionCase(string Operation, string Mode);
+
+    private static void CheckRepositionCase(
+        WindowState start,
+        RepositionCase test,
+        List<object> placementSamples
+    )
+    {
+        var snapshots = RepositionSnapshots(start, test);
+        var tracker = Tracker();
+        PressReposition(tracker, snapshots.Before, test);
+        ReplayRepositionDrag(tracker, snapshots, test);
+        var result = tracker.FinishMove(
+            new(0, 11, 500, snapshots.After, test.Mode == "foreground" ? 12 : 11, "2026-10-28")
+        );
+        AssertRepositionResult(test, result);
+        if (test.Mode == "duplicate")
+            Equal<object?>(
+                null,
+                tracker.FinishMove(new(0, 11, 600, snapshots.After, 11, "2026-11-07"))
+            );
+        RecordRepositionResult(placementSamples, test, result);
+    }
+
+    private static void PressReposition(
+        CandidateTracker tracker,
+        WindowState before,
+        RepositionCase test
+    )
+    {
+        var mode = test.Mode;
+        if (mode != "no-press")
+            tracker.Mouse(
+                new(
+                    0,
+                    11,
+                    0,
+                    before,
+                    mode == "resize" ? 10
+                        : mode == "custom-resize" ? 1
+                        : HTCAPTION,
+                    default,
+                    500,
+                    mode == "injected" ? 1u : 0u,
+                    false,
+                    true
+                )
+            );
+    }
+
+    private static void ReplayRepositionDrag(
+        CandidateTracker tracker,
+        (WindowState Before, WindowState After) snapshots,
+        RepositionCase test
+    )
+    {
+        var mode = test.Mode;
+        if (mode != "no-start")
+            tracker.MoveStart(11, mode == "expired" ? 1001 : 100);
+        if (mode == "cancel")
+            tracker.Key(new(0, 11, 200, null, 0x1b, false, false, 0));
+        ReleaseReposition(tracker, snapshots, test);
+        if (mode == "late-end-after-cancel")
+            tracker.ClearInput();
+    }
+
+    private static void ReleaseReposition(
+        CandidateTracker tracker,
+        (WindowState Before, WindowState After) snapshots,
+        RepositionCase test
+    )
+    {
+        var (operation, mode) = test;
+        var (before, after) = snapshots;
+        if (mode != "release")
+            tracker.MouseReleased(
+                new Point
+                {
+                    X =
+                        operation == "max" ? 2800
+                        : operation == "half" ? 0
+                        : 1919,
+                    Y = 0,
+                },
+                after.Monitor,
+                mode == "release-work" ? before.Work! with { height = 900 } : after.Work,
+                0
+            );
+    }
+
+    private static void AssertRepositionResult(RepositionCase test, object? result)
+    {
+        var (operation, mode) = test;
+        bool accepted =
+            mode is "valid" or "duplicate"
+            || operation == "max"
+                && mode
+                    is "unknown"
+                        or "unknown-arranged"
+                        or "mixed-dpi"
+                        or "dpi-change"
+                        or "work-change";
+        Equal(
+            accepted
+                ? operation == "max"
+                    ? "W02"
+                    : operation == "half"
+                        ? "W06"
+                        : "W07"
+                : "",
+            string.Join(',', MouseDetectionShadow.CurrentOperations(result))
+        );
     }
 
     private static void RecordRepositionResult(
         List<object> placementSamples,
-        string operation,
+        RepositionCase test,
         object? result
     )
     {
@@ -180,7 +185,7 @@ internal static partial class Program
                         false,
                         placement.Evidence
                     ),
-                    expected = operation == "half" ? "W06" : "W07",
+                    expected = test.Operation == "half" ? "W06" : "W07",
                 }
             );
         }

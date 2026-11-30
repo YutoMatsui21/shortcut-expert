@@ -112,11 +112,16 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
                 );
             readingIdentity = null;
         }
-        if (reading is null && at >= nextQuery && query is not null)
+        if (query is { } provider)
+            RequestSnapshot(provider, at);
+    }
+
+    private void RequestSnapshot(TaskbarQuery provider, long at)
+    {
+        if (reading is null && at >= nextQuery)
         {
             readingIdentity = detector.BeginQuery(at);
             nextQuery = at + 250;
-            var provider = query;
             reading = Task.Run(() => provider.Read());
         }
     }

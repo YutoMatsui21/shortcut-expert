@@ -1,6 +1,13 @@
 import type { Bounds } from "../shared/coach.ts";
 import { isNormalBounds } from "../shared/window.ts";
 
+function containsCaption(area: Bounds, bounds: Bounds): boolean {
+  const horizontal =
+    bounds.x >= area.x && bounds.x + bounds.width <= area.x + area.width;
+  const vertical = bounds.y >= area.y && bounds.y + 32 <= area.y + area.height;
+  return horizontal && vertical;
+}
+
 // Coordinates and work areas are Electron DIP; never convert them to physical pixels.
 export function visibleNormalBounds(
   saved: Bounds | undefined,
@@ -17,16 +24,7 @@ export function visibleNormalBounds(
       };
   // Retain valid negative coordinates. Require the whole caption, including controls,
   // on one work area so the user can still drag, minimize, restore and close.
-  if (
-    areas.some(
-      (area) =>
-        bounds.x >= area.x &&
-        bounds.x + bounds.width <= area.x + area.width &&
-        bounds.y >= area.y &&
-        bounds.y + 32 <= area.y + area.height,
-    )
-  )
-    return bounds;
+  if (areas.some((area) => containsCaption(area, bounds))) return bounds;
   const area = areas.reduce((best, next) => {
     const overlap = (a: Bounds) =>
       Math.max(

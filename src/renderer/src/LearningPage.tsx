@@ -71,70 +71,88 @@ export function LearningPage({
           >
             {learningOperations
               .filter((operation) => operation.group === index)
-              .map((operation) => {
-                const row = model?.rows.find((row) => row.id === operation.id);
-                const state =
-                  states.find((state) => state.value === row?.state) ??
-                  states[0];
-                return (
-                  <div
-                    className="learning-row"
-                    key={operation.id}
-                    data-learning-operation={operation.id}
-                  >
-                    <div className="operation-copy">
-                      <div className="operation-label">{operation.label}</div>
-                      <div className="rate-line">
-                        <span className="key-rate">
-                          キー率：
-                          {row?.rate == null
-                            ? "ー"
-                            : row.rate.toFixed(1) + "%"}{" "}
-                          {row?.total == null
-                            ? "記録なし"
-                            : `（${row.key}/${row.total}）`}
-                        </span>
-                      </div>
-                    </div>
-                    <div
-                      className="shortcut-keys"
-                      aria-label={operation.hint ?? operation.keys.join(" + ")}
-                      title={operation.hint}
-                    >
-                      {operation.keys.map((key, i) => (
-                        <Fragment key={key}>
-                          {i > 0 && <span className="key-plus">+</span>}
-                          <kbd>{key}</kbd>
-                        </Fragment>
-                      ))}
-                    </div>
-                    <span className={"status row-status " + state.value}>
-                      <Icon name={state.icon} />
-                      <span>{row ? state.label : "ー"}</span>
-                      <Icon name="imgChevronVector1" />
-                      <select
-                        aria-label={operation.label + "の学習状態"}
-                        value={state.value}
-                        disabled={busy || !row}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          if (isLearningState(value))
-                            void change(operation.id, value);
-                        }}
-                      >
-                        {states.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </span>
-                  </div>
-                );
-              })}
+              .map((operation) => (
+                <LearningOperationRow
+                  key={operation.id}
+                  operation={operation}
+                  row={model?.rows.find((row) => row.id === operation.id)}
+                  busy={busy}
+                  change={change}
+                />
+              ))}
           </div>
         </section>
       ))}
+    </div>
+  );
+}
+
+function LearningOperationRow({
+  operation,
+  row,
+  busy,
+  change,
+}: {
+  operation: (typeof learningOperations)[number];
+  row: LearningReadModel["rows"][number] | undefined;
+  busy: boolean;
+  change(id: OperationId, state: LearningState): Promise<void>;
+}) {
+  const state = states.find((state) => state.value === row?.state) ?? states[0];
+  return (
+    <div className="learning-row" data-learning-operation={operation.id}>
+      <div className="operation-copy">
+        <div className="operation-label">{operation.label}</div>
+        <LearningRate row={row} />
+      </div>
+      <div
+        className="shortcut-keys"
+        aria-label={operation.hint ?? operation.keys.join(" + ")}
+        title={operation.hint}
+      >
+        {operation.keys.map((key, i) => (
+          <Fragment key={key}>
+            {i > 0 && <span className="key-plus">+</span>}
+            <kbd>{key}</kbd>
+          </Fragment>
+        ))}
+      </div>
+      <span className={"status row-status " + state.value}>
+        <Icon name={state.icon} />
+        <span>{row ? state.label : "ー"}</span>
+        <Icon name="imgChevronVector1" />
+        <select
+          aria-label={operation.label + "の学習状態"}
+          value={state.value}
+          disabled={busy || !row}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (isLearningState(value)) void change(operation.id, value);
+          }}
+        >
+          {states.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </span>
+    </div>
+  );
+}
+
+function LearningRate({
+  row,
+}: {
+  row: LearningReadModel["rows"][number] | undefined;
+}) {
+  return (
+    <div className="rate-line">
+      <span className="key-rate">
+        キー率：
+        {row?.rate == null ? "ー" : row.rate.toFixed(1) + "%"}{" "}
+        {row?.total == null ? "記録なし" : `（${row.key}/${row.total}）`}
+      </span>
     </div>
   );
 }

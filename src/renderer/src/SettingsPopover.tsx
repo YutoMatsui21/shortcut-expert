@@ -11,6 +11,21 @@ type Props = {
   deleteCounts(): unknown;
 };
 
+function restoreCommandFocus(button: HTMLButtonElement): void {
+  if (!button.isConnected) return;
+  if (document.activeElement === document.body && document.hasFocus())
+    button.focus();
+}
+
+function focusFirstSwitch(panel: HTMLDivElement | null): boolean {
+  const first = panel?.querySelector<HTMLButtonElement>(
+    ".settings-switch:not(:disabled)",
+  );
+  if (!first) return false;
+  first.focus();
+  return true;
+}
+
 export function SettingsPopover({
   gear,
   snapshot,
@@ -24,23 +39,14 @@ export function SettingsPopover({
   const commandFocus = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const button = commandFocus.current;
-    if (!busy && button && !button.disabled) {
-      commandFocus.current = null;
-      if (
-        button.isConnected &&
-        document.activeElement === document.body &&
-        document.hasFocus()
-      )
-        button.focus();
+    if (!busy && button) {
+      if (!button.disabled) {
+        commandFocus.current = null;
+        restoreCommandFocus(button);
+      }
     }
-    if (focusAssigned.current) return;
-    const first = panel.current?.querySelector<HTMLButtonElement>(
-      ".settings-switch:not(:disabled)",
-    );
-    if (first) {
-      first.focus();
-      focusAssigned.current = true;
-    }
+    if (!focusAssigned.current)
+      focusAssigned.current = focusFirstSwitch(panel.current);
   }, [busy, snapshot]);
   useEffect(() => {
     const outside = (event: PointerEvent) => {

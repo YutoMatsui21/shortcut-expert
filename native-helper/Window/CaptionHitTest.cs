@@ -11,9 +11,10 @@ internal sealed class CaptionHitTest(Action<WindowDiagnosticReason>? diagnostic)
     {
         int raw = QueryHit(target, point) ?? -1;
         ReportRawHit(raw);
-        var (hit, rootCaptionRead) = ReadRootCaption(target, point, raw);
-        if (rootCaptionRead && hit == 1 || diagnostic is not null)
-            hit = ReadChildCaption(target, process, point, hit, rootCaptionRead);
+        var root = ReadRootCaption(target, point, raw);
+        int hit = root.Hit;
+        if (CanRefine(root) || diagnostic is not null)
+            hit = ReadChildCaption(target, process, point, root);
         diagnostic?.Invoke(
             hit switch
             {
@@ -24,6 +25,8 @@ internal sealed class CaptionHitTest(Action<WindowDiagnosticReason>? diagnostic)
         );
         return hit;
     }
+
+    private static bool CanRefine((int Hit, bool Read) root) => root is (1, true);
 
     private static int? QueryHit(nint window, Point point)
     {
@@ -77,27 +80,21 @@ internal sealed class CaptionHitTest(Action<WindowDiagnosticReason>? diagnostic)
                 ? WindowDiagnosticReason.TitleContainsPoint
                 : WindowDiagnosticReason.TitleOutsidePoint
         );
-        return (WindowCaption.Hit(title, rect, point, raw, diagnostic), true);
+        return (WindowCaption.Hit(new(title, rect, point), raw, diagnostic), true);
     }
 
-    private int ReadChildCaption(
-        nint target,
-        uint process,
-        Point point,
-        int rootHit,
-        bool rootCaptionRead
-    )
+    private int ReadChildCaption(nint target, uint process, Point point, (int Hit, bool Read) root)
     {
         nint child = WindowFromPhysicalPoint(point);
         if (child == target)
         {
             diagnostic?.Invoke(WindowDiagnosticReason.HitRoot);
-            return rootHit;
+            return root.Hit;
         }
         if (!MatchesChild(child, target, process))
         {
             diagnostic?.Invoke(WindowDiagnosticReason.HitChildUnmatched);
-            return rootHit;
+            return root.Hit;
         }
         int? childHit = QueryHit(child, point);
         // Revalidate after the bounded query so a reparented or replaced child cannot refine the root hit.
@@ -107,9 +104,9 @@ internal sealed class CaptionHitTest(Action<WindowDiagnosticReason>? diagnostic)
             ReportChildHit(child, point, childHit);
         else
             diagnostic?.Invoke(WindowDiagnosticReason.HitChildUnmatched);
-        return rootCaptionRead
-            ? WindowCaption.ResolveChildCaption(rootHit, childHit ?? -1, sameRoot, sameProcess)
-            : rootHit;
+        return root.Read
+            ? WindowCaption.ResolveChildCaption((root.Hit, childHit ?? -1), (sameRoot, sameProcess))
+            : root.Hit;
     }
 
     private static bool MatchesChild(nint child, nint target, uint process) =>

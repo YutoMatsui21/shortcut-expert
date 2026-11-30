@@ -40,40 +40,44 @@ const settings = Buffer.from(
   '{"schemaVersion":1,"muted":["W03"],"opened":true}\r\n',
 );
 
-test("SQLite移行は旧repositoryの未作成JSONの既定値を引き継ぎ、欠落も保持する", () => {
-  for (const present of [[], ["counts.json"], ["settings.json"]]) {
-    const root = fixture();
-    for (const file of present)
-      writeFileSync(
-        join(root, file),
-        file === "counts.json" ? counts : settings,
-      );
-    const first = migrate(root);
-    assert.equal(first.rows, present.includes("counts.json") ? 1 : 0);
-    const db = connect(join(root, "migrated.sqlite"));
-    try {
-      assert.equal(
-        db.prepare("SELECT value FROM meta WHERE name='opened'").get()?.value,
-        String(present.includes("settings.json")),
-      );
-      assert.equal(
-        db.prepare("SELECT state FROM settings WHERE operation='W03'").get()
-          ?.state,
-        present.includes("settings.json") ? "excluded" : "learning",
-      );
-    } finally {
-      db.close();
-    }
-    assert.deepEqual(migrate(root), first);
-    for (const file of ["counts.json", "settings.json"]) {
-      assert.equal(existsSync(join(root, file)), present.includes(file));
-      if (present.includes(file))
-        assert.deepEqual(
-          readFileSync(join(root, file)),
-          file === "counts.json" ? counts : settings,
-        );
-    }
+const legacyFiles = { "counts.json": counts, "settings.json": settings };
+
+function assertMigratedSettings(root: string, settingsPresent: boolean) {
+  const db = connect(join(root, "migrated.sqlite"));
+  try {
+    assert.equal(
+      db.prepare("SELECT value FROM meta WHERE name='opened'").get()?.value,
+      String(settingsPresent),
+    );
+    assert.equal(
+      db.prepare("SELECT state FROM settings WHERE operation='W03'").get()
+        ?.state,
+      settingsPresent ? "excluded" : "learning",
+    );
+  } finally {
+    db.close();
   }
+}
+
+function assertPartialMigration(present: (keyof typeof legacyFiles)[]) {
+  const root = fixture();
+  for (const file of present)
+    writeFileSync(join(root, file), legacyFiles[file]);
+  const first = migrate(root);
+  assert.equal(first.rows, present.includes("counts.json") ? 1 : 0);
+  assertMigratedSettings(root, present.includes("settings.json"));
+  assert.deepEqual(migrate(root), first);
+  for (const file of ["counts.json", "settings.json"] as const) {
+    assert.equal(existsSync(join(root, file)), present.includes(file));
+    if (present.includes(file))
+      assert.deepEqual(readFileSync(join(root, file)), legacyFiles[file]);
+  }
+}
+
+test("SQLite移行は旧repositoryの未作成JSONの既定値を引き継ぎ、欠落も保持する", () => {
+  assertPartialMigration([]);
+  assertPartialMigration(["counts.json"]);
+  assertPartialMigration(["settings.json"]);
 });
 
 test("SQLiteの全削除はledgerも空にし、旧世代を拒否したまま新世代を記録する", () => {

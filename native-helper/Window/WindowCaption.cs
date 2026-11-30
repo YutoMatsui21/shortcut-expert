@@ -6,26 +6,17 @@ internal static class WindowCaption
 {
     // A validated root button/resize/unknown result wins. Only an explicit child caption can refine HTCLIENT.
     internal static int ResolveChildCaption(
-        int rootHit,
-        int childHit,
-        bool sameRoot,
-        bool sameProcess
-    ) => rootHit == 1 && childHit == HTCAPTION && sameRoot && sameProcess ? HTCAPTION : rootHit;
+        (int Root, int Child) hit,
+        (bool SameRoot, bool SameProcess) identity
+    ) => hit is (1, HTCAPTION) && identity is (true, true) ? HTCAPTION : hit.Root;
 
     internal static bool CloseButton(
-        TitleInfo title,
-        Rect window,
-        Point point,
+        WindowCaptionGeometry geometry,
         Action<CloseReason>? diagnostic = null,
         bool rootCloseConfirmed = false
     )
     {
-        string? source = SnapGeometry.Source(
-            title.Bounds[2],
-            title.Bounds[3],
-            title.Bounds[5],
-            window
-        );
+        string? source = geometry.Source;
         diagnostic?.Invoke(
             source == "title-rect" ? CloseReason.GeometryValid
             : source == "hit-fallback" ? CloseReason.GeometryFallback
@@ -38,12 +29,12 @@ internal static class WindowCaption
             );
             return rootCloseConfirmed;
         }
-        if ((title.State[5] & 0x18001) != 0)
+        if (geometry.ButtonDisabled(CaptionButton.Close))
         {
             diagnostic?.Invoke(CloseReason.GeometryDisabled);
             return false;
         }
-        if (!SnapGeometry.Contains(title.Bounds[5], point))
+        if (!geometry.ContainsButton(CaptionButton.Close))
         {
             diagnostic?.Invoke(CloseReason.GeometryOutside);
             return false;
@@ -99,19 +90,12 @@ internal static class WindowCaption
     }
 
     internal static int Hit(
-        TitleInfo info,
-        Rect window,
-        Point point,
+        WindowCaptionGeometry geometry,
         int fallback,
         Action<WindowDiagnosticReason>? diagnostic = null
     )
     {
-        string? source = SnapGeometry.Source(
-            info.Bounds[2],
-            info.Bounds[3],
-            info.Bounds[5],
-            window
-        );
+        string? source = geometry.Source;
         diagnostic?.Invoke(
             source == "title-rect" ? WindowDiagnosticReason.TitleGeometryValid
             : source == "hit-fallback" ? WindowDiagnosticReason.TitleGeometryFallback
@@ -123,15 +107,63 @@ internal static class WindowCaption
         // Client, resize and unknown hits still provide no operation evidence.
         if (source is null)
             return fallback is HTCAPTION or HTMINBUTTON or HTMAXBUTTON or HTCLOSE ? fallback : -1;
-        foreach (var (index, hit) in new[] { (2, HTMINBUTTON), (3, HTMAXBUTTON), (5, HTCLOSE) })
-            if (SnapGeometry.Contains(info.Bounds[index], point))
+        return ResolveTitleButtons(geometry, fallback, diagnostic);
+    }
+
+    private static int ResolveTitleButtons(
+        WindowCaptionGeometry geometry,
+        int fallback,
+        Action<WindowDiagnosticReason>? diagnostic
+    )
+    {
+        foreach (
+            var (button, hit) in new[]
             {
-                if ((info.State[index] & 0x18001) != 0)
-                    diagnostic?.Invoke(WindowDiagnosticReason.TitleButtonDisabled);
-                return (info.State[index] & 0x18001) == 0 ? hit : -1;
+                (CaptionButton.Minimize, HTMINBUTTON),
+                (CaptionButton.Maximize, HTMAXBUTTON),
+                (CaptionButton.Close, HTCLOSE),
             }
-        if (fallback is HTMINBUTTON or HTMAXBUTTON or HTCLOSE)
-            diagnostic?.Invoke(WindowDiagnosticReason.TitleButtonMismatch);
-        return fallback is HTMINBUTTON or HTMAXBUTTON or HTCLOSE ? -1 : fallback;
+        )
+        {
+            if (!geometry.ContainsButton(button))
+                continue;
+            if (geometry.ButtonDisabled(button))
+                diagnostic?.Invoke(WindowDiagnosticReason.TitleButtonDisabled);
+            return geometry.ButtonDisabled(button) ? -1 : hit;
+        }
+        if (fallback is not (HTMINBUTTON or HTMAXBUTTON or HTCLOSE))
+            return fallback;
+        diagnostic?.Invoke(WindowDiagnosticReason.TitleButtonMismatch);
+        return -1;
+    }
+
+    internal readonly struct WindowCaptionGeometry
+    {
+        private readonly TitleInfo info;
+        private readonly Rect window;
+        private readonly Point point;
+
+        internal WindowCaptionGeometry(TitleInfo info, Rect window, Point point)
+        {
+            this.info = info;
+            this.window = window;
+            this.point = point;
+        }
+
+        internal string? Source =>
+            SnapGeometry.Source(info.Bounds[2], info.Bounds[3], info.Bounds[5], window);
+
+        internal bool ContainsButton(CaptionButton button) =>
+            SnapGeometry.Contains(info.Bounds[(int)button], point);
+
+        internal bool ButtonDisabled(CaptionButton button) =>
+            (info.State[(int)button] & 0x18001) != 0;
+    }
+
+    internal enum CaptionButton
+    {
+        Minimize = 2,
+        Maximize = 3,
+        Close = 5,
     }
 }

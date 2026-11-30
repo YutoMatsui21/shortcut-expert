@@ -16,17 +16,9 @@ internal sealed partial class CandidateTracker
             return null;
         return Build(
             "close",
-            candidate.Before,
-            previous with
-            {
-                Show = 0,
-            },
-            candidate,
-            now - candidate.At,
-            true,
-            false,
-            date,
-            candidate.Before.Monitor
+            (candidate.Before, previous with { Show = 0 }),
+            new(candidate, now - candidate.At, true, false),
+            (date, candidate.Before.Monitor)
         );
     }
 
@@ -135,14 +127,9 @@ internal sealed partial class CandidateTracker
             gestures.Complete(candidate.Gesture, new(result.Target, new(result.At, result.After)));
         var outcome = Build(
             input.Operation,
-            before,
-            result.After,
-            candidate,
-            age,
-            matched,
-            moving,
-            result.Date,
-            result.Monitor
+            (before, result.After),
+            new(candidate, age, matched, moving),
+            (result.Date, result.Monitor)
         );
         if (gestures.Pending?.Window == result.Target)
             gestures.Pending = null;

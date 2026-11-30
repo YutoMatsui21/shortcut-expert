@@ -1,32 +1,32 @@
 using System.Text.Json.Serialization;
 
-internal sealed record WindowCandidate(
-    string type,
-    int protocolVersion,
-    int generation,
-    int sequence,
-    string app,
-    string operation,
-    string date,
-    CandidateState before,
-    CandidateState after,
-    bool? afterArranged,
-    string origin,
-    string route,
-    bool injected,
-    bool conflicted,
-    bool moving,
-    bool elevated,
-    bool targetMatched,
-    long inputAgeMs,
-    MonitorBounds? monitor,
-    MonitorBounds? fromMonitor,
-    MonitorBounds? toMonitor,
-    string? moveDirection,
-    bool moveConfirmed = false,
-    bool twoDisplayLayoutConfirmed = false
-)
+internal sealed record WindowCandidate
 {
+    public required string type { get; init; }
+    public required int protocolVersion { get; init; }
+    public required int generation { get; init; }
+    public required int sequence { get; init; }
+    public required string app { get; init; }
+    public required string operation { get; init; }
+    public required string date { get; init; }
+    public required CandidateState before { get; init; }
+    public required CandidateState after { get; init; }
+    public required bool? afterArranged { get; init; }
+    public required string origin { get; init; }
+    public required string route { get; init; }
+    public required bool injected { get; init; }
+    public required bool conflicted { get; init; }
+    public required bool moving { get; init; }
+    public required bool elevated { get; init; }
+    public required bool targetMatched { get; init; }
+    public required long inputAgeMs { get; init; }
+    public required MonitorBounds? monitor { get; init; }
+    public required MonitorBounds? fromMonitor { get; init; }
+    public required MonitorBounds? toMonitor { get; init; }
+    public required string? moveDirection { get; init; }
+    public bool moveConfirmed { get; init; }
+    public bool twoDisplayLayoutConfirmed { get; init; }
+
     [JsonIgnore]
     internal int Transaction { get; init; }
 }

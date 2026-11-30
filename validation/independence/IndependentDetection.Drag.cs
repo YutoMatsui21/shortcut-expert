@@ -144,33 +144,32 @@ internal static partial class IndependentDetection
         );
 
     private static WindowCandidate SingleDragCandidate(Drag g, bool move, string? direction) =>
-        new(
-            "candidate",
-            1,
-            g.Id.Generation,
-            1,
-            "ordinary-window",
-            move ? "monitor-move" : "maximize",
-            Date,
-            new(WindowShow(g.Before.Show), g.Before.Arranged),
-            new(WindowShow(g.After.Show)),
-            g.After.Arranged,
-            "mouse",
-            move ? "caption-drag" : "caption-top-drag",
-            false,
-            false,
-            false,
-            false,
-            true,
-            g.StartAge,
-            g.After.Monitor,
-            g.Before.Monitor,
-            g.After.Monitor,
-            direction,
-            move,
-            move
-        )
+        new()
         {
+            type = "candidate",
+            protocolVersion = 1,
+            generation = g.Id.Generation,
+            sequence = 1,
+            app = "ordinary-window",
+            operation = move ? "monitor-move" : "maximize",
+            date = Date,
+            before = new(WindowShow(g.Before.Show), g.Before.Arranged),
+            after = new(WindowShow(g.After.Show)),
+            afterArranged = g.After.Arranged,
+            origin = "mouse",
+            route = move ? "caption-drag" : "caption-top-drag",
+            injected = false,
+            conflicted = false,
+            moving = false,
+            elevated = false,
+            targetMatched = true,
+            inputAgeMs = g.StartAge,
+            monitor = g.After.Monitor,
+            fromMonitor = g.Before.Monitor,
+            toMonitor = g.After.Monitor,
+            moveDirection = direction,
+            moveConfirmed = move,
+            twoDisplayLayoutConfirmed = move,
             Transaction = g.Id.Input,
         };
 

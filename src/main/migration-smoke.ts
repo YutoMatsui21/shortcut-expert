@@ -7,16 +7,10 @@ import { selectPage } from "./learning-smoke";
 import { SqliteRepository } from "./sqlite-repository";
 import { waitFor } from "./storage-smoke";
 
-export async function runMigrationSmoke({
-  coach,
-  window,
-  repository,
-}: {
-  coach: DurableCoach;
-  window: BrowserWindow;
-  repository: unknown;
-}) {
-  assert.ok(repository instanceof SqliteRepository);
+async function checkMigratedLearning(
+  window: BrowserWindow,
+  coach: DurableCoach,
+): Promise<void> {
   assert.equal(
     coach.snapshot().observing,
     false,
@@ -48,13 +42,18 @@ export async function runMigrationSmoke({
     ),
     ["7", "learning-mastered", "rate"],
   );
-  await selectPage(window, "記録");
+}
+
+async function checkMigratedRows(repository: SqliteRepository): Promise<void> {
   const old = "2020-01-02";
   const rows = await repository.query(old, old);
   assert.equal(rows.counts[old].W03?.mouse, 7);
   assert.equal(rows.counts[old].W03?.key, 5);
   assert.equal(rows.counts[old].W09?.mouse, 100);
   assert.equal(rows.coverage[old].W03?.knowledge, "legacy-unknown");
+}
+
+async function checkMigratedRecords(window: BrowserWindow): Promise<void> {
   const summary = await window.webContents.executeJavaScript(
     "window.coach.getRecordSummary()",
   );
@@ -95,6 +94,22 @@ export async function runMigrationSmoke({
     );
     throw error;
   }
+}
+
+export async function runMigrationSmoke({
+  coach,
+  window,
+  repository,
+}: {
+  coach: DurableCoach;
+  window: BrowserWindow;
+  repository: unknown;
+}) {
+  assert.ok(repository instanceof SqliteRepository);
+  await checkMigratedLearning(window, coach);
+  await selectPage(window, "記録");
+  await checkMigratedRows(repository);
+  await checkMigratedRecords(window);
   assert.equal(
     await readFile(join(app.getPath("userData"), "counts.json"), "utf8"),
     '  {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5},"W09":{"mouse":100,"key":100}}}}\n',
