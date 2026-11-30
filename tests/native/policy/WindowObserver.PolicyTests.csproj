@@ -86,6 +86,14 @@
       Link="IndependentDetection.cs"
     />
     <Compile
+      Include="../../../validation/independence/IndependentDetection.Drag.cs"
+      Link="IndependentDetection.Drag.cs"
+    />
+    <Compile
+      Include="../../../validation/independence/IndependentDetection.Click.cs"
+      Link="IndependentDetection.Click.cs"
+    />
+    <Compile
       Include="../../../native-helper/Window/InactiveCaptionPolicy.cs"
       Link="InactiveCaptionPolicy.cs"
     />
