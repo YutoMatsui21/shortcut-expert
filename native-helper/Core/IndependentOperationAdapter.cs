@@ -30,17 +30,7 @@ internal sealed class IndependentOperationAdapter
                     results.Begin(mouse, e.At);
                 break;
             case KeyPressEvent:
-                var input =
-                    tracker.Placement.Input
-                    ?? gestures.Maximize
-                    ?? (
-                        gestures.Pending
-                            is { Route: "win-shift-left" or "win-shift-right" or "win-down" } move
-                            ? move
-                            : null
-                    );
-                if (input is not null)
-                    results.Begin(input, e.At);
+                ObserveKey(e.At);
                 break;
             case ObservedEvent { Kind: ObservedKind.MoveStart }:
                 if (gestures.Drags.TryGetValue(e.Target, out var drag))
@@ -48,6 +38,18 @@ internal sealed class IndependentOperationAdapter
                 break;
         }
     }
+
+    private void ObserveKey(long at)
+    {
+        var input = tracker.Placement.Input ?? gestures.Maximize ?? PendingKey();
+        if (input is not null)
+            results.Begin(input, at);
+    }
+
+    private GestureManager.Input? PendingKey() =>
+        gestures.Pending is { Route: "win-shift-left" or "win-shift-right" or "win-down" } move
+            ? move
+            : null;
 
     internal void Finish(MoveEndEvent e)
     {
@@ -59,17 +61,7 @@ internal sealed class IndependentOperationAdapter
         }
         if (e.After is not { } after || gestures.Release is not { } release)
             return;
-        var f = new DragDetectionFacts(
-            input.Before,
-            after,
-            release.Point,
-            release.Monitor,
-            release.Work,
-            input.At,
-            !input.Injected && !input.Conflicted && input.Matched && e.Foreground == e.Target,
-            input.Gesture.ReleasedAt is not null,
-            input.CaptionPress
-        );
+        var f = new DragDetectionFacts(input.Before, after, release, DragEvidence(input, e));
         results.Finish(
             after,
             e.At,
@@ -80,6 +72,14 @@ internal sealed class IndependentOperationAdapter
             HalfPlacementDetector.Drag(f)
         );
     }
+
+    private static DragInputEvidence DragEvidence(GestureManager.Input input, MoveEndEvent e) =>
+        new(
+            input.At,
+            !input.Injected && !input.Conflicted && input.Matched && e.Foreground == e.Target,
+            input.Gesture.ReleasedAt is not null,
+            input.CaptionPress
+        );
 
     private bool TracksInput(nint target) =>
         gestures.Drags.ContainsKey(target)
@@ -173,7 +173,7 @@ internal sealed class IndependentOperationAdapter
             o.After!,
             o.At,
             null,
-            MaximizeDetector.Key(gestures.Maximize, o.After!, o.At),
+            MaximizeDetector.Key(gestures.Maximize, new(o.At, o.After!)),
             facts is null ? null : QuarterPlacementDetector.Key(facts),
             null,
             facts is null ? null : HalfPlacementDetector.Key(facts)
@@ -200,7 +200,7 @@ internal sealed class IndependentOperationAdapter
 
     private void FinishMaximize(GestureManager.Input input, OperationObservation o)
     {
-        var proof = MaximizeDetector.Key(input, o.After!, o.At);
+        var proof = MaximizeDetector.Key(input, new(o.At, o.After!));
         if (proof is null)
             return;
         results.Finish(o.After!, o.At, null, proof, null);
@@ -216,7 +216,7 @@ internal sealed class IndependentOperationAdapter
             tracker.ClearInput();
             return;
         }
-        var proof = MonitorMoveDetector.Key(input, o.After!, o.At);
+        var proof = MonitorMoveDetector.Key(input, new(o.At, o.After!));
         if (proof is null)
             return;
         results.Finish(o.After!, o.At, proof, null, null);
@@ -229,8 +229,7 @@ internal sealed class IndependentOperationAdapter
             return;
         var maximize = MaximizeDetector.Click(
             input,
-            o.After!,
-            o.At,
+            new(o.At, o.After!),
             !gestures.Moving.Contains(o.Target)
         );
         bool moving = gestures.Moving.Contains(o.Target);

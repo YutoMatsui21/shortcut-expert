@@ -30,16 +30,18 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Mouse(11, before, 1, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, before, 1, default, 500, 0, false, true));
                     tracker.MouseReleased(default, screen, screen, 0);
                     var result = (WindowCandidate)
-                        tracker.Complete(11, before, after, 500, foreground, "2026-10-28", screen)!;
+                        tracker.Complete(
+                            new(0, 11, 500, before, after, foreground, "2026-10-28", screen)
+                        )!;
                     Equal("mouse", result.origin);
                     Equal("mouse-state-fallback", result.route);
                     sample(result, expected);
                     // Repeated state events cannot consume the click twice, even with a stale cache.
                     var duplicate =
-                        tracker.Complete(11, before, after, 501, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 501, before, after, 11, "2026-10-28", screen))
                         as WindowCandidate;
                     Equal(false, duplicate?.origin == "mouse");
                 }
@@ -118,14 +120,14 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Mouse(11, start, 1, default, 0, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 0, start, 1, default, 500, 0, false, true));
                 Equal<object?>(
                     null,
-                    tracker.Complete(11, start, max, 20, 11, "2026-10-28", screen)
+                    tracker.Complete(new(0, 11, 20, start, max, 11, "2026-10-28", screen))
                 );
                 tracker.MouseReleased(default, screen, screen, 0);
                 var result = (WindowCandidate)
-                    tracker.Complete(11, max, max, 40, 11, "2026-10-28", screen)!;
+                    tracker.Complete(new(0, 11, 40, max, max, 11, "2026-10-28", screen))!;
                 Equal("mouse-state-fallback", result.route);
                 sample(result, "W03");
             }
@@ -156,11 +158,11 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Mouse(11, start, 1, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, start, 1, default, 500, 0, false, true));
                     tracker.MouseReleased(default, screen, screen, 0);
                     tracker.MouseMessage(message);
                     var result = (WindowCandidate)
-                        tracker.Complete(11, start, max, 100, 11, "2026-10-28", screen)!;
+                        tracker.Complete(new(0, 11, 100, start, max, 11, "2026-10-28", screen))!;
                     Equal("unknown", result.origin);
                     sample(result, null);
                 }
@@ -171,11 +173,11 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Mouse(11, start, 1, default, 0, 500, 0, false, true);
+                    tracker.Mouse(new(0, 11, 0, start, 1, default, 500, 0, false, true));
                     tracker.MouseReleased(default, screen, screen, 0);
                     tracker.MouseMoved(default, flags);
                     var result = (WindowCandidate)
-                        tracker.Complete(11, start, max, 100, 11, "2026-10-28", screen)!;
+                        tracker.Complete(new(0, 11, 100, start, max, 11, "2026-10-28", screen))!;
                     Equal("unknown", result.origin);
                     sample(result, null);
                 }
@@ -186,17 +188,20 @@ internal static partial class Program
     {
         if (reason != "no-click")
             tracker.Mouse(
-                reason == "other-window" ? 12 : 11,
-                start,
-                1,
-                default,
-                0,
-                500,
-                reason == "injected" ? LLMHF_INJECTED
-                    : reason == "lower-injected" ? LLMHF_LOWER_IL_INJECTED
-                    : 0,
-                reason == "held-modifier",
-                reason != "initial-foreground"
+                new(
+                    0,
+                    reason == "other-window" ? 12 : 11,
+                    0,
+                    start,
+                    1,
+                    default,
+                    500,
+                    reason == "injected" ? LLMHF_INJECTED
+                        : reason == "lower-injected" ? LLMHF_LOWER_IL_INJECTED
+                        : 0,
+                    reason == "held-modifier",
+                    reason != "initial-foreground"
+                )
             );
     }
 
@@ -209,11 +214,11 @@ internal static partial class Program
         if (reason == "key-up")
             tracker.CancelMouseState(); // Observer cancels on every key event, including key-up.
         if (reason == "key")
-            tracker.Key(11, start, 0x41, false, false, 10, 0);
+            tracker.Key(new(0, 11, 10, start, 0x41, false, false, 0));
         if (reason == "modifier")
-            tracker.Key(11, start, VK_SHIFT, false, true, 10, 0);
+            tracker.Key(new(0, 11, 10, start, VK_SHIFT, false, true, 0));
         if (reason == "other-click")
-            tracker.Mouse(12, start, 1, default, 10, 500, 0, false, true);
+            tracker.Mouse(new(0, 12, 10, start, 1, default, 500, 0, false, true));
         if (reason == "drag")
             tracker.MoveStart(11, 10);
         if (reason == "move-return")
@@ -249,17 +254,20 @@ internal static partial class Program
         var start = fixture.Start;
         var max = fixture.Maximized;
         return tracker.Complete(
-                11,
-                start,
-                reason == "unchanged" ? start
-                    : reason == "process" ? max with { Process = 8 }
-                    : max,
-                reason == "expired" ? 501
-                    : reason == "negative-age" ? -1
-                    : 100,
-                reason == "foreground" ? 12 : 11,
-                "2026-10-28",
-                fixture.Screen
+                new(
+                    0,
+                    11,
+                    reason == "expired" ? 501
+                        : reason == "negative-age" ? -1
+                        : 100,
+                    start,
+                    reason == "unchanged" ? start
+                        : reason == "process" ? max with { Process = 8 }
+                        : max,
+                    reason == "foreground" ? 12 : 11,
+                    "2026-10-28",
+                    fixture.Screen
+                )
             ) as WindowCandidate;
     }
 }

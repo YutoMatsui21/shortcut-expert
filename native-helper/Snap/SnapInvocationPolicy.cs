@@ -19,55 +19,70 @@ internal sealed class SnapDwell
         last = -1;
     }
 
-    internal bool Sample(
-        nint next,
-        long now,
-        bool knownExit,
-        bool buttons,
-        bool physical,
-        bool? enabled,
-        uint process = 0,
-        bool verified = true
-    )
+    internal readonly record struct Target(
+        nint Window,
+        uint Process = 0,
+        bool KnownExit = false,
+        bool Verified = true
+    );
+
+    internal readonly record struct HoverInput(bool Buttons, bool Physical, bool? Enabled)
     {
-        if (buttons || !physical || enabled != true)
-            return Step(0, now, knownExit && physical);
-        return Step(next, now, knownExit, process, verified);
+        internal bool Active => !Buttons && Physical && Enabled == true;
     }
 
-    internal bool Step(
-        nint next,
-        long now,
-        bool knownExit = false,
-        uint process = 0,
-        bool verified = true
-    )
+    internal readonly record struct Observation(Target Target, long At);
+
+    internal bool Sample(Observation observation, HoverInput input)
     {
-        if (last >= 0 && (now < last || now - last > 200))
-            target = default;
-        last = now;
-        if (!verified)
+        if (!input.Active)
         {
-            next = 0;
-            knownExit = false;
+            bool knownExit = observation.Target.KnownExit && input.Physical;
+            return Step(observation with { Target = new Target(0, KnownExit: knownExit) });
         }
-        if (next == 0)
-        {
+        return Step(observation);
+    }
+
+    internal bool Step(nint next, long now) => Step(new(new Target(next), now));
+
+    internal bool Step(Observation observation)
+    {
+        AdvanceClock(observation);
+        if (!observation.Target.Verified)
+            return Leave(observation with { Target = new Target(0) });
+        return observation.Target.Window == 0 ? Leave(observation) : Dwell(observation);
+    }
+
+    private void AdvanceClock(Observation observation)
+    {
+        if (last >= 0 && IsTimingGap(observation))
             target = default;
-            since = now;
-            if (knownExit)
-                latched = default;
-            return false;
-        }
-        var identity = (next, process);
+        last = observation.At;
+    }
+
+    private bool IsTimingGap(Observation observation) =>
+        observation.At < last || observation.At - last > 200;
+
+    private bool Leave(Observation observation)
+    {
+        target = default;
+        since = observation.At;
+        if (observation.Target.KnownExit)
+            latched = default;
+        return false;
+    }
+
+    private bool Dwell(Observation observation)
+    {
+        var identity = (observation.Target.Window, observation.Target.Process);
         if (identity != target)
         {
             target = identity;
-            since = now;
+            since = observation.At;
         }
         if (latched.Window != 0 && identity != latched)
             latched = default;
-        if (identity == latched || now - since < 500)
+        if (identity == latched || observation.At - since < 500)
             return false;
         latched = identity;
         return true;
@@ -90,47 +105,63 @@ internal sealed class SnapKeys
         modifiers.Clear();
     }
 
-    internal bool Step(uint key, bool down, bool injected)
+    internal readonly record struct KeyInput(uint Key, bool Down, bool Injected);
+
+    internal bool Step(KeyInput input)
     {
-        if (injected)
+        if (input.Injected)
         {
             tainted = true;
             return false;
         }
-        if (key is 0x10 or 0x11 or 0x12 || key is >= 0xa0 and <= 0xa5)
+        switch (input.Key)
         {
-            if (down)
-                modifiers.Add(key);
-            else
-                modifiers.Remove(key);
+            case 0x10 or 0x11 or 0x12 or >= 0xa0 and <= 0xa5:
+                TrackModifier(input);
+                break;
+            case 0x5b:
+                left = input.Down;
+                break;
+            case 0x5c:
+                right = input.Down;
+                break;
+            case 0x5a:
+                return ObserveZ(input);
         }
-        if (key == 0x5b)
-            left = down;
-        if (key == 0x5c)
-            right = down;
-        if (key != 0x5a)
-            return false;
-        bool fire = down && !z && (left || right) && modifiers.Count == 0 && !tainted;
-        z = down;
+        return false;
+    }
+
+    private void TrackModifier(KeyInput input)
+    {
+        if (input.Down)
+            modifiers.Add(input.Key);
+        else
+            modifiers.Remove(input.Key);
+    }
+
+    private bool ObserveZ(KeyInput input)
+    {
+        bool fire = input.Down && !z && HasCleanWinChord();
+        z = input.Down;
         return fire;
     }
+
+    private bool HasCleanWinChord() => (left || right) && modifiers.Count == 0 && !tainted;
 }
 
 internal readonly record struct SnapSettings(bool? Key, bool? Hover)
 {
     internal static SnapSettings Resolve(bool? spi, object? arrangement, object? flyout)
     {
-        if (
-            spi is null
-            || arrangement is not string text
-            || text is not ("0" or "1")
-            || spi != (text == "1")
-        )
+        if (spi is null || !SettingsAgree(spi.Value, arrangement))
             return new(null, null);
         if (spi == false)
             return new(false, false);
         return new(true, flyout is int value && value is 0 or 1 ? value == 1 : null);
     }
+
+    private static bool SettingsAgree(bool spi, object? arrangement) =>
+        arrangement is string text && text is "0" or "1" && spi == (text == "1");
 }
 
 internal static class SnapGeometry
@@ -151,26 +182,22 @@ internal static class SnapGeometry
 
     internal static string? Source(Rect min, Rect max, Rect close, Rect window)
     {
-        if (Empty(min) && Empty(max) && Empty(close))
+        if (AllEmpty(min, max, close))
             return "hit-fallback";
-        if (
-            !Nonempty(window)
-            || !Nonempty(max)
-            || !Nonempty(close)
-            || !Within(max, window)
-            || !Within(close, window)
-            || Overlaps(max, close)
-            || (
-                !Empty(min)
-                && (
-                    !Nonempty(min)
-                    || !Within(min, window)
-                    || Overlaps(min, max)
-                    || Overlaps(min, close)
-                )
-            )
-        )
+        if (!Nonempty(window) || !ValidRequiredButtons(max, close, window))
             return null;
-        return "title-rect";
+        return ValidMinimizeButton(min, max, close, window) ? "title-rect" : null;
     }
+
+    private static bool AllEmpty(Rect min, Rect max, Rect close) =>
+        Empty(min) && Empty(max) && Empty(close);
+
+    private static bool ValidButton(Rect button, Rect window) =>
+        Nonempty(button) && Within(button, window);
+
+    private static bool ValidRequiredButtons(Rect max, Rect close, Rect window) =>
+        ValidButton(max, window) && ValidButton(close, window) && !Overlaps(max, close);
+
+    private static bool ValidMinimizeButton(Rect min, Rect max, Rect close, Rect window) =>
+        Empty(min) || (ValidButton(min, window) && !Overlaps(min, max) && !Overlaps(min, close));
 }

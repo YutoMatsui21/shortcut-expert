@@ -116,15 +116,9 @@ internal static partial class Program
                     var result =
                         (
                             route == "top-drag"
-                                ? tracker.FinishMove(11, after, 200, 11, "2026-10-28")
+                                ? tracker.FinishMove(new(0, 11, 200, after, 11, "2026-10-28"))
                                 : tracker.Complete(
-                                    11,
-                                    before,
-                                    after!,
-                                    200,
-                                    11,
-                                    "2026-10-28",
-                                    screen
+                                    new(0, 11, 200, before, after!, 11, "2026-10-28", screen)
                                 )
                         ) as WindowCandidate;
                     Equal(true, result is not null);
@@ -153,13 +147,16 @@ internal static partial class Program
         if (route.StartsWith("win-"))
         {
             tracker.Key(
-                11,
-                before,
-                route == "win-up" ? (uint)VK_UP : (uint)VK_DOWN,
-                true,
-                false,
-                0,
-                0
+                new(
+                    0,
+                    11,
+                    0,
+                    before,
+                    route == "win-up" ? (uint)VK_UP : (uint)VK_DOWN,
+                    true,
+                    false,
+                    0
+                )
             );
             return;
         }
@@ -180,9 +177,9 @@ internal static partial class Program
             "min-button" => HTMINBUTTON,
             _ => HTMAXBUTTON,
         };
-        tracker.Mouse(11, before, hit, default, 0, 500, 0, false, true);
+        tracker.Mouse(new(0, 11, 0, before, hit, default, 500, 0, false, true));
         if (route.StartsWith("double-"))
-            tracker.Mouse(11, before, hit, default, 100, 500, 0, false, true);
+            tracker.Mouse(new(0, 11, 100, before, hit, default, 500, 0, false, true));
         if (route == "top-drag")
         {
             tracker.MoveStart(11, 100);

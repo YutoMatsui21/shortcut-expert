@@ -22,7 +22,13 @@ internal sealed class OperationResultSession(
         if (ReferenceEquals(input?.Gesture, value.Gesture))
             return;
         pending?.Cancel();
-        input = value with { Origin = value.Gesture.Source == "key" ? "key" : "mouse" };
+        input = value with
+        {
+            Description = value.Description with
+            {
+                Origin = value.Gesture.Source == "key" ? "key" : "mouse",
+            },
+        };
         now = at;
         // Mouse drags are bounded by MOVESIZEEND, keys by the series deadline.
         long deadline =
@@ -39,7 +45,7 @@ internal sealed class OperationResultSession(
         if (pending is null || input is null)
             return false;
         now = at;
-        if (!gestures.Complete(input.Gesture, input.Window, after, at))
+        if (!gestures.Complete(input.Gesture, new(input.Window, new(at, after))))
         {
             pending.Cancel();
             return false;

@@ -43,15 +43,18 @@ internal static class MouseShadowClicks
         {
             var p = presses[i];
             tracker.Mouse(
-                p.SameTarget ? 11 : 12,
-                p.Before,
-                p.Hit,
-                p.Point,
-                p.At,
-                doubleTime,
-                p.Injected ? 1u : 0u,
-                p.Conflict,
-                p.ForegroundAtPress
+                new(
+                    0,
+                    p.SameTarget ? 11 : 12,
+                    p.At,
+                    p.Before,
+                    p.Hit,
+                    p.Point,
+                    doubleTime,
+                    p.Injected ? 1u : 0u,
+                    p.Conflict,
+                    p.ForegroundAtPress
+                )
             );
             if (p.FurthestPoint is { } moved)
                 tracker.MouseMoved(moved, 0);
@@ -61,13 +64,16 @@ internal static class MouseShadowClicks
                 tracker.MouseReleased(p.Point, null, null, p.Injected ? 1u : 0u);
             result =
                 tracker.Complete(
-                    11,
-                    p.Before,
-                    i + 1 < presses.Count ? presses[i + 1].Before : after,
-                    i + 1 < presses.Count ? p.Up : at,
-                    foregroundAtResult ? 11 : 12,
-                    "2026-11-07",
-                    null
+                    new(
+                        0,
+                        11,
+                        i + 1 < presses.Count ? p.Up : at,
+                        p.Before,
+                        i + 1 < presses.Count ? presses[i + 1].Before : after,
+                        foregroundAtResult ? 11 : 12,
+                        "2026-11-07",
+                        null
+                    )
                 ) as WindowCandidate;
         }
         var last = presses[^1];

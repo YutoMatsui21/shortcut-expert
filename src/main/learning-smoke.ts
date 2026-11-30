@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import { learningOperations } from "../shared/learning";
+import { learningOperations } from "../shared/learning.ts";
 
 export async function waitForLearning(
   window: BrowserWindow,

@@ -24,7 +24,7 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, normal, VK_UP, true, false, 0, 0);
+                tracker.Key(new(0, 11, 0, normal, VK_UP, true, false, 0));
                 var result = Complete(tracker);
                 Equal("key", result.GetProperty("origin").GetString());
                 Equal("win-up", result.GetProperty("route").GetString());
@@ -75,7 +75,7 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Key(11, normal, VK_UP, true, false, 0, flags);
+                    tracker.Key(new(0, 11, 0, normal, VK_UP, true, false, flags));
                     Equal(true, Complete(tracker).GetProperty("injected").GetBoolean());
                 }
             );
@@ -102,7 +102,7 @@ internal static partial class Program
                 {
                     var tracker = Tracker();
                     Mouse(tracker);
-                    tracker.Key(11, null, modifier, false, false, 1, 0);
+                    tracker.Key(new(0, 11, 1, null, modifier, false, false, 0));
                     Equal(true, Complete(tracker).GetProperty("conflicted").GetBoolean());
                 }
             );
@@ -112,7 +112,7 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 Mouse(tracker);
-                tracker.Key(11, normal, VK_UP, true, false, 1, 0);
+                tracker.Key(new(0, 11, 1, normal, VK_UP, true, false, 0));
                 Equal(true, Complete(tracker).GetProperty("conflicted").GetBoolean());
             }
         );
@@ -171,15 +171,18 @@ internal static partial class Program
                 var tracker = Tracker();
                 Mouse(tracker, HTCAPTION);
                 tracker.Mouse(
-                    11,
-                    normal,
-                    HTCAPTION,
-                    new Point { X = -95, Y = 20 },
-                    1,
-                    500,
-                    0,
-                    false,
-                    true
+                    new(
+                        0,
+                        11,
+                        1,
+                        normal,
+                        HTCAPTION,
+                        new Point { X = -95, Y = 20 },
+                        500,
+                        0,
+                        false,
+                        true
+                    )
                 );
                 Equal("unknown", Complete(tracker).GetProperty("route").GetString());
             }
@@ -193,7 +196,7 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, normal, VK_UP, false, false, 0, 0);
+                tracker.Key(new(0, 11, 0, normal, VK_UP, false, false, 0));
                 Equal("unknown", Complete(tracker).GetProperty("origin").GetString());
             }
         );
@@ -202,7 +205,7 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, normal, VK_UP, true, true, 0, 0);
+                tracker.Key(new(0, 11, 0, normal, VK_UP, true, true, 0));
                 Equal("unknown", Complete(tracker).GetProperty("origin").GetString());
             }
         );
@@ -212,7 +215,7 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 Mouse(tracker);
-                tracker.Key(11, null, VK_UP, true, false, 1, 0);
+                tracker.Key(new(0, 11, 1, null, VK_UP, true, false, 0));
                 Equal("unknown", Complete(tracker).GetProperty("origin").GetString());
             }
         );
@@ -320,7 +323,7 @@ internal static partial class Program
                 Complete(tracker);
                 Equal<object?>(
                     null,
-                    tracker.Complete(11, maximized, maximized, 136, 11, "2026-10-11", null)
+                    tracker.Complete(new(0, 11, 136, maximized, maximized, 11, "2026-10-11", null))
                 );
             }
         );
@@ -330,18 +333,21 @@ internal static partial class Program
             {
                 var tracker = Tracker();
                 tracker.Mouse(
-                    11,
-                    normal with
-                    {
-                        Arranged = true,
-                    },
-                    HTMAXBUTTON,
-                    default,
-                    0,
-                    500,
-                    0,
-                    false,
-                    true
+                    new(
+                        0,
+                        11,
+                        0,
+                        normal with
+                        {
+                            Arranged = true,
+                        },
+                        HTMAXBUTTON,
+                        default,
+                        500,
+                        0,
+                        false,
+                        true
+                    )
                 );
                 Equal(
                     true,
@@ -362,16 +368,19 @@ internal static partial class Program
                 Equal<object?>(
                     null,
                     tracker.Complete(
-                        11,
-                        normal,
-                        maximized with
-                        {
-                            Process = 8,
-                        },
-                        135,
-                        11,
-                        "2026-10-11",
-                        null
+                        new(
+                            0,
+                            11,
+                            135,
+                            normal,
+                            maximized with
+                            {
+                                Process = 8,
+                            },
+                            11,
+                            "2026-10-11",
+                            null
+                        )
                     )
                 );
             }
@@ -399,15 +408,18 @@ internal static partial class Program
                 Mouse(tracker, HTCAPTION);
                 var replacement = normal with { Process = 8 };
                 tracker.Mouse(
-                    11,
-                    replacement,
-                    HTCAPTION,
-                    new Point { X = -100, Y = 20 },
-                    100,
-                    500,
-                    0,
-                    false,
-                    true
+                    new(
+                        0,
+                        11,
+                        100,
+                        replacement,
+                        HTCAPTION,
+                        new Point { X = -100, Y = 20 },
+                        500,
+                        0,
+                        false,
+                        true
+                    )
                 );
                 Equal(
                     "unknown",

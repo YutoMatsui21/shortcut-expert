@@ -87,9 +87,7 @@ internal static class WindowCloseTests
         var protocol = new CandidateSink(messages.Add);
         protocol.Start(1, 2);
         protocol.Close(
-            1,
-            mouse ? 3000 : 3001,
-            "2026-10-28",
+            new(1, mouse ? 3000 : 3001, "2026-10-28"),
             result!.Origin,
             new(true, true, result.Age, result.Monitor)
         );
@@ -106,9 +104,7 @@ internal static class WindowCloseTests
         );
         protocol.Stop();
         protocol.Close(
-            1,
-            2,
-            "2026-10-28",
+            new(1, 2, "2026-10-28"),
             result.Origin,
             new(true, true, result.Age, result.Monitor)
         );

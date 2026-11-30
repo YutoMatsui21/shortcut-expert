@@ -102,17 +102,20 @@ internal static class MouseDetectionShadow
         var tracker = new CandidateTracker();
         tracker.Reset(1);
         tracker.Mouse(
-            11,
-            d.Before,
-            d.Resize ? 10
-                : d.InputCaption ? HTCAPTION
-                : 1,
-            default,
-            0,
-            500,
-            d.Injected ? 1u : 0u,
-            d.Conflict,
-            d.Target
+            new(
+                0,
+                11,
+                0,
+                d.Before,
+                d.Resize ? 10
+                    : d.InputCaption ? HTCAPTION
+                    : 1,
+                default,
+                500,
+                d.Injected ? 1u : 0u,
+                d.Conflict,
+                d.Target
+            )
         );
         tracker.MoveStart(11, d.StartAge);
         if (d.Cancelled || !d.Physical || !d.Stable)
@@ -120,7 +123,7 @@ internal static class MouseDetectionShadow
         if (d.Released)
             tracker.MouseReleased(d.Release, d.ReleaseMonitor, d.ReleaseWork, d.Injected ? 1u : 0u);
         return d.Terminal
-            ? tracker.FinishMove(d.Target ? 11 : 12, d.After, 500, 11, "2026-11-07")
+            ? tracker.FinishMove(new(0, d.Target ? 11 : 12, 500, d.After, 11, "2026-11-07"))
             : null;
     }
 

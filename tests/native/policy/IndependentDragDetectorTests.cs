@@ -45,12 +45,8 @@ internal static partial class Program
                     var facts = new DragDetectionFacts(
                         before,
                         end,
-                        point,
-                        end.Monitor!,
-                        end.Work!,
-                        100,
-                        true,
-                        true
+                        (end.Monitor!, end.Work!, point),
+                        new(100, true, true, true)
                     );
                     IndependentProof?[] parts =
                     [
@@ -63,45 +59,50 @@ internal static partial class Program
                     Equal(parts[0], MonitorMoveDetector.Drag(facts));
                     Equal(parts[1], MaximizeDetector.Drag(facts));
                     Equal(parts[2], QuarterPlacementDetector.Drag(facts));
-                    foreach (
-                        var invalid in new[]
-                        {
-                            facts with
-                            {
-                                InputValid = false,
-                            },
-                            facts with
-                            {
-                                Released = false,
-                            },
-                            facts with
-                            {
-                                After = end with { Process = 8 },
-                            },
-                            facts with
-                            {
-                                After = end with { DisplayLayout = "changed" },
-                            },
-                            facts with
-                            {
-                                ReleaseMonitor = before.Monitor!,
-                            },
-                            facts with
-                            {
-                                After = end with { Monitor = null },
-                            },
-                            facts with
-                            {
-                                After = end with { MouseDockThresholdPx = 32 },
-                            },
-                        }
-                    )
-                    {
-                        Equal<IndependentProof?>(null, MonitorMoveDetector.Drag(invalid));
-                        Equal<IndependentProof?>(null, MaximizeDetector.Drag(invalid));
-                        Equal<IndependentProof?>(null, QuarterPlacementDetector.Drag(invalid));
-                    }
+                    CheckInvalidDragFacts(facts);
                 }
             );
+    }
+
+    private static void CheckInvalidDragFacts(DragDetectionFacts facts)
+    {
+        foreach (
+            var invalid in new[]
+            {
+                facts with
+                {
+                    Input = facts.Input with { InputValid = false },
+                },
+                facts with
+                {
+                    Input = facts.Input with { Released = false },
+                },
+                facts with
+                {
+                    After = facts.After with { Process = 8 },
+                },
+                facts with
+                {
+                    After = facts.After with { DisplayLayout = "changed" },
+                },
+                facts with
+                {
+                    Release = (facts.Before.Monitor!, facts.Release.Work, facts.Release.Point),
+                },
+                facts with
+                {
+                    After = facts.After with { Monitor = null },
+                },
+                facts with
+                {
+                    After = facts.After with { MouseDockThresholdPx = 32 },
+                },
+            }
+        )
+        {
+            Equal<IndependentProof?>(null, MonitorMoveDetector.Drag(invalid));
+            Equal<IndependentProof?>(null, MaximizeDetector.Drag(invalid));
+            Equal<IndependentProof?>(null, QuarterPlacementDetector.Drag(invalid));
+        }
     }
 }

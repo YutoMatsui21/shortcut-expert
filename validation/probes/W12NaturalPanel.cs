@@ -69,6 +69,20 @@ class W12NaturalPanel
             return 2;
         directory = args[0];
         Application.EnableVisualStyles();
+        var form = CreatePanel();
+        AddTrialButtons(form);
+        AddResults(form);
+        AddSlot(form);
+        var target = AddTarget(form);
+        var timer = WatchStatus(form, target);
+        Application.Run(form);
+        target.Dispose();
+        timer.Dispose();
+        return 0;
+    }
+
+    static Form CreatePanel()
+    {
         var form = new Form
         {
             Text = "W12 natural input - manual trials",
@@ -101,6 +115,11 @@ class W12NaturalPanel
             Width = 140,
         };
         form.Controls.Add(paused);
+        return form;
+    }
+
+    static void AddTrialButtons(Form form)
+    {
         arm = new Button
         {
             Text = "ARM",
@@ -142,6 +161,10 @@ class W12NaturalPanel
             cancel.Enabled = false;
             Send("cancel");
         };
+    }
+
+    static void AddResults(Form form)
+    {
         status = new Label
         {
             Left = 15,
@@ -162,6 +185,10 @@ class W12NaturalPanel
             ScrollBars = ScrollBars.Vertical,
         };
         form.Controls.Add(results);
+    }
+
+    static void AddSlot(Form form)
+    {
         slot = new NumericUpDown
         {
             Left = 490,
@@ -172,6 +199,10 @@ class W12NaturalPanel
             Value = 1,
         };
         form.Controls.Add(slot);
+    }
+
+    static Form AddTarget(Form form)
+    {
         var target = new Form
         {
             Text = "W12 taskbar fixture target",
@@ -207,34 +238,15 @@ class W12NaturalPanel
         };
         show.Click += (s, e) => target.Show();
         form.Controls.Add(show);
+        return target;
+    }
+
+    static Timer WatchStatus(Form form, Form target)
+    {
         var timer = new Timer { Interval = 250 };
         timer.Tick += (s, e) =>
         {
-            try
-            {
-                string text = File.ReadAllText(Path.Combine(directory, "status.json"));
-                if (text == lastStatus)
-                    return;
-                lastStatus = text;
-                var value = Json.Deserialize<Dictionary<string, object>>(text);
-                string current = (string)value["state"];
-                int acknowledged = Convert.ToInt32(value["sequence"]);
-                bool error = (bool)value["error"];
-                status.Text =
-                    current
-                    + (error ? " - ERROR: stop and report" : "")
-                    + " | completed trials: "
-                    + ((System.Collections.ICollection)value["results"]).Count;
-                if (acknowledged >= sequence)
-                {
-                    arm.Enabled = current == "IDLE" && !error;
-                    finish.Enabled = cancel.Enabled = current == "ARMED";
-                }
-                results.Text = Json.Serialize(value["results"]);
-                if (current == "CLOSED")
-                    form.Close();
-            }
-            catch { }
+            RefreshStatus(form);
         };
         form.FormClosing += (s, e) =>
         {
@@ -244,16 +256,41 @@ class W12NaturalPanel
                 Send("end");
             }
             catch { }
-            ;
         };
         form.Shown += (s, e) =>
         {
             target.Show();
             timer.Start();
         };
-        Application.Run(form);
-        target.Dispose();
-        timer.Dispose();
-        return 0;
+        return timer;
+    }
+
+    static void RefreshStatus(Form form)
+    {
+        try
+        {
+            string text = File.ReadAllText(Path.Combine(directory, "status.json"));
+            if (text == lastStatus)
+                return;
+            lastStatus = text;
+            var value = Json.Deserialize<Dictionary<string, object>>(text);
+            string current = (string)value["state"];
+            int acknowledged = Convert.ToInt32(value["sequence"]);
+            bool error = (bool)value["error"];
+            status.Text =
+                current
+                + (error ? " - ERROR: stop and report" : "")
+                + " | completed trials: "
+                + ((System.Collections.ICollection)value["results"]).Count;
+            if (acknowledged >= sequence)
+            {
+                arm.Enabled = current == "IDLE" && !error;
+                finish.Enabled = cancel.Enabled = current == "ARMED";
+            }
+            results.Text = Json.Serialize(value["results"]);
+            if (current == "CLOSED")
+                form.Close();
+        }
+        catch { }
     }
 }

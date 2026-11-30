@@ -10,8 +10,8 @@ internal static partial class Program
         detector.Register(extended.Router);
         var before = IndependentNormal();
 
-        ReplayIndependentKey(baseline, before, "key-half");
-        ReplayIndependentKey(extended, before, "key-half");
+        ReplayIndependentKey(baseline, before, InputScenario.KeyHalf);
+        ReplayIndependentKey(extended, before, InputScenario.KeyHalf);
         Equal(JsonSerializer.Serialize(baseline.Output), JsonSerializer.Serialize(extended.Output));
 
         extended.Router.Dispatch(new TickEvent(1, 42, 200, before, 42, "2026-11-15"));
@@ -49,15 +49,9 @@ internal static partial class Program
             var gestures = new GestureManager();
             gestures.Reset(terminal.Generation);
             var input = gestures.Begin(
-                terminal.Target,
-                terminal.After!,
-                "mouse",
-                "caption-drag",
-                terminal.At - 200,
-                false,
-                false,
-                true,
-                session.Allocator(terminal.Generation)()
+                new(terminal.Target, new(terminal.At - 200, terminal.After!)),
+                new(false, false, true),
+                new("mouse", "caption-drag", session.Allocator(terminal.Generation)())
             );
             var composer = new ResultComposer(session, gestures, sink, () => terminal.At);
             var result = composer.Begin(
@@ -67,7 +61,10 @@ internal static partial class Program
             Equal(true, gestures.AwaitResult(input.Gesture, terminal.At - 100));
             Equal(
                 true,
-                gestures.Complete(input.Gesture, terminal.Target, terminal.After!, terminal.At)
+                gestures.Complete(
+                    input.Gesture,
+                    new(terminal.Target, new(terminal.At, terminal.After!))
+                )
             );
             Equal(
                 true,

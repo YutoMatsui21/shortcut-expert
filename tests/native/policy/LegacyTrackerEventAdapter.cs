@@ -62,7 +62,7 @@ internal sealed class LegacyTrackerEventAdapter(
                 break;
             case KeyResultEvent e:
                 Emit(
-                    tracker.FinishKey(e.Target, e.After, e.At, e.Injected, e.Date),
+                    tracker.FinishKey(new(0, e.Target, e.At, e.After, e.Injected, e.Date)),
                     e.Generation,
                     e.Date
                 );
@@ -105,7 +105,9 @@ internal sealed class LegacyTrackerEventAdapter(
     private void StateResult(StateObservedEvent e)
     {
         if (
-            tracker.Complete(e.Target, e.Before, e.After, e.At, e.Foreground, e.Date, e.Monitor)
+            tracker.Complete(
+                new(0, e.Target, e.At, e.Before, e.After, e.Foreground, e.Date, e.Monitor)
+            )
             is WindowCandidate candidate
         )
             Emit(candidate, e.Generation, e.Date);
@@ -113,14 +115,16 @@ internal sealed class LegacyTrackerEventAdapter(
 
     private void MoveResult(MoveEndEvent e)
     {
-        var move = tracker.FinishMove(e.Target, e.After, e.At, e.Foreground, e.Date);
+        var move = tracker.FinishMove(new(0, e.Target, e.At, e.After, e.Foreground, e.Date));
         Remember(e.Target, e.After);
         Emit(move, e.Generation, e.Date);
     }
 
     private void TickResult(TickEvent e)
     {
-        var maximized = tracker.ConfirmMaximize(e.Target, e.After, e.At, e.Foreground, e.Date);
+        var maximized = tracker.ConfirmMaximize(
+            new(0, e.Target, e.At, e.After, e.Foreground, e.Date)
+        );
         Remember(e.Target, e.After);
         if (maximized is not null)
             sink.Complete(maximized);

@@ -16,65 +16,8 @@ test("W08 strict schema, meaning, unknowns and negative evidence", () => {
     if (fixture.evidence.kind !== "snap-invocation") throw new Error("fixture");
     assert.deepEqual(candidateV2(fixture), fixture);
     assert.equal(classify(fixture), null);
-    for (const extra of [
-      { injected: true },
-      { conflicted: true },
-      { origin: "unknown" as const },
-      { route: "win-up" },
-      { date: "invalid" },
-    ])
-      assert.equal(classify({ ...fixture, ...extra }), null);
-    for (const extra of [
-      { eligible: false },
-      { targetMatched: false },
-      { settingsEnabled: null },
-      { settingsEnabled: false },
-      { inputAgeMs: 201 },
-      { inputAgeMs: -1 },
-      { inputAgeMs: NaN },
-      ...(origin === "mouse"
-        ? [{ dwellMs: 499 }, { buttonSource: null }]
-        : [{ dwellMs: 500 }, { buttonSource: "title-rect" as const }]),
-    ])
-      assert.equal(
-        classify({ ...fixture, evidence: { ...fixture.evidence, ...extra } }),
-        null,
-      );
-    for (const field of [
-      "eligible",
-      "targetMatched",
-      "settingsEnabled",
-      "buttonSource",
-      "dwellMs",
-      "inputAgeMs",
-      "monitor",
-    ]) {
-      const evidence: Record<string, unknown> = { ...fixture.evidence };
-      delete evidence[field];
-      assert.equal(candidateV2({ ...fixture, evidence }), null, field);
-    }
-    for (const extra of [
-      { profile: "unverified" },
-      { settingsEnabled: "true" },
-      { buttonSource: "hit-only" },
-      { dwellMs: Infinity },
-      { monitor: {} },
-    ])
-      assert.equal(
-        candidateV2({
-          ...fixture,
-          evidence: { ...fixture.evidence, ...extra },
-        }),
-        null,
-      );
-    assert.deepEqual(
-      candidateV2({
-        ...fixture,
-        target: "private",
-        evidence: { ...fixture.evidence, windowTitle: "private" },
-      }),
-      fixture,
-    );
+    checkNegativeEvidence(fixture, origin);
+    checkStrictSchema(fixture);
   }
   const fallback = snapFixture();
   if (fallback.evidence.kind !== "snap-invocation") throw new Error("fixture");
@@ -86,6 +29,76 @@ test("W08 strict schema, meaning, unknowns and negative evidence", () => {
     null,
   );
 });
+
+function checkNegativeEvidence(
+  fixture: ReturnType<typeof snapFixture>,
+  origin: "mouse" | "key",
+) {
+  const evidence = fixture.evidence;
+  if (evidence.kind !== "snap-invocation") throw new Error("fixture");
+  for (const extra of [
+    { injected: true },
+    { conflicted: true },
+    { origin: "unknown" as const },
+    { route: "win-up" },
+    { date: "invalid" },
+  ])
+    assert.equal(classify({ ...fixture, ...extra }), null);
+  for (const extra of [
+    { eligible: false },
+    { targetMatched: false },
+    { settingsEnabled: null },
+    { settingsEnabled: false },
+    { inputAgeMs: 201 },
+    { inputAgeMs: -1 },
+    { inputAgeMs: NaN },
+    ...(origin === "mouse"
+      ? [{ dwellMs: 499 }, { buttonSource: null }]
+      : [{ dwellMs: 500 }, { buttonSource: "title-rect" as const }]),
+  ])
+    assert.equal(
+      classify({ ...fixture, evidence: { ...evidence, ...extra } }),
+      null,
+    );
+}
+
+function checkStrictSchema(fixture: ReturnType<typeof snapFixture>) {
+  for (const field of [
+    "eligible",
+    "targetMatched",
+    "settingsEnabled",
+    "buttonSource",
+    "dwellMs",
+    "inputAgeMs",
+    "monitor",
+  ]) {
+    const evidence: Record<string, unknown> = { ...fixture.evidence };
+    delete evidence[field];
+    assert.equal(candidateV2({ ...fixture, evidence }), null, field);
+  }
+  for (const extra of [
+    { profile: "unverified" },
+    { settingsEnabled: "true" },
+    { buttonSource: "hit-only" },
+    { dwellMs: Infinity },
+    { monitor: {} },
+  ])
+    assert.equal(
+      candidateV2({
+        ...fixture,
+        evidence: { ...fixture.evidence, ...extra },
+      }),
+      null,
+    );
+  assert.deepEqual(
+    candidateV2({
+      ...fixture,
+      target: "private",
+      evidence: { ...fixture.evidence, windowTitle: "private" },
+    }),
+    fixture,
+  );
+}
 
 test("Excluded W08 remains uncounted; active W12 retains SQLite pause, stop, replay and retry protection", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "snap-invocation-"));
@@ -112,14 +125,7 @@ test("Excluded W08 remains uncounted; active W12 retains SQLite pause, stop, rep
   });
   await coach.initialize();
   coach.begin(1);
-  const unknown = snapFixture("mouse", 1);
-  if (unknown.evidence.kind !== "snap-invocation") throw new Error("fixture");
-  await coach.accept({
-    ...unknown,
-    evidence: { ...unknown.evidence, settingsEnabled: null },
-  });
-  await coach.accept(unknown); // same ID cannot be changed to positive evidence
-  assert.deepEqual(coach.snapshot().counts, {});
+  await checkExcludedInvocation(coach);
   coach.pauseNotifications(true);
   await coach.accept(taskbarFixture("mouse", 2));
   assert.equal(coach.snapshot().counts["2026-10-21"].W12?.mouse, 1);
@@ -131,24 +137,7 @@ test("Excluded W08 remains uncounted; active W12 retains SQLite pause, stop, rep
   await coach.accept(restarted);
   await coach.accept(restarted);
   assert.equal(notifications, 0);
-  const commit = repository.commit.bind(repository);
-  let fail = true;
-  repository.commit = async (value) => {
-    if (fail && (value.count || value.counts?.length))
-      throw new Error("fixture-write-failure");
-    return commit(value);
-  };
-  await coach.accept({ ...taskbarFixture("mouse", 2), generation: 2 });
-  assert.equal(coach.snapshot().pendingSave, true);
-  assert.equal(notifications, 0);
-  fail = false;
-  await coach.retrySave();
-  assert.equal(coach.snapshot().pendingSave, false);
-  assert.equal(
-    notifications,
-    0,
-    "retry must not resurrect the failed notification token",
-  );
+  await checkWriteRecovery(coach, repository, () => notifications);
   assert.deepEqual(
     (await repository.query("2026-10-21", "2026-10-21")).counts["2026-10-21"]
       .W12,
@@ -160,3 +149,39 @@ test("Excluded W08 remains uncounted; active W12 retains SQLite pause, stop, rep
     "no known zero/coverage claim from unknown runtime capability",
   );
 });
+
+async function checkWriteRecovery(
+  coach: DurableCoach,
+  repository: SqliteRepository,
+  notifications: () => number,
+) {
+  const commit = repository.commit.bind(repository);
+  let fail = true;
+  repository.commit = async (value) => {
+    const writesCounts = value.count || value.counts?.length;
+    if (fail && writesCounts) throw new Error("fixture-write-failure");
+    return commit(value);
+  };
+  await coach.accept({ ...taskbarFixture("mouse", 2), generation: 2 });
+  assert.equal(coach.snapshot().pendingSave, true);
+  assert.equal(notifications(), 0);
+  fail = false;
+  await coach.retrySave();
+  assert.equal(coach.snapshot().pendingSave, false);
+  assert.equal(
+    notifications(),
+    0,
+    "retry must not resurrect the failed notification token",
+  );
+}
+
+async function checkExcludedInvocation(coach: DurableCoach) {
+  const unknown = snapFixture("mouse", 1);
+  if (unknown.evidence.kind !== "snap-invocation") throw new Error("fixture");
+  await coach.accept({
+    ...unknown,
+    evidence: { ...unknown.evidence, settingsEnabled: null },
+  });
+  await coach.accept(unknown); // same ID cannot be changed to positive evidence
+  assert.deepEqual(coach.snapshot().counts, {});
+}

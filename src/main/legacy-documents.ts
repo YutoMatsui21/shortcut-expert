@@ -37,22 +37,23 @@ function validCounts(value: unknown): value is Counts {
     )
   );
 }
+function isVersionOneDocument(
+  value: unknown,
+  fields: string[],
+): value is Record<string, unknown> {
+  return (
+    object(value) &&
+    keys(value, ["schemaVersion", ...fields]) &&
+    value.schemaVersion === 1
+  );
+}
+
 export function countsDocument(value: unknown): Counts | null {
-  if (
-    !object(value) ||
-    !keys(value, ["schemaVersion", "days"]) ||
-    value.schemaVersion !== 1
-  )
-    return null;
+  if (!isVersionOneDocument(value, ["days"])) return null;
   return validCounts(value.days) ? value.days : null;
 }
 export function settingsDocument(value: unknown): Settings | null {
-  if (
-    !object(value) ||
-    !keys(value, ["schemaVersion", "muted", "opened"]) ||
-    value.schemaVersion !== 1
-  )
-    return null;
+  if (!isVersionOneDocument(value, ["muted", "opened"])) return null;
   const settings = { muted: value.muted, opened: value.opened };
   return validSettings(settings) &&
     settings.muted.every((id) => operations.some((op) => op.id === id))
@@ -66,14 +67,25 @@ function validSettings(value: unknown): value is Settings {
     keys(value, ["muted", "opened", "states", "normalBounds"]) &&
     typeof value.opened === "boolean" &&
     (value.normalBounds === undefined || isNormalBounds(value.normalBounds)) &&
-    Array.isArray(value.muted) &&
-    value.muted.every((id) => ids.includes(id)) &&
-    new Set(value.muted).size === value.muted.length &&
-    (value.states === undefined ||
-      (object(value.states) &&
-        Object.entries(value.states).every(
-          ([id, state]) =>
-            ids.some((value) => value === id) && isLearningState(state),
-        )))
+    validMuted(value.muted, ids) &&
+    validStates(value.states, ids)
+  );
+}
+
+function validMuted(value: unknown, ids: string[]): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every((id) => ids.includes(id)) &&
+    new Set(value).size === value.length
+  );
+}
+
+function validStates(value: unknown, ids: string[]): boolean {
+  return (
+    value === undefined ||
+    (object(value) &&
+      Object.entries(value).every(
+        ([id, state]) => ids.includes(id) && isLearningState(state),
+      ))
   );
 }

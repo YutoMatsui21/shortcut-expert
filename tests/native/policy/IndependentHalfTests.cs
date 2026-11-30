@@ -36,18 +36,19 @@ internal static partial class Program
             var facts = new DragDetectionFacts(
                 before,
                 after,
-                default,
-                after.Monitor!,
-                after.Work!,
-                100,
-                true,
-                true
+                (after.Monitor!, after.Work!, default),
+                new(100, true, true, true)
             );
             Equal(!same, HalfPlacementDetector.Drag(facts) is not null);
             Equal<IndependentProof?>(null, QuarterPlacementDetector.Drag(facts));
             Equal<IndependentProof?>(
                 null,
-                HalfPlacementDetector.Drag(facts with { CaptionPress = false })
+                HalfPlacementDetector.Drag(
+                    facts with
+                    {
+                        Input = facts.Input with { CaptionPress = false },
+                    }
+                )
             );
         }
     }

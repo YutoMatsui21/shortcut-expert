@@ -29,7 +29,7 @@ internal static partial class Program
                         );
                     Equal(true, BeforeAllowed(WS_CAPTION));
                     Equal(true, BeforeAllowed(0));
-                    tracker.Key(11, start, VK_UP, true, false, 0, 0);
+                    tracker.Key(new(0, 11, 0, start, VK_UP, true, false, 0));
                     uint? expected = tracker.MaximizeProcess(11, 50);
                     Equal<uint?>(start.Process, expected);
                     bool resultAllowed = WindowTargetPolicy.AllowsMaximizeResult(
@@ -47,15 +47,16 @@ internal static partial class Program
                     // A location event can arrive after caption disappears but before showCmd updates.
                     Equal<object?>(
                         null,
-                        tracker.Complete(11, start, start, 20, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 20, start, start, 11, "2026-10-28", screen))
                     );
                     Equal<uint?>(start.Process, tracker.MaximizeProcess(11, 30));
                     var after = resultAllowed ? max : null;
                     object? result =
-                        route == "release" ? tracker.FinishKey(11, after, 50, false, "2026-10-28")
+                        route == "release"
+                            ? tracker.FinishKey(new(0, 11, 50, after, false, "2026-10-28"))
                         : route == "timer"
-                            ? tracker.ConfirmMaximize(11, after, 50, 11, "2026-10-28")
-                        : tracker.Complete(11, start, after!, 50, 11, "2026-10-28", screen);
+                            ? tracker.ConfirmMaximize(new(0, 11, 50, after, 11, "2026-10-28"))
+                        : tracker.Complete(new(0, 11, 50, start, after!, 11, "2026-10-28", screen));
                     Equal(
                         true,
                         result is WindowCandidate { operation: "maximize", route: "win-up" }
@@ -64,7 +65,7 @@ internal static partial class Program
                     Equal<uint?>(null, tracker.MaximizeProcess(11, 60));
                     Equal<WindowCandidate?>(
                         null,
-                        tracker.ConfirmMaximize(11, max, 60, 11, "2026-10-28")
+                        tracker.ConfirmMaximize(new(0, 11, 60, max, 11, "2026-10-28"))
                     );
                     Equal(true, BeforeAllowed(0)); // W03/W04 also accept captionless input targets.
                 }
@@ -98,7 +99,7 @@ internal static partial class Program
                 {
                     var tracker = Tracker();
                     if (press)
-                        tracker.Key(11, before, VK_UP, true, false, 0, 0);
+                        tracker.Key(new(0, 11, 0, before, VK_UP, true, false, 0));
                     interrupt?.Invoke(tracker);
                     Equal<uint?>(null, tracker.MaximizeProcess(hwnd, at));
                 }
@@ -150,9 +151,9 @@ internal static partial class Program
                 {
                     var tracker = Tracker();
                     var before = start with { Arranged = arranged };
-                    tracker.Key(11, before, VK_UP, true, false, 0, 0);
+                    tracker.Key(new(0, 11, 0, before, VK_UP, true, false, 0));
                     var result =
-                        tracker.Complete(11, null, max, 250, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 250, null, max, 11, "2026-10-28", screen))
                         as WindowCandidate;
                     Equal(true, result is not null);
                     Equal("win-up", result!.route);
@@ -160,7 +161,7 @@ internal static partial class Program
                     sample(result, "W03");
                     Equal<object?>(
                         null,
-                        tracker.Complete(11, max, max, 300, 11, "2026-10-28", screen)
+                        tracker.Complete(new(0, 11, 300, max, max, 11, "2026-10-28", screen))
                     );
                 }
             );
@@ -176,20 +177,20 @@ internal static partial class Program
                 () =>
                 {
                     var tracker = Tracker();
-                    tracker.Key(11, start, VK_UP, true, false, 0, 0);
+                    tracker.Key(new(0, 11, 0, start, VK_UP, true, false, 0));
                     tracker.KeyReleased(VK_UP);
                     tracker.KeyReleased(VK_LWIN);
                     for (int at = 50; at < delay; at += 50)
                         Equal<WindowCandidate?>(
                             null,
-                            tracker.ConfirmMaximize(11, start, at, 11, "2026-10-28")
+                            tracker.ConfirmMaximize(new(0, 11, at, start, 11, "2026-10-28"))
                         );
-                    var result = tracker.ConfirmMaximize(11, max, delay, 11, "2026-10-28");
+                    var result = tracker.ConfirmMaximize(new(0, 11, delay, max, 11, "2026-10-28"));
                     Equal(delay <= 1000, result is not null);
                     Equal<nint?>(null, tracker.MaximizeTarget(1001));
                     Equal<WindowCandidate?>(
                         null,
-                        tracker.ConfirmMaximize(11, max, delay + 1, 11, "2026-10-28")
+                        tracker.ConfirmMaximize(new(0, 11, delay + 1, max, 11, "2026-10-28"))
                     );
                 }
             );
@@ -230,11 +231,7 @@ internal static partial class Program
                     PressWinUpForRequery(tracker, before, name);
                     InterruptWinUpRequery(tracker, start, name);
                     var result = tracker.ConfirmMaximize(
-                        hwnd,
-                        after,
-                        100,
-                        foreground,
-                        "2026-10-28"
+                        new(0, hwnd, 100, after, foreground, "2026-10-28")
                     );
                     Equal<WindowCandidate?>(null, result);
                 }
@@ -248,14 +245,14 @@ internal static partial class Program
     )
     {
         if (mode == "injected-win")
-            tracker.Key(11, null, VK_LWIN, false, false, 0, LLKHF_INJECTED);
+            tracker.Key(new(0, 11, 0, null, VK_LWIN, false, false, LLKHF_INJECTED));
         uint flags = mode switch
         {
             "injected" => LLKHF_INJECTED,
             "lower-injected" => LLKHF_LOWER_IL_INJECTED,
             _ => 0,
         };
-        tracker.Key(11, before, VK_UP, true, false, 0, flags);
+        tracker.Key(new(0, 11, 0, before, VK_UP, true, false, flags));
     }
 
     private static void InterruptWinUpRequery(
@@ -267,10 +264,10 @@ internal static partial class Program
         switch (mode)
         {
             case "conflict":
-                tracker.Key(11, start, 0x41, true, false, 10, 0);
+                tracker.Key(new(0, 11, 10, start, 0x41, true, false, 0));
                 break;
             case "mouse":
-                tracker.Mouse(11, start, HTMAXBUTTON, default, 10, 500, 0, false, true);
+                tracker.Mouse(new(0, 11, 10, start, HTMAXBUTTON, default, 500, 0, false, true));
                 break;
             case "stop":
                 tracker.Reset(2);
@@ -294,16 +291,22 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, start, VK_UP, true, false, 0, 0);
-                Equal(true, tracker.ConfirmMaximize(11, max, 50, 11, "2026-10-28") is not null);
-                tracker.Key(11, start, VK_UP, true, false, 100, 0);
+                tracker.Key(new(0, 11, 0, start, VK_UP, true, false, 0));
+                Equal(
+                    true,
+                    tracker.ConfirmMaximize(new(0, 11, 50, max, 11, "2026-10-28")) is not null
+                );
+                tracker.Key(new(0, 11, 100, start, VK_UP, true, false, 0));
                 Equal<WindowCandidate?>(
                     null,
-                    tracker.ConfirmMaximize(11, max, 150, 11, "2026-10-28")
+                    tracker.ConfirmMaximize(new(0, 11, 150, max, 11, "2026-10-28"))
                 );
                 tracker.KeyReleased(VK_UP);
-                tracker.Key(11, start, VK_UP, true, false, 200, 0);
-                Equal(true, tracker.ConfirmMaximize(11, max, 250, 11, "2026-10-28") is not null);
+                tracker.Key(new(0, 11, 200, start, VK_UP, true, false, 0));
+                Equal(
+                    true,
+                    tracker.ConfirmMaximize(new(0, 11, 250, max, 11, "2026-10-28")) is not null
+                );
             }
         );
         Check(
@@ -311,10 +314,10 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, start, VK_UP, true, false, 0, 0);
-                tracker.Key(11, start, VK_UP, true, false, 900, 0);
+                tracker.Key(new(0, 11, 0, start, VK_UP, true, false, 0));
+                tracker.Key(new(0, 11, 900, start, VK_UP, true, false, 0));
                 var result =
-                    tracker.Complete(11, start, max, 1100, 11, "2026-10-28", screen)
+                    tracker.Complete(new(0, 11, 1100, start, max, 11, "2026-10-28", screen))
                     as WindowCandidate;
                 Equal(false, result is { origin: "key", targetMatched: true, inputAgeMs: <= 1000 });
             }
@@ -324,11 +327,11 @@ internal static partial class Program
             () =>
             {
                 var tracker = Tracker();
-                tracker.Key(11, start, VK_UP, true, false, 0, 0);
+                tracker.Key(new(0, 11, 0, start, VK_UP, true, false, 0));
                 tracker.ForegroundChanged(22);
                 tracker.ForegroundChanged(11);
                 var result =
-                    tracker.Complete(11, start, max, 100, 11, "2026-10-28", screen)
+                    tracker.Complete(new(0, 11, 100, start, max, 11, "2026-10-28", screen))
                     as WindowCandidate;
                 Equal(false, result is { origin: "key", targetMatched: true });
             }

@@ -12,69 +12,92 @@ internal static partial class Program
         IndependentSwitchTests();
         IndependentReductionTests();
         IndependentReductionSeriesTests();
-        foreach (
-            string mode in new[]
-            {
-                "key-move",
-                "key-max",
-                "key-quarter",
-                "key-half",
-                "click",
-                "double-click",
-                "fallback",
-                "no-release",
-                "injected",
-                "foreign",
-                "cancel",
-                "expired",
-            }
-        )
-            Check("independent input " + mode, () => IndependentInputCase(mode));
+        foreach (var (mode, label) in inputScenarios)
+            Check("independent input " + label, () => IndependentInputCase(mode));
     }
 
-    private static void IndependentInputCase(string mode)
+    private enum InputScenario
+    {
+        KeyMove,
+        KeyMax,
+        KeyQuarter,
+        KeyHalf,
+        Click,
+        DoubleClick,
+        Fallback,
+        NoRelease,
+        Injected,
+        Foreign,
+        Cancel,
+        Expired,
+    }
+
+    private static readonly (InputScenario Mode, string Label)[] inputScenarios =
+    [
+        (InputScenario.KeyMove, "key-move"),
+        (InputScenario.KeyMax, "key-max"),
+        (InputScenario.KeyQuarter, "key-quarter"),
+        (InputScenario.KeyHalf, "key-half"),
+        (InputScenario.Click, "click"),
+        (InputScenario.DoubleClick, "double-click"),
+        (InputScenario.Fallback, "fallback"),
+        (InputScenario.NoRelease, "no-release"),
+        (InputScenario.Injected, "injected"),
+        (InputScenario.Foreign, "foreign"),
+        (InputScenario.Cancel, "cancel"),
+        (InputScenario.Expired, "expired"),
+    ];
+
+    private static void IndependentInputCase(InputScenario mode)
     {
         var before = IndependentNormal() with { HorizontalPair = false, TwoDisplayPair = false };
         var f = new IndependentRouterFixture();
-        if (mode.StartsWith("key-"))
+        if (IsKeyScenario(mode))
             ReplayIndependentKey(f, before, mode);
         else
             ReplayIndependentMouse(f, before, mode);
         AssertIndependentInput(f, mode);
     }
 
+    private static bool IsKeyScenario(InputScenario mode) =>
+        mode
+            is InputScenario.KeyMove
+                or InputScenario.KeyMax
+                or InputScenario.KeyQuarter
+                or InputScenario.KeyHalf;
+
     private static void ReplayIndependentKey(
         IndependentRouterFixture f,
         WindowState before,
-        string mode
+        InputScenario mode
     )
     {
         f.Press(null, VK_LWIN, 0);
-        uint key = mode == "key-max" ? (uint)VK_UP : VK_LEFT;
-        f.Press(before, key, 10, mode == "key-move");
+        uint key = mode == InputScenario.KeyMax ? (uint)VK_UP : VK_LEFT;
+        f.Press(before, key, 10, mode == InputScenario.KeyMove);
         var after = IndependentKeyResult(before, mode);
         f.Release(key, 20);
-        if (mode == "key-quarter")
+        if (mode == InputScenario.KeyQuarter)
         {
             f.Press(after, VK_UP, 30);
             after = after with { Frame = new(0, 0, 960, 520) };
             f.Release(VK_UP, 40);
         }
         f.State(after, 50);
-        Equal(mode == "key-move" ? 1 : 0, f.Output.Count);
+        Equal(mode == InputScenario.KeyMove ? 1 : 0, f.Output.Count);
         f.Release(VK_LWIN, 60);
         f.Result(after, 70);
     }
 
-    private static WindowState IndependentKeyResult(WindowState before, string mode) =>
+    private static WindowState IndependentKeyResult(WindowState before, InputScenario mode) =>
         mode switch
         {
-            "key-move" => before with
+            InputScenario.KeyMove => before with
             {
                 Monitor = new(1920, 0, 1920, 1080),
                 Work = new(1920, 0, 1920, 1040),
             },
-            "key-quarter" or "key-half" => before with
+            InputScenario.KeyQuarter or InputScenario.KeyHalf => before with
             {
                 Arranged = true,
                 Frame = new(0, 0, 960, 1040),
@@ -85,17 +108,12 @@ internal static partial class Program
     private static void ReplayIndependentMouse(
         IndependentRouterFixture f,
         WindowState before,
-        string mode
+        InputScenario mode
     )
     {
         var after = before with { Show = SW_SHOWMAXIMIZED };
-        int hit = mode switch
-        {
-            "fallback" => 1,
-            "double-click" => HTCAPTION,
-            _ => HTMAXBUTTON,
-        };
-        if (mode == "double-click")
+        int hit = IndependentMouseHit(mode);
+        if (mode == InputScenario.DoubleClick)
             f.Router.Dispatch(
                 new MousePressEvent(1, 11, 0, before, hit, default, 500, 0, false, true)
             );
@@ -108,48 +126,83 @@ internal static partial class Program
                 hit,
                 default,
                 500,
-                mode == "injected" ? LLMHF_INJECTED : 0,
+                mode == InputScenario.Injected ? LLMHF_INJECTED : 0,
                 false,
                 true
             )
         );
+        FinishIndependentMouse(f, before, after, mode);
+    }
+
+    private static int IndependentMouseHit(InputScenario mode) =>
+        mode switch
+        {
+            InputScenario.Fallback => 1,
+            InputScenario.DoubleClick => HTCAPTION,
+            _ => HTMAXBUTTON,
+        };
+
+    private static void FinishIndependentMouse(
+        IndependentRouterFixture f,
+        WindowState before,
+        WindowState after,
+        InputScenario mode
+    )
+    {
         f.State(after, 20);
         Equal(0, f.Output.Count);
-        if (mode == "cancel")
+        if (mode == InputScenario.Cancel)
             f.Tracker.ClearInput();
-        if (mode != "no-release")
+        if (mode != InputScenario.NoRelease)
             f.Router.Dispatch(
                 new MouseReleaseEvent(1, 30, default, before.Monitor, before.Work, 0, null, null)
             );
-        f.State(after, mode == "expired" ? 1011 : 40, foreground: mode == "foreign" ? 12 : 11);
+        f.State(
+            after,
+            mode == InputScenario.Expired ? 1011 : 40,
+            foreground: mode == InputScenario.Foreign ? 12 : 11
+        );
     }
 
-    private static void AssertIndependentInput(IndependentRouterFixture f, string mode)
+    private static void AssertIndependentInput(IndependentRouterFixture f, InputScenario mode)
     {
-        bool valid = mode is not ("no-release" or "injected" or "foreign" or "cancel" or "expired");
+        bool valid = ValidIndependentInput(mode);
         Equal(valid ? 1 : 0, f.Output.Count);
         if (!valid)
             return;
         var envelope = (CandidateEnvelope)f.Output.Single();
-        string operation = mode switch
-        {
-            "key-move" => "W02",
-            "key-quarter" => "W07",
-            "key-half" => "W06",
-            _ => "W03",
-        };
+        string operation = IndependentOperation(mode);
         independentMouseSamples.Add(
             new
             {
                 line = System.Text.Json.JsonSerializer.Serialize(envelope),
                 expected = new[] { operation },
-                origin = mode.StartsWith("key-") ? "key" : "mouse",
+                origin = IsKeyScenario(mode) ? "key" : "mouse",
             }
         );
         var proofs = ((IndependentResultsEvidence)envelope.evidence).results;
         Equal(1, proofs.Count);
         Equal(true, ProofMatchesOperation(proofs[0], operation));
     }
+
+    private static bool ValidIndependentInput(InputScenario mode) =>
+        mode
+            is not (
+                InputScenario.NoRelease
+                or InputScenario.Injected
+                or InputScenario.Foreign
+                or InputScenario.Cancel
+                or InputScenario.Expired
+            );
+
+    private static string IndependentOperation(InputScenario mode) =>
+        mode switch
+        {
+            InputScenario.KeyMove => "W02",
+            InputScenario.KeyQuarter => "W07",
+            InputScenario.KeyHalf => "W06",
+            _ => "W03",
+        };
 
     private static bool ProofMatchesOperation(IndependentProof proof, string operation) =>
         operation switch

@@ -88,106 +88,8 @@ internal static class ObserverHost
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SettingsChanged;
         });
         EmitReady();
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                string? line;
-                while ((line = Console.ReadLine()) is not null)
-                {
-                    if (line.Length > 4096)
-                        break;
-                    string commandLine = line;
-                    dispatcher.BeginInvoke(() =>
-                    {
-                        int requestId = 0;
-                        try
-                        {
-                            using var document = JsonDocument.Parse(commandLine);
-                            var command = document.RootElement;
-                            requestId = command.GetProperty("requestId").GetInt32();
-                            switch (command.GetProperty("command").GetString())
-                            {
-                                case "start":
-                                    windowCounts?.Start(
-                                        command.GetProperty("generation").GetInt32()
-                                    );
-                                    if (closeCounts is not null)
-                                        foreach (var key in closeCounts.Keys)
-                                            closeCounts[key] = 0;
-                                    observer.Start(
-                                        command.GetProperty("generation").GetInt32(),
-                                        command.GetProperty("protocolVersion").GetInt32()
-                                    );
-                                    Emit(new { type = "started", requestId });
-                                    break;
-                                case "stop":
-                                    observer.Stop();
-                                    ObserverDiagnosticOutput.Emit(Emit, closeCounts, windowCounts);
-                                    Emit(new { type = "stopped", requestId });
-                                    break;
-                                case "fixtureCandidate" when fixture:
-                                    var fixtureValue = command.GetProperty("candidate");
-                                    if (fixtureValue.GetProperty("protocolVersion").GetInt32() != 2)
-                                        throw new ArgumentException("fixture-protocol");
-                                    Emit(fixtureValue);
-                                    Emit(new { type = "injected", requestId });
-                                    break;
-                                case "fixtureFocus" when fixture:
-                                    Emit(
-                                        new
-                                        {
-                                            type = "focus",
-                                            requestId,
-                                            result = Observer.ForegroundToken,
-                                        }
-                                    );
-                                    break;
-                                case "shutdown":
-                                    observer.Stop();
-                                    Emit(new { type = "stopped", requestId });
-                                    context.ExitThread();
-                                    break;
-                                default:
-                                    Emit(
-                                        new
-                                        {
-                                            type = "fault",
-                                            requestId,
-                                            reason = "unknown-command",
-                                        }
-                                    );
-                                    break;
-                            }
-                        }
-                        catch
-                        {
-                            observer.Stop();
-                            Emit(
-                                new
-                                {
-                                    type = "fault",
-                                    requestId,
-                                    reason = "observer-command-failed",
-                                }
-                            );
-                        }
-                    });
-                }
-            }
-            finally
-            {
-                try
-                {
-                    dispatcher.BeginInvoke(() =>
-                    {
-                        observer.Stop();
-                        context.ExitThread();
-                    });
-                }
-                catch { }
-            }
-        });
+        var commands = new Commands(observer, context, fixture, new(closeCounts, windowCounts));
+        _ = Task.Run(() => ReadCommands(dispatcher, commands));
         try
         {
             Application.Run(context);
@@ -200,6 +102,132 @@ internal static class ObserverHost
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= SettingsChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanging -= DisplayChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SettingsChanged;
+        }
+    }
+
+    private static void ReadCommands(Control dispatcher, Commands commands)
+    {
+        try
+        {
+            string? line;
+            while ((line = Console.ReadLine()) is not null)
+            {
+                if (line.Length > 4096)
+                    break;
+                string commandLine = line;
+                dispatcher.BeginInvoke(() => commands.Execute(commandLine));
+            }
+        }
+        finally
+        {
+            try
+            {
+                dispatcher.BeginInvoke(commands.Exit);
+            }
+            catch { }
+        }
+    }
+
+    private sealed record Diagnostics(
+        Dictionary<string, int>? Close,
+        WindowDiagnosticAccumulator? Window
+    );
+
+    private sealed class Commands(
+        Observer observer,
+        ApplicationContext context,
+        bool fixture,
+        Diagnostics diagnostics
+    )
+    {
+        internal void Exit()
+        {
+            observer.Stop();
+            context.ExitThread();
+        }
+
+        internal void Execute(string commandLine)
+        {
+            int requestId = 0;
+            try
+            {
+                using var document = JsonDocument.Parse(commandLine);
+                var command = document.RootElement;
+                requestId = command.GetProperty("requestId").GetInt32();
+                Dispatch(command, requestId);
+            }
+            catch
+            {
+                observer.Stop();
+                Emit(
+                    new
+                    {
+                        type = "fault",
+                        requestId,
+                        reason = "observer-command-failed",
+                    }
+                );
+            }
+        }
+
+        private void Dispatch(JsonElement command, int requestId)
+        {
+            switch (command.GetProperty("command").GetString())
+            {
+                case "start":
+                    Start(command);
+                    Emit(new { type = "started", requestId });
+                    break;
+                case "stop":
+                    observer.Stop();
+                    ObserverDiagnosticOutput.Emit(Emit, diagnostics.Close, diagnostics.Window);
+                    Emit(new { type = "stopped", requestId });
+                    break;
+                case "fixtureCandidate" when fixture:
+                    var fixtureValue = command.GetProperty("candidate");
+                    if (fixtureValue.GetProperty("protocolVersion").GetInt32() != 2)
+                        throw new ArgumentException("fixture-protocol");
+                    Emit(fixtureValue);
+                    Emit(new { type = "injected", requestId });
+                    break;
+                case "fixtureFocus" when fixture:
+                    Emit(
+                        new
+                        {
+                            type = "focus",
+                            requestId,
+                            result = Observer.ForegroundToken,
+                        }
+                    );
+                    break;
+                case "shutdown":
+                    observer.Stop();
+                    Emit(new { type = "stopped", requestId });
+                    context.ExitThread();
+                    break;
+                default:
+                    Emit(
+                        new
+                        {
+                            type = "fault",
+                            requestId,
+                            reason = "unknown-command",
+                        }
+                    );
+                    break;
+            }
+        }
+
+        private void Start(JsonElement command)
+        {
+            diagnostics.Window?.Start(command.GetProperty("generation").GetInt32());
+            if (diagnostics.Close is { } counts)
+                foreach (var key in counts.Keys)
+                    counts[key] = 0;
+            observer.Start(
+                command.GetProperty("generation").GetInt32(),
+                command.GetProperty("protocolVersion").GetInt32()
+            );
         }
     }
 }

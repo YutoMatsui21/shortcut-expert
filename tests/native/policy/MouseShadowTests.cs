@@ -4,6 +4,15 @@ internal static partial class Program
 {
     private static void CheckMouseShadow()
     {
+        var cases = MouseShadowDragCases();
+        CheckShadowDragComparisons(cases);
+        CheckShadowDragRejections(cases[4].Item2);
+        CheckShadowClicks();
+        CheckShadowPlacementGates(cases);
+    }
+
+    private static (string, MouseDetectionShadow.Drag, string, string)[] MouseShadowDragCases()
+    {
         var m = new MonitorBounds(0, 0, 1920, 1080);
         var w = new MonitorBounds(0, 0, 1920, 1040);
         var start = normal with
@@ -14,86 +23,8 @@ internal static partial class Program
             DisplayLayout = "stable",
             Frame = new(200, 200, 600, 400),
         };
-        WindowState Shape(string shape) =>
-            start with
-            {
-                Arranged = true,
-                Frame = shape switch
-                {
-                    "left-half" => new(0, 0, 960, 1040),
-                    "right-half" => new(960, 0, 960, 1040),
-                    "left-top" => new(0, 0, 960, 520),
-                    _ => new(960, 0, 960, 520),
-                },
-            };
-        var max = start with { Show = SW_SHOWMAXIMIZED };
-        var otherMax = max with
-        {
-            Monitor = new(1920, 0, 1920, 1080),
-            Work = new(1920, 0, 1920, 1040),
-        };
-        var cases = new[]
-        {
-            (
-                "max-max",
-                new MouseDetectionShadow.Drag(max, otherMax, new Point { X = 2800, Y = 0 }),
-                "W02",
-                "W02"
-            ),
-            (
-                "normal-max",
-                new MouseDetectionShadow.Drag(start, otherMax, new Point { X = 2800, Y = 0 }),
-                "W02,W03",
-                "W02,W03"
-            ),
-            (
-                "half-max",
-                new MouseDetectionShadow.Drag(
-                    Shape("right-half"),
-                    max,
-                    new Point { X = 800, Y = 0 }
-                ),
-                "W03",
-                "W03"
-            ),
-            (
-                "quarter-max",
-                new MouseDetectionShadow.Drag(Shape("left-top"), max, new Point { X = 800, Y = 0 }),
-                "W03",
-                "W03"
-            ),
-            (
-                "half-half",
-                new MouseDetectionShadow.Drag(
-                    Shape("right-half"),
-                    Shape("left-half"),
-                    new Point { X = 0, Y = 500 }
-                ),
-                "W06",
-                "W06"
-            ),
-            (
-                "quarter-quarter",
-                new MouseDetectionShadow.Drag(
-                    Shape("left-top"),
-                    Shape("right-top"),
-                    new Point { X = 1919, Y = 0 }
-                ),
-                "W07",
-                "W07"
-            ),
-            (
-                "same-half",
-                new MouseDetectionShadow.Drag(
-                    Shape("left-half"),
-                    Shape("left-half"),
-                    new Point { X = 0, Y = 500 }
-                ),
-                "",
-                ""
-            ),
-        };
-        cases = cases
+        var cases = CrossMonitorShadowCases(start).Concat(PlacementShadowCases(start));
+        return cases
             .Select(c =>
                 (
                     c.Item1,
@@ -107,6 +38,112 @@ internal static partial class Program
                 )
             )
             .ToArray();
+    }
+
+    private static WindowState ShadowPlacement(WindowState start, string shape) =>
+        start with
+        {
+            Arranged = true,
+            Frame = shape switch
+            {
+                "left-half" => new(0, 0, 960, 1040),
+                "right-half" => new(960, 0, 960, 1040),
+                "left-top" => new(0, 0, 960, 520),
+                _ => new(960, 0, 960, 520),
+            },
+        };
+
+    private static (string, MouseDetectionShadow.Drag, string, string)[] CrossMonitorShadowCases(
+        WindowState start
+    )
+    {
+        var max = start with { Show = SW_SHOWMAXIMIZED };
+        var otherMax = max with
+        {
+            Monitor = new(1920, 0, 1920, 1080),
+            Work = new(1920, 0, 1920, 1040),
+        };
+        return
+        [
+            (
+                "max-max",
+                new MouseDetectionShadow.Drag(max, otherMax, new Point { X = 2800, Y = 0 }),
+                "W02",
+                "W02"
+            ),
+            (
+                "normal-max",
+                new MouseDetectionShadow.Drag(start, otherMax, new Point { X = 2800, Y = 0 }),
+                "W02,W03",
+                "W02,W03"
+            ),
+        ];
+    }
+
+    private static (string, MouseDetectionShadow.Drag, string, string)[] PlacementShadowCases(
+        WindowState start
+    )
+    {
+        var max = start with { Show = SW_SHOWMAXIMIZED };
+        return
+        [
+            (
+                "half-max",
+                new MouseDetectionShadow.Drag(
+                    ShadowPlacement(start, "right-half"),
+                    max,
+                    new Point { X = 800, Y = 0 }
+                ),
+                "W03",
+                "W03"
+            ),
+            (
+                "quarter-max",
+                new MouseDetectionShadow.Drag(
+                    ShadowPlacement(start, "left-top"),
+                    max,
+                    new Point { X = 800, Y = 0 }
+                ),
+                "W03",
+                "W03"
+            ),
+            (
+                "half-half",
+                new MouseDetectionShadow.Drag(
+                    ShadowPlacement(start, "right-half"),
+                    ShadowPlacement(start, "left-half"),
+                    new Point { X = 0, Y = 500 }
+                ),
+                "W06",
+                "W06"
+            ),
+            (
+                "quarter-quarter",
+                new MouseDetectionShadow.Drag(
+                    ShadowPlacement(start, "left-top"),
+                    ShadowPlacement(start, "right-top"),
+                    new Point { X = 1919, Y = 0 }
+                ),
+                "W07",
+                "W07"
+            ),
+            (
+                "same-half",
+                new MouseDetectionShadow.Drag(
+                    ShadowPlacement(start, "left-half"),
+                    ShadowPlacement(start, "left-half"),
+                    new Point { X = 0, Y = 500 }
+                ),
+                "",
+                ""
+            ),
+        ];
+    }
+
+    private static void CheckShadowDragComparisons(
+        (string, MouseDetectionShadow.Drag, string, string)[] cases
+    )
+    {
         foreach (var (name, d, current, shadow) in cases)
             Check(
                 "shadow comparison " + name,
@@ -122,7 +159,12 @@ internal static partial class Program
                     Equal(shadow, string.Join(',', MouseDetectionShadow.Evaluate(d).Operations));
                 }
             );
-        var positive = cases[4].Item2;
+    }
+
+    private static void CheckShadowDragRejections(MouseDetectionShadow.Drag positive)
+    {
+        var m = positive.ReleaseMonitor!;
+        var w = positive.ReleaseWork!;
         foreach (
             var (name, d) in new[]
             {
@@ -153,6 +195,10 @@ internal static partial class Program
                 "shadow rejects " + name,
                 () => Equal(0, MouseDetectionShadow.Evaluate(d).Operations.Length)
             );
+    }
+
+    private static void CheckShadowClicks()
+    {
         var click = new MouseDetectionShadow.Click(
             true,
             true,
@@ -186,6 +232,12 @@ internal static partial class Program
                 "shadow click " + name,
                 () => Equal(expected, MouseDetectionShadow.DoubleClick(c).Operations.Length)
             );
+    }
+
+    private static void CheckShadowPlacementGates(
+        (string, MouseDetectionShadow.Drag, string, string)[] cases
+    )
+    {
         Check(
             "live W03 never reconstructs a failed current maximize",
             () =>

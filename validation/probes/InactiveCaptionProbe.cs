@@ -91,10 +91,76 @@ class InactiveCaptionProbe
     [DllImport("user32.dll")]
     static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 
+    enum MouseButtonMessage : long
+    {
+        Down = 0x201,
+        Up = 0x202,
+    }
+
+    enum WindowEventKind : uint
+    {
+        Foreground = 3,
+        MinimizeStart = 0x16,
+        MinimizeEnd = 0x17,
+    }
+
+    struct WindowEvent
+    {
+        internal WindowEventKind Kind;
+        internal IntPtr Window;
+        internal int Object;
+        internal int Child;
+
+        internal bool IsRootObject
+        {
+            get { return Object == 0 && Child == 0; }
+        }
+    }
+
+    enum TrialStop
+    {
+        Injected,
+        CompetingInput,
+        InvalidTarget,
+        Manual,
+        Closed,
+        Settled,
+        Timeout,
+    }
+
+    static readonly string[] StopLabels =
+    {
+        "injected",
+        "competing-input",
+        "invalid-target",
+        "manual",
+        "closed",
+        "settled",
+        "timeout",
+    };
+
     static readonly List<string> order = new List<string>();
     static readonly Stopwatch clock = Stopwatch.StartNew();
-    static readonly Hook mouseCallback = Mouse;
-    static readonly EventHook eventCallback = Event;
+    static readonly Hook mouseCallback = (code, message, data) =>
+    {
+        if (code >= 0 && observing)
+        {
+            var kind = (MouseButtonMessage)message.ToInt64();
+            if (kind == MouseButtonMessage.Down || kind == MouseButtonMessage.Up)
+                ObserveMouse(kind, (MouseData)Marshal.PtrToStructure(data, typeof(MouseData)));
+        }
+        return CallNextHookEx(mouseHook, code, message, data);
+    };
+    static readonly EventHook eventCallback = (hook, type, window, obj, child, thread, time) =>
+        RecordEvent(
+            new WindowEvent
+            {
+                Kind = (WindowEventKind)type,
+                Window = window,
+                Object = obj,
+                Child = child,
+            }
+        );
     static readonly List<IntPtr> eventHooks = new List<IntPtr>();
     static Form panel;
     static Label status;
@@ -195,71 +261,70 @@ class InactiveCaptionProbe
         status.Text = "ARMED: click one background window button. Auto stop in 20 seconds.";
     }
 
-    static IntPtr Mouse(int code, IntPtr message, IntPtr data)
+    static void ObserveMouse(MouseButtonMessage message, MouseData mouse)
     {
-        if (code >= 0 && observing)
+        if ((mouse.Flags & 3) != 0)
         {
-            long msg = message.ToInt64();
-            if (msg == 0x201 || msg == 0x202)
-            {
-                MouseData m = (MouseData)Marshal.PtrToStructure(data, typeof(MouseData));
-                if ((m.Flags & 3) != 0)
-                {
-                    Add("injected-click-rejected");
-                    Finish("injected");
-                }
-                else if (msg == 0x201)
-                {
-                    if (clicked)
-                    {
-                        Add("extra-click");
-                        Finish("competing-input");
-                    }
-                    else
-                    {
-                        target = GetAncestor(WindowFromPhysicalPoint(m.Point), 2);
-                        if (target == IntPtr.Zero || target == panel.Handle)
-                        {
-                            Finish("invalid-target");
-                        }
-                        else
-                        {
-                            clicked = true;
-                            startAt = clock.ElapsedMilliseconds;
-                            GetWindowThreadProcessId(target, out process);
-                            inactive = GetForegroundWindow() != target;
-                            sampledInactive = sampledForeground != target;
-                            armedInactive = armedForeground != target;
-                            caption = (GetWindowLongW(target, -16) & 0x00c00000) == 0x00c00000;
-                            before = lastState = State(target);
-                            Add("mouse-down");
-                        }
-                    }
-                }
-                else if (clicked)
-                {
-                    released = true;
-                    releaseAt = clock.ElapsedMilliseconds;
-                    Add("mouse-up");
-                }
-            }
+            Add("injected-click-rejected");
+            Finish(TrialStop.Injected);
+            return;
         }
-        return CallNextHookEx(mouseHook, code, message, data);
+        if (message == MouseButtonMessage.Down)
+            RecordPress(mouse.Point);
+        else if (clicked)
+            RecordRelease();
     }
 
-    static void Event(IntPtr hook, uint type, IntPtr w, int obj, int child, uint thread, uint time)
+    static void RecordPress(Point point)
+    {
+        if (clicked)
+        {
+            Add("extra-click");
+            Finish(TrialStop.CompetingInput);
+            return;
+        }
+        target = GetAncestor(WindowFromPhysicalPoint(point), 2);
+        if (target == IntPtr.Zero || target == panel.Handle)
+        {
+            Finish(TrialStop.InvalidTarget);
+            return;
+        }
+        clicked = true;
+        startAt = clock.ElapsedMilliseconds;
+        GetWindowThreadProcessId(target, out process);
+        inactive = GetForegroundWindow() != target;
+        sampledInactive = sampledForeground != target;
+        armedInactive = armedForeground != target;
+        caption = (GetWindowLongW(target, -16) & 0x00c00000) == 0x00c00000;
+        before = lastState = State(target);
+        Add("mouse-down");
+    }
+
+    static void RecordRelease()
+    {
+        released = true;
+        releaseAt = clock.ElapsedMilliseconds;
+        Add("mouse-up");
+    }
+
+    static void RecordEvent(WindowEvent observed)
     {
         if (!observing || !clicked)
             return;
-        if (type == 3)
-            Add(w == target ? "foreground-target" : "foreground-other");
-        else if (w == target && obj == 0 && child == 0)
-            Add(
-                type == 0x16 ? "minimize-start-target"
-                : type == 0x17 ? "minimize-end-target"
-                : "location-target"
-            );
+        if (observed.Kind == WindowEventKind.Foreground)
+            Add(observed.Window == target ? "foreground-target" : "foreground-other");
+        else if (observed.Window == target && observed.IsRootObject)
+            Add(TargetEvent(observed.Kind));
         Sample();
+    }
+
+    static string TargetEvent(WindowEventKind kind)
+    {
+        if (kind == WindowEventKind.MinimizeStart)
+            return "minimize-start-target";
+        if (kind == WindowEventKind.MinimizeEnd)
+            return "minimize-end-target";
+        return "location-target";
     }
 
     static void Sample()
@@ -274,35 +339,12 @@ class InactiveCaptionProbe
         }
     }
 
-    static void Finish(string reason)
+    static void Finish(TrialStop reason)
     {
         if (!observing)
             return;
         Sample();
-        uint currentProcess = 0;
-        if (clicked)
-            GetWindowThreadProcessId(target, out currentProcess);
-        var row = new
-        {
-            kind = "trial",
-            index = ++trials,
-            scenario = caseName,
-            stop = reason,
-            clicked,
-            released,
-            inactiveAtPress = clicked && inactive,
-            inactiveAtPreviousTimerSample = clicked && sampledInactive,
-            inactiveAtArm = clicked && armedInactive,
-            hasCaption = clicked && caption,
-            sameProcess = clicked && process != 0 && process == currentProcess,
-            before = clicked ? before : "unknown",
-            after = clicked ? lastState : "unknown",
-            finalForegroundTarget = clicked && GetForegroundWindow() == target,
-            releaseDelay = clicked && released ? Delay(releaseAt - startAt) : "unavailable",
-            overflow,
-            events = order.ToArray(),
-            productPass = false,
-        };
+        object row = TrialRow(reason);
         Stop();
         target = IntPtr.Zero;
         process = 0;
@@ -314,19 +356,77 @@ class InactiveCaptionProbe
         status.Text = "FINISH: hooks stopped. Result saved. Select next case and ARM.";
     }
 
+    static object TrialRow(TrialStop reason)
+    {
+        uint currentProcess = 0;
+        if (clicked)
+            GetWindowThreadProcessId(target, out currentProcess);
+        int index = ++trials;
+        var outcome = ReadOutcome();
+        return new
+        {
+            kind = "trial",
+            index,
+            scenario = caseName,
+            stop = StopLabels[(int)reason],
+            clicked,
+            released,
+            inactiveAtPress = outcome.Inactive,
+            inactiveAtPreviousTimerSample = outcome.SampledInactive,
+            inactiveAtArm = outcome.ArmedInactive,
+            hasCaption = outcome.Caption,
+            sameProcess = clicked && process != 0 && process == currentProcess,
+            before = outcome.Before,
+            after = outcome.After,
+            finalForegroundTarget = ForegroundIsTarget(),
+            releaseDelay = ReleaseDelay(),
+            overflow,
+            events = order.ToArray(),
+            productPass = false,
+        };
+    }
+
+    struct PressOutcome
+    {
+        internal bool Inactive,
+            SampledInactive,
+            ArmedInactive,
+            Caption;
+        internal string Before,
+            After;
+    }
+
+    static PressOutcome ReadOutcome()
+    {
+        if (!clicked)
+            return new PressOutcome { Before = "unknown", After = "unknown" };
+        return new PressOutcome
+        {
+            Inactive = inactive,
+            SampledInactive = sampledInactive,
+            ArmedInactive = armedInactive,
+            Caption = caption,
+            Before = before,
+            After = lastState,
+        };
+    }
+
+    static bool ForegroundIsTarget()
+    {
+        return clicked && GetForegroundWindow() == target;
+    }
+
+    static string ReleaseDelay()
+    {
+        return clicked && released ? Delay(releaseAt - startAt) : "unavailable";
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--self-test")
+        if (IsSelfTest(args))
         {
-            if (Delay(50) != "0-50ms" || Delay(51) != "51-100ms" || Delay(501) != "501-1000ms")
-                throw new Exception("Delay boundary");
-            order.Clear();
-            for (int i = 0; i < 65; i++)
-                Add("mouse-down");
-            if (order.Count != 64 || !overflow)
-                throw new Exception("Bounded trace");
-            Console.WriteLine("INACTIVE_CAPTION_SELF_TEST_OK");
+            SelfTest();
             return;
         }
         if (args.Length != 2 || args[0] != "--observe-consented")
@@ -334,6 +434,59 @@ class InactiveCaptionProbe
         file = args[1];
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();
+        BuildPanel();
+        WireControls();
+        var timer = new Timer { Interval = 20 };
+        long sessionAt = clock.ElapsedMilliseconds;
+        timer.Tick += delegate
+        {
+            Tick();
+            if (clock.ElapsedMilliseconds - sessionAt >= 1200000)
+                panel.Close();
+        };
+        timer.Start();
+        Application.Run(panel);
+        Stop();
+    }
+
+    static bool IsSelfTest(string[] args)
+    {
+        return args.Length == 1 && args[0] == "--self-test";
+    }
+
+    static void SelfTest()
+    {
+        foreach (
+            var boundary in new[]
+            {
+                new DelayBoundary { Milliseconds = 50, Category = "0-50ms" },
+                new DelayBoundary { Milliseconds = 51, Category = "51-100ms" },
+                new DelayBoundary { Milliseconds = 501, Category = "501-1000ms" },
+            }
+        )
+            CheckDelay(boundary);
+        order.Clear();
+        for (int i = 0; i < 65; i++)
+            Add("mouse-down");
+        if (order.Count != 64 || !overflow)
+            throw new Exception("Bounded trace");
+        Console.WriteLine("INACTIVE_CAPTION_SELF_TEST_OK");
+    }
+
+    struct DelayBoundary
+    {
+        internal long Milliseconds;
+        internal string Category;
+    }
+
+    static void CheckDelay(DelayBoundary boundary)
+    {
+        if (Delay(boundary.Milliseconds) != boundary.Category)
+            throw new Exception("Delay boundary");
+    }
+
+    static void BuildPanel()
+    {
         panel = new Form
         {
             Text = "Issue 152 - consented caption click probe",
@@ -389,6 +542,10 @@ class InactiveCaptionProbe
                 "Select case. ARM, then focus another window within 5 seconds.\nClick the exposed target caption button after ARMED.\nAuto FINISH 2 seconds after release; 20 second limit. No titles, paths, keys or coordinates saved.",
         };
         panel.Controls.AddRange(new Control[] { scenario, arm, finish, status });
+    }
+
+    static void WireControls()
+    {
         arm.Click += delegate
         {
             caseName = scenario.SelectedItem.ToString();
@@ -400,35 +557,42 @@ class InactiveCaptionProbe
         };
         finish.Click += delegate
         {
-            Finish("manual");
+            Finish(TrialStop.Manual);
         };
         panel.FormClosing += delegate
         {
             if (observing)
-                Finish("closed");
+                Finish(TrialStop.Closed);
             Stop();
         };
-        var timer = new Timer { Interval = 20 };
-        long sessionAt = clock.ElapsedMilliseconds;
-        timer.Tick += delegate
-        {
-            if (pending && clock.ElapsedMilliseconds - armAt >= 5000)
-                Start();
-            if (observing)
-            {
-                if (!clicked)
-                    sampledForeground = GetForegroundWindow();
-                Sample();
-                if (released && clock.ElapsedMilliseconds - releaseAt >= 2000)
-                    Finish("settled");
-                else if (clock.ElapsedMilliseconds - startAt >= 20000)
-                    Finish("timeout");
-            }
-            if (clock.ElapsedMilliseconds - sessionAt >= 1200000)
-                panel.Close();
-        };
-        timer.Start();
-        Application.Run(panel);
-        Stop();
+    }
+
+    static void Tick()
+    {
+        if (ArmReady())
+            Start();
+        if (observing)
+            SampleTrial();
+    }
+
+    static bool ArmReady()
+    {
+        return pending && clock.ElapsedMilliseconds - armAt >= 5000;
+    }
+
+    static void SampleTrial()
+    {
+        if (!clicked)
+            sampledForeground = GetForegroundWindow();
+        Sample();
+        if (ReleaseSettled())
+            Finish(TrialStop.Settled);
+        else if (clock.ElapsedMilliseconds - startAt >= 20000)
+            Finish(TrialStop.Timeout);
+    }
+
+    static bool ReleaseSettled()
+    {
+        return released && clock.ElapsedMilliseconds - releaseAt >= 2000;
     }
 }

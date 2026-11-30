@@ -119,15 +119,13 @@ internal sealed class WindowCloseDetector(
         // Close needs identity only: no live post-destruction state is fabricated or serialized.
         var identity = new WindowState(target.Process, "", 0, null, target.Monitor);
         input = gestures.Begin(
-            target.Handle,
-            identity,
-            origin,
-            origin == "mouse" ? "close-button" : "alt-f4",
-            at,
-            false,
-            false,
-            true,
-            session.Allocator(generation)()
+            new(target.Handle, new(at, identity)),
+            new(false, false, true),
+            new(
+                origin,
+                origin == "mouse" ? "close-button" : "alt-f4",
+                session.Allocator(generation)()
+            )
         );
         if (policy.ReleasedAt is { } accepted)
             gestures.AwaitResult(input.Gesture, accepted);
@@ -212,7 +210,7 @@ internal sealed class WindowCloseDetector(
         if (input is null || pending is null)
             return;
         // The retained policy proves mouse release or the Alt+F4 chord, and DESTROY + gone.
-        if (!gestures.Complete(input.Gesture, input.Window, input.Before, at))
+        if (!gestures.Complete(input.Gesture, new(input.Window, new(at, input.Before))))
         {
             Cancel();
             return;
