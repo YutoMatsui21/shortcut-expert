@@ -14,15 +14,14 @@ class FixtureNotification extends EventEmitter {
   }
 }
 
-mock.module("electron", {
-  namedExports: {
-    app,
-    BrowserWindow: { getAllWindows: () => windows },
-    Notification: FixtureNotification,
-  },
-});
-
 async function loadActivationSmoke() {
+  const electron = mock.module("electron", {
+    namedExports: {
+      app,
+      BrowserWindow: { getAllWindows: () => windows },
+      Notification: FixtureNotification,
+    },
+  });
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       return next(
@@ -32,16 +31,19 @@ async function loadActivationSmoke() {
     },
   });
   try {
-    return (await import("../../../src/main/activation-smoke.ts"))
-      .runActivationSmoke;
+    const { runActivationSmoke } =
+      await import("../../../src/main/activation-smoke.ts");
+    const { StandardNotifications } =
+      await import("../../../src/main/standard-notification.ts");
+    return { runActivationSmoke, StandardNotifications };
   } finally {
     hooks.deregister();
+    electron.restore();
   }
 }
 
-const runActivationSmoke = await loadActivationSmoke();
-const { StandardNotifications } =
-  await import("../../../src/main/standard-notification.ts");
+const { runActivationSmoke, StandardNotifications } =
+  await loadActivationSmoke();
 
 type Scenario = { stopped: boolean; background: boolean; failed: boolean };
 
@@ -104,6 +106,27 @@ function fixtureCommand(state: Snapshot, commands: string[]) {
   };
 }
 
+function traceActivation(window: ActivationWindow, state: Snapshot) {
+  const direct: { minimized: boolean }[] = [];
+  const fromNotification: Pick<
+    Snapshot,
+    "observing" | "notificationsPaused"
+  >[] = [];
+  return {
+    direct,
+    fromNotification,
+    activate() {
+      direct.push({ minimized: window.isMinimized() });
+      window.restore();
+    },
+    activateFromNotification() {
+      const { observing, notificationsPaused } = state;
+      fromNotification.push({ observing, notificationsPaused });
+      window.restore();
+    },
+  };
+}
+
 function fixtureActivation(t: TestContext, scenario: Scenario) {
   const state = activationState(scenario);
   const window = new ActivationWindow(scenario.background, state);
@@ -117,8 +140,9 @@ function fixtureActivation(t: TestContext, scenario: Scenario) {
   app.on("second-instance", secondInstance);
   const commands: string[] = [];
   const notificationEvents: EventEmitter[] = [];
+  const activation = traceActivation(window, state);
   const notifications = new StandardNotifications(
-    window.restore,
+    activation.activateFromNotification,
     () => {},
     () => {
       const event = new FixtureNotification();
@@ -136,12 +160,13 @@ function fixtureActivation(t: TestContext, scenario: Scenario) {
     commands,
     starts,
     notificationEvents,
+    activation,
     options: {
       ...scenario,
       window: windowAdapter,
       snapshot: () => structuredClone(state),
       command: fixtureCommand(state, commands),
-      activate: window.restore,
+      activate: activation.activate,
       notifications,
       notificationEvents,
     },
@@ -163,6 +188,13 @@ test("stopped sign-in can open and restore the existing window before the next b
     "start",
   ]);
   assert.equal(fixture.notificationEvents.length, 1);
+  assert.deepEqual(fixture.activation.fromNotification, [
+    { observing: false, notificationsPaused: true },
+  ]);
+  assert.deepEqual(fixture.activation.direct, [
+    { minimized: true },
+    { minimized: false },
+  ]);
   assert.equal(fixture.state.observing, true);
   assert.deepEqual(report, {
     activationColdOpened: true,
@@ -185,6 +217,7 @@ test("initialization failure shows the existing window without issuing a measure
   assert.deepEqual(fixture.starts, [[]]);
   assert.deepEqual(fixture.commands, []);
   assert.equal(fixture.notificationEvents.length, 0);
+  assert.deepEqual(fixture.activation.direct, [{ minimized: false }]);
   assert.equal(fixture.state.observing, false);
   assert.equal(fixture.state.error, "fixture initialization failure");
 });
