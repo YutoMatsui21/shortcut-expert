@@ -65,14 +65,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
 
           .tools/sonar-coverage/dotnet-coverage collect `
-            "node scripts/test/test.mjs native --file=native/helper-process-contract.test.ts" `
+            "node scripts/test/test.mjs native --test-concurrency=1 --file=native/helper-process-contract.test.ts --file=native/taskbar-uia-worker.test.ts" `
             --output-format xml `
             --output .tools/sonar-helper-coverage.xml
 
           $helperCoverage = [xml](Get-Content .tools/sonar-helper-coverage.xml -Raw)
-          $coveredHost = "//module//range[@covered='yes' and @source_id=ancestor::module/source_files/source_file[contains(@path, '\Core\ObserverHost.cs')]/@id]"
-          if (!$helperCoverage.SelectSingleNode($coveredHost)) {
-            throw "No ObserverHost coverage was collected from the helper process fixtures."
+          foreach ($source in @('\Core\ObserverHost.cs', '\Taskbar\TaskbarQuery.cs')) {
+            $covered = "//module//range[@covered='yes' and @source_id=ancestor::module/source_files/source_file[contains(@path, '$source')]/@id]"
+            if (!$helperCoverage.SelectSingleNode($covered)) {
+              throw "No coverage was collected for $source from the helper process fixtures."
+            }
           }
 
       - name: Collect TypeScript unit coverage
