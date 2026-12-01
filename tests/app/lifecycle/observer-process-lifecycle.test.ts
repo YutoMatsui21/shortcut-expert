@@ -301,6 +301,26 @@ test("停止解除の応答が期限内に来ない場合は停止を返しhelpe
   assert.equal(h.faults(), 1);
 });
 
+test("a retired helper's stop timeout cannot terminate a newly started helper", async (t) => {
+  const { client, child, faults } = harness(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await client.start();
+  const prior = child();
+  const respond = prior.respond;
+  prior.respond = (request) => {
+    if (request.command !== "stop") respond?.(request);
+  };
+  const stop = assert.rejects(client.stop(), /helper-stop-failed/);
+  await client.shutdown();
+  await client.start();
+  t.mock.timers.tick(2500);
+  await stop;
+  assert.equal(child().killed, false);
+  assert.equal(faults(), 0);
+  assert.equal(await client.focusToken(), "fixture-focus");
+  await client.shutdown();
+});
+
 test("shutdown waits for the retired helper exit after stop failure", async (t) => {
   const h = harness(t);
   await h.client.start();

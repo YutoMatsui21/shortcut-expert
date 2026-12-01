@@ -46,5 +46,10 @@ test("tray uses the shared commands, preserves pause during stop, and blocks sta
   assert.equal(menu(paused)[1].label, "通知を再開");
   click(menu(paused)[2]);
   assert.equal(menu({ ...paused, pendingSave: true })[2].enabled, false);
-  assert.deepEqual(commands, ["pause-notifications", "stop", "start"]);
+  const waking = { ...paused, pendingSave: true, resumingAfterSleep: true };
+  assert.equal(menu(waking)[1].enabled, false);
+  assert.equal(menu(waking)[2].label, "全停止");
+  assert.equal(menu(waking)[2].enabled, true);
+  click(menu(waking)[2]);
+  assert.deepEqual(commands, ["pause-notifications", "stop", "start", "stop"]);
 });

@@ -276,6 +276,7 @@ export type Snapshot = {
   coverage?: import("./storage.ts").CoverageDays;
   revision?: number;
   observing: boolean;
+  resumingAfterSleep?: boolean;
   notificationsPaused: boolean;
   error: string | null;
   errorKind?: SnapshotErrorKind | null;

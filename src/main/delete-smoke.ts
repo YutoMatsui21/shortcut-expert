@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { app, type BrowserWindow } from "electron";
+import { app, powerMonitor, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import type { DurableCoach } from "../core/durable-coach";
 import type { CoachBridge, CandidateV2 } from "../shared/coach";
@@ -164,11 +164,72 @@ export async function runDeleteSmoke(
   await closed();
   assert.equal(coach.snapshot().observing, false, "stopped stays stopped");
   await command("start");
+  await verifySleepStopDuringDeletion({
+    window,
+    coach,
+    command,
+    repository,
+    open,
+    closed,
+  });
+  await command("start");
   return {
     deleteDialog: true,
     deleteWidths: [800, 920, 1120, 1360],
     deleteKeyboard: true,
     deleteGeneration: true,
     deleteRetry: true,
+    deleteWhileWaking: true,
   };
+}
+
+async function verifySleepStopDuringDeletion({
+  window,
+  coach,
+  command,
+  repository,
+  open,
+  closed,
+}: {
+  window: BrowserWindow;
+  coach: DurableCoach;
+  command: CoachBridge["command"];
+  repository: SqliteRepository;
+  open(): Promise<void>;
+  closed(): Promise<void>;
+}) {
+  const commit = repository.commit.bind(repository);
+  const begin = coach.begin.bind(coach);
+  let entered!: () => void;
+  let release!: () => void;
+  const deleting = new Promise<void>((resolve) => (entered = resolve));
+  const held = new Promise<void>((resolve) => (release = resolve));
+  repository.commit = async (value) => {
+    if (value.reset) {
+      entered();
+      await held;
+    }
+    await commit(value);
+  };
+  coach.begin = () => assert.fail("stop must supersede deletion's restart");
+  try {
+    powerMonitor.emit("suspend");
+    await open();
+    await window.webContents.executeJavaScript(
+      `document.querySelector('.delete-confirm').click()`,
+    );
+    await deleting;
+    powerMonitor.emit("resume");
+    const stop = command("stop");
+    release();
+    await closed();
+    const stopped = await stop;
+    assert.equal(stopped.observing, false);
+    assert.equal(stopped.error, null);
+    assert.equal(stopped.settings.recordingEnabled, false);
+  } finally {
+    release();
+    repository.commit = commit;
+    coach.begin = begin;
+  }
 }

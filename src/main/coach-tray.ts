@@ -7,6 +7,7 @@ export function coachTrayMenu(
   show: () => void,
   quit: () => Promise<void>,
 ): MenuItemConstructorOptions[] {
+  const canStop = snapshot.observing || snapshot.resumingAfterSleep;
   return [
     { label: "記録を見る", click: show },
     {
@@ -21,10 +22,10 @@ export function coachTrayMenu(
       },
     },
     {
-      label: snapshot.observing ? "全停止" : "計測を再開",
-      enabled: snapshot.observing || !snapshot.pendingSave,
+      label: canStop ? "全停止" : "計測を再開",
+      enabled: canStop || !snapshot.pendingSave,
       click: () => {
-        void command(snapshot.observing ? "stop" : "start");
+        void command(canStop ? "stop" : "start");
       },
     },
     { type: "separator" },

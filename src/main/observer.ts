@@ -148,12 +148,13 @@ export class ObserverClient {
 
   async stop(): Promise<void> {
     this.active = false;
-    if (!this.child) return;
+    const child = this.child;
+    if (!child) return;
     try {
       const response = await this.request("stop");
       if (response.type !== "stopped") throw new Error("stop");
     } catch {
-      this.failed();
+      if (this.child === child) this.failed();
       throw new Error("helper-stop-failed");
     }
   }

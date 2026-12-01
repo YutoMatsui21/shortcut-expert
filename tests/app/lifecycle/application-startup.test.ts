@@ -288,6 +288,7 @@ async function checkSleepWithPendingRecord(harness: Harness) {
     await entered.promise;
     harness.power.emit("suspend");
     assert.equal(harness.published?.observing, false);
+    assert.equal(harness.published?.resumingAfterSleep, true);
     assert.equal(harness.published?.error, null);
     harness.deliver(mouseSample(generation, 3));
     harness.power.emit("resume");
@@ -303,6 +304,7 @@ async function checkSleepWithPendingRecord(harness: Harness) {
   }
   const resumed = await settledSnapshot(harness);
   assert.equal(resumed.observing, true);
+  assert.equal(resumed.resumingAfterSleep, false);
   assert.equal(resumed.error, null);
   assert.equal(
     resumed.settings.recordingEnabled,

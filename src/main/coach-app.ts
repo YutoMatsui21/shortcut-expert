@@ -44,17 +44,19 @@ export async function runCoach(
         : null),
     process.execPath,
   );
-  const withStartup = (snapshot: Snapshot): Snapshot => ({
+  const withControls = (snapshot: Snapshot): Snapshot => ({
     ...snapshot,
     loginStartup: loginStartup.read(),
+    resumingAfterSleep: !snapshot.observing && observation.willResume,
   });
   const currentSnapshot = () =>
-    coachWindow.withWindowState(withStartup(coach.snapshot()));
+    coachWindow.withWindowState(withControls(coach.snapshot()));
   let tray: Tray | null = null;
   let ticker: NodeJS.Timeout | undefined;
   let errorStop = false;
   let exiting: Promise<void> | null = null;
   let exitRequested = false;
+  let stopRequests = 0;
   let deleteResume: boolean | null = null;
   const control = new SerialQueue();
   const observer = new ObserverClient(
@@ -84,21 +86,20 @@ export async function runCoach(
   );
   app.once("will-quit", () => standardNotices.dispose());
   const publish = (snapshot: Snapshot) => {
+    if (snapshot.error) observation.cancelRestart();
+    const view = withControls(snapshot);
     validation?.naturalControl?.observe(snapshot);
-    coachWindow.publish(withStartup(snapshot));
+    coachWindow.publish(view);
     if (tray) {
-      tray.setToolTip(observationTooltip(snapshot));
+      tray.setToolTip(observationTooltip(view));
       tray.setContextMenu(
-        Menu.buildFromTemplate(
-          coachTrayMenu(snapshot, command, showCoach, quit),
-        ),
+        Menu.buildFromTemplate(coachTrayMenu(view, command, showCoach, quit)),
       );
     }
     if (snapshot.error && !errorStop) {
       errorStop = true;
       void observer.stop().catch(() => {});
     }
-    if (snapshot.error) observation.cancelRestart();
   };
   const workerPath = join(__dirname, "storage-worker.cjs").replace(
     "app.asar",
@@ -154,7 +155,9 @@ export async function runCoach(
     observer,
     control,
     canStart: () =>
-      !exitRequested && (!validation || validation.canStartObservation),
+      !exitRequested &&
+      stopRequests === 0 &&
+      (!validation || validation.canStartObservation),
     started: () => {
       errorStop = false;
       publish(coach.snapshot());
@@ -206,14 +209,21 @@ export async function runCoach(
     ["quit", () => {}],
   ]);
   const command = (value: string) => {
-    if (value === "stop") observation.cancelRestart();
+    const stopping = value === "stop";
+    if (stopping) {
+      stopRequests++;
+      observation.cancelRestart();
+    }
     return control.run(async () => {
-      if (exitRequested) return currentSnapshot();
-      const execute = commands.get(value);
-      if (!execute) throw new Error("Unknown command.");
-      const pending = execute();
-      if (pending) await pending;
-      return currentSnapshot();
+      try {
+        if (exitRequested) return currentSnapshot();
+        const execute = commands.get(value);
+        if (!execute) throw new Error("Unknown command.");
+        await execute();
+        return currentSnapshot();
+      } finally {
+        if (stopping) stopRequests--;
+      }
     });
   };
   const performQuit = async () => {
@@ -416,6 +426,7 @@ export async function runCoach(
 
 function observationTooltip(snapshot: Snapshot): string {
   if (snapshot.error) return "確認が必要です";
+  if (snapshot.resumingAfterSleep) return "計測の再開待ち";
   if (!snapshot.observing) return "全停止";
   return snapshot.notificationsPaused ? "記録中・通知停止" : "記録中";
 }

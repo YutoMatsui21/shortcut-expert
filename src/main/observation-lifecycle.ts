@@ -66,6 +66,9 @@ export class ObservationLifecycle {
 
   private async startHelper(cycle: SleepCycle | null): Promise<void> {
     const confirmed = await this.confirmHelperExit();
+    if (!this.canContinue(cycle)) return;
+    // Drain accepted writes and validate the current date before relaunch.
+    await this.deps.coach.tick();
     if (!this.canContinue(cycle) || !this.canStart()) return;
     if (!confirmed) {
       this.deps.coach.fault(stopError);
@@ -108,11 +111,12 @@ export class ObservationLifecycle {
 
   suspend(): void {
     if (this.sleep && !this.sleep.resumed) return;
-    const observing = this.deps.coach.snapshot().observing;
+    const { observing, error } = this.deps.coach.snapshot();
     const active = observing || this.starting;
-    this.sleep = { resumed: false, restart: active || this.willResume };
+    const restart = !error && (this.sleep?.restart ?? active);
+    this.sleep = { resumed: false, restart };
     // Gate candidates, coverage and pending notifications before queued work can run.
-    if (observing) this.deps.coach.stop();
+    if (active) this.deps.coach.stop();
     if (active) {
       this.needsHelperExit = true;
       void this.deps.control.run(() => this.confirmHelperExit());
@@ -129,11 +133,7 @@ export class ObservationLifecycle {
   private async resumeCycle(cycle: SleepCycle): Promise<void> {
     if (this.sleep !== cycle) return;
     try {
-      if (!this.canContinue(cycle)) return;
-      // Drain accepted writes and validate the current date while observation is stopped.
-      await this.deps.coach.tick();
-      if (this.canContinue(cycle) && this.canStart())
-        await this.startAttempt(cycle);
+      if (this.canContinue(cycle)) await this.startAttempt(cycle);
     } finally {
       if (this.sleep === cycle) this.sleep = null;
     }
