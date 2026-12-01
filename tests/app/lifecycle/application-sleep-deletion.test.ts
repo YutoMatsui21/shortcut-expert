@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { localDate } from "../../../src/core/dates.ts";
 import { SqliteRepository } from "../../../src/main/sqlite-repository.ts";
 import type { RecordMutation } from "../../../src/shared/storage.ts";
 import {
   startCoachRuntime,
   type Harness,
 } from "../../support/coach-runtime.ts";
-import { deferred } from "../../support/fixtures.ts";
+import {
+  candidateFixture,
+  deferred,
+  v2Fixture,
+} from "../../support/fixtures.ts";
 
 void test("sleep during deletion retires the old helper and the tray can cancel a pending restart", async (t) => {
   const { harness } = await startCoachRuntime(t);
@@ -15,6 +20,7 @@ void test("sleep during deletion retires the old helper and the tray can cancel 
 });
 
 async function checkWakeDuringDeletion(harness: Harness) {
+  const day = await seedRecord(harness);
   const generation = harness.generation;
   let exits = 0;
   harness.shutdown = async () => {
@@ -31,9 +37,11 @@ async function checkWakeDuringDeletion(harness: Harness) {
   assert.equal((await harness.api.getSnapshot()).observing, true);
   assert.equal(exits, 1);
   assert.equal(harness.generation, generation + 1);
+  assert.deepEqual((await harness.api.getRecords(day, day)).counts, {});
 }
 
 async function checkTrayStopWhileDeleting(harness: Harness) {
+  const day = await seedRecord(harness);
   const generation = harness.generation;
   harness.power.emit("suspend");
   const finish = await holdReset(harness);
@@ -56,6 +64,18 @@ async function checkTrayStopWhileDeleting(harness: Harness) {
   assert.equal(stopped.settings.recordingEnabled, false);
   assert.equal(stopped.error, null);
   assert.equal(harness.generation, generation);
+  assert.deepEqual((await harness.api.getRecords(day, day)).counts, {});
+}
+
+async function seedRecord(harness: Harness): Promise<string> {
+  const day = localDate();
+  harness.deliver(
+    v2Fixture(candidateFixture({ date: day, generation: harness.generation })),
+  );
+  await harness.api.getSnapshot();
+  const stored = await harness.api.getRecords(day, day);
+  assert.equal(stored.counts[day]?.W03?.mouse, 1);
+  return day;
 }
 
 async function holdReset(harness: Harness) {
@@ -73,7 +93,11 @@ async function holdReset(harness: Harness) {
     { times: 1 },
   );
   const deletion = harness.api.deleteCounts("fixture-confirmed");
-  await Promise.race([entered.promise, deletion]);
+  const resetPending = await Promise.race([
+    entered.promise.then(() => true),
+    deletion.then(() => false),
+  ]);
+  assert.equal(resetPending, true, "deletion must reach the held SQLite reset");
   return async () => {
     release.resolve();
     commit.mock.restore();
