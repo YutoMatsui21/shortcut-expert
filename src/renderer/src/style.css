@@ -571,6 +571,20 @@ body,
   width: 16px;
   height: 16px;
 }
+.group-content {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 240ms ease-in-out;
+}
+
+.group-content.collapsed {
+  grid-template-rows: 0fr;
+}
+
+.group-content-inner {
+  min-height: 0;
+  overflow: hidden;
+}
 .learning-rows {
   margin-top: 8px;
   border: 1px solid var(--group-border);
