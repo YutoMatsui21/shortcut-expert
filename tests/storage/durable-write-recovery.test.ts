@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DurableCoach, type Capability } from "../../src/core/durable-coach.ts";
+import { SerialQueue } from "../../src/core/serial-queue.ts";
+import { ObservationLifecycle } from "../../src/main/observation-lifecycle.ts";
 import {
   SqliteRepository,
   selectRepository,
@@ -14,9 +16,58 @@ import {
 import { StorageStore } from "../../src/main/storage-store.ts";
 import type { RecordMutation } from "../../src/shared/storage.ts";
 import type { Candidate } from "../support/fixtures.ts";
-import { v2Fixture } from "../support/fixtures.ts";
+import { deferred, v2Fixture } from "../support/fixtures.ts";
 
 const worker = resolve("src/main/storage-worker.ts");
+test("wake waits for a new day's write during helper startup and leaves sleep time out of coverage", async (t) => {
+  const { coach, repository, date, time } = await fixture(t);
+  const control = new SerialQueue();
+  const starting = deferred<void>();
+  const started = deferred<number>();
+  const lifecycle = new ObservationLifecycle({
+    coach,
+    control,
+    observer: {
+      start: () => {
+        starting.resolve();
+        return started.promise;
+      },
+      stop: async () => {},
+      shutdown: async () => {},
+    },
+    canStart: () => true,
+    started: () => {},
+    startFailed: (error) => assert.fail(String(error)),
+  });
+
+  time(100);
+  await coach.tick();
+  lifecycle.suspend();
+  time(2000);
+  await coach.tick();
+  assert.equal(coach.snapshot().coverage?.["2026-10-19"]?.W03?.activeMs, 100);
+  lifecycle.resume();
+  await starting.promise;
+  date("2026-10-20");
+  const writing = deferred<void>();
+  const releaseWrite = deferred<void>();
+  const commit = repository.commit.bind(repository);
+  t.mock.method(repository, "commit", async (value: RecordMutation) => {
+    writing.resolve();
+    await releaseWrite.promise;
+    await commit(value);
+  });
+  const tick = coach.tick();
+  await writing.promise;
+  started.resolve(2);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(coach.snapshot().observing, false);
+  releaseWrite.resolve();
+  await tick;
+  await control.run(async () => {});
+  assert.equal(coach.snapshot().observing, true);
+  assert.equal(coach.snapshot().error, null);
+});
 test("explicit measurement preference survives reopen and deletion independently of notification pause", async (t) => {
   const h = await fixture(t);
   h.coach.pauseNotifications(true);

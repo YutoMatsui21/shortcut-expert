@@ -17,6 +17,7 @@ import { registerCoachIpc } from "./coach-ipc.ts";
 import { coachTrayMenu } from "./coach-tray.ts";
 import { CoachWindow } from "./coach-window.ts";
 import { LoginStartup } from "./login-startup.ts";
+import { ObservationLifecycle } from "./observation-lifecycle.ts";
 import { ObserverClient } from "./observer.ts";
 import { selectRepositoryWithRetry } from "./sqlite-repository.ts";
 import { StandardNotifications } from "./standard-notification.ts";
@@ -97,6 +98,7 @@ export async function runCoach(
       errorStop = true;
       void observer.stop().catch(() => {});
     }
+    if (snapshot.error) observation.cancelRestart();
   };
   const workerPath = join(__dirname, "storage-worker.cjs").replace(
     "app.asar",
@@ -147,30 +149,29 @@ export async function runCoach(
     };
   };
   const { repository, coach, tick } = await createDurableRuntime();
-  await validation?.prepareRepository(repository);
-  const startObservation = async () => {
-    if (validation && !validation.canStartObservation) return;
-    if (exitRequested) return;
-    const snapshot = coach.snapshot();
-    if (cannotStartObservation(snapshot)) return;
-    try {
-      const generation = await observer.start();
+  const observation = new ObservationLifecycle({
+    coach,
+    observer,
+    control,
+    canStart: () =>
+      !exitRequested && (!validation || validation.canStartObservation),
+    started: () => {
       errorStop = false;
-      coach.begin(generation);
       publish(coach.snapshot());
-    } catch (error) {
-      validation?.startFailed(error);
-      coach.fault(observationStartupError(error));
-    }
-  };
-  const stopObservation = async () => {
-    coach.stop();
-    try {
-      await observer.stop();
-    } catch {
-      coach.fault("観測の解除を確認できませんでした。再開時に初期化します。");
-    }
-  };
+    },
+    startFailed: (error) => validation?.startFailed(error),
+  });
+  const suspend = () => observation.suspend();
+  const resume = () => observation.resume();
+  powerMonitor.on("suspend", suspend);
+  powerMonitor.on("resume", resume);
+  app.once("will-quit", () => {
+    powerMonitor.off("suspend", suspend);
+    powerMonitor.off("resume", resume);
+  });
+  await validation?.prepareRepository(repository);
+  const startObservation = () => observation.start();
+  const stopObservation = () => observation.stop();
   const startRecording = async () => {
     if (coach.snapshot().pendingSave) return;
     if (coach.snapshot().error) await coach.initialize();
@@ -204,8 +205,9 @@ export async function runCoach(
     ["retry-save", retryRecordingSave],
     ["quit", () => {}],
   ]);
-  const command = (value: string) =>
-    control.run(async () => {
+  const command = (value: string) => {
+    if (value === "stop") observation.cancelRestart();
+    return control.run(async () => {
       if (exitRequested) return currentSnapshot();
       const execute = commands.get(value);
       if (!execute) throw new Error("Unknown command.");
@@ -213,11 +215,11 @@ export async function runCoach(
       if (pending) await pending;
       return currentSnapshot();
     });
+  };
   const performQuit = async () => {
     exitRequested = true;
     // Drain earlier UI commands before stopping; prevent a queued start from reattaching hooks.
-    await control.run(async () => {});
-    await stopObservation();
+    await control.run(stopObservation);
     await coachWindow.flush(true);
     await coach.idle();
     const window = coachWindow.current;
@@ -241,7 +243,7 @@ export async function runCoach(
       }
     }
     await coach.idle();
-    await observer.shutdown();
+    await control.run(() => observer.shutdown());
     await repository.close();
     clearInterval(ticker);
     quitting = true;
@@ -268,7 +270,7 @@ export async function runCoach(
   const deleteCounts = () =>
     control.run(async () => {
       if (exitRequested) return currentSnapshot();
-      deleteResume ??= coach.snapshot().observing;
+      deleteResume ??= coach.snapshot().observing || observation.willResume;
       await stopObservation();
       await coach.deleteCounts();
       if (!coach.snapshot().error && !coach.snapshot().pendingSave) {
@@ -371,18 +373,13 @@ export async function runCoach(
     }
   }
   window.on("focus", () => publish(coach.snapshot()));
-  if (mode.naturalOperation === null) await startObservation();
+  if (mode.naturalOperation === null) await control.run(startObservation);
   publish(coach.snapshot());
   ticker = setInterval(() => {
     if (exitRequested) return;
     tick();
   }, 1000);
   app.once("will-quit", () => clearInterval(ticker));
-  powerMonitor.on("suspend", () => {
-    if (coach.snapshot().observing) {
-      coach.fault("スリープで観測が中断しました。再開してください。");
-    }
-  });
   const displaysChanged = () => {
     coachWindow.correctBounds();
   };
@@ -421,17 +418,4 @@ function observationTooltip(snapshot: Snapshot): string {
   if (snapshot.error) return "確認が必要です";
   if (!snapshot.observing) return "全停止";
   return snapshot.notificationsPaused ? "記録中・通知停止" : "記録中";
-}
-
-function cannotStartObservation(snapshot: Snapshot): boolean {
-  if (snapshot.observing) return true;
-  if (snapshot.pendingSave) return true;
-  if (snapshot.error) return true;
-  return snapshot.settings.recordingEnabled === false;
-}
-
-function observationStartupError(error: unknown): string {
-  return error instanceof Error && error.message === "arranged-api-unavailable"
-    ? "最大化判定に必要なWindows機能を取得できません。"
-    : "Windowsの観測を開始できません。再開してください。";
 }

@@ -22,6 +22,7 @@
 - Rendererとトレイは**同じMain command／SerialQueue**を利用する。通知の実効状態は「計測中かつ通知pauseなし」。全停止中は通知スイッチをdisabledにするが希望値を破棄しない。
 - 保存失敗・時計異常・helper故障による安全停止をUI操作で勝手に解除しない。停止前に受理した記録の保存は保全し、保存待ちや失敗時の再開は拒否する。旧世代候補と遅延した通知を採用しない。
 - 計測設定は保存確定後に反映し、停止は保存前から直ちに有効。保存失敗は既存の設定保存エラー・再試行で扱い、自動再開しない。終了前に保存できなかった設定は再起動後の保持を保証しない。
+- スリープ通知で観測を中断し、復帰後は停止と保存を確認してから新しいヘルパー・観測世代で再開する。復帰処理は手動操作・削除・終了と同じキューを通る。手動停止・安全停止が先に成立した場合は、その状態を維持する。
 - 自動起動はインストール済みWindows版で設定可能。登録は利用者の明示操作時のみ変更し、起動／focus時はElectronのログイン項目APIから取得する。Windowsで無効化された項目を再有効化せず、拒否・取得失敗は設定内に表示する。自動起動のエラーだけを理由に計測を停止しない。
 - 実アンインストールでアプリ専用Run／StartupApproved項目を削除し、アップデート時は保持する。自動起動設定はSQLiteへ複製しない。
 - `CoachWindow`が非永続の`stateVersion`を配信し、`useCoach`は古いsnapshot／IPC応答を無視する。**画面のstateVersionと保存のrevisionは別**であり、遅い応答からトレイ状態を巻き戻さない。
@@ -31,5 +32,6 @@
 - `tests/records/settings-state-synchronization.test.ts`：古いIPC応答・トレイcommandとの競合。`tests/records/learning-state-updates.test.ts`：保存保留・停止／再開・世代と通知。
 - 隔離`node scripts/test/smoke.mjs --settings`（配布版は`--packaged --settings`）：2ページ×4幅、focusと閉じ方、スイッチ状態、保存中の禁止操作、トレイcallbackとの同期を確認する。
 - `tests/app/lifecycle/login-startup-registration.test.ts`・`tests/storage/durable-write-recovery.test.ts`と`--activation` smoke：登録拒否／OS無効化、停止保存失敗・再試行、再起動後の停止、非表示起動・手動復元を確認。ログイン項目APIはfixtureへ差し替え、実Windows登録には触れない。
+- `tests/app/lifecycle/application-startup.test.ts`と`--storage` smoke：疑似スリープ通知と隔離データで、自動再開、設定維持、旧世代候補の排除、保留保存や異常時の停止を確認する。実際のスリープ・復帰による受入はWindows実機で行う。
 - **NSIS版で別途必要**：ON／OFF後の再サインイン、Windows側無効化、停止／再開の保持、既存インスタンスの手動表示、更新とアンインストール時の登録処理。[#138](https://github.com/YutoMatsui21/shortcut-expert/issues/138)で受入を追跡する。
 - **実機で別途必要**：OSトレイのクリック配送、DPI／文字拡大、実入力認識と標準通知。fixture結果はそれらの合格証拠ではない。
