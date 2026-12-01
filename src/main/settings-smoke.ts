@@ -297,7 +297,13 @@ export async function runSettingsSmoke(
   await open();
   await js(`window.dispatchEvent(new Event('blur'))`);
   await closed();
-  const deletion = await runDeleteSmoke(window, coach, command, repository);
+  const deletion = await runDeleteSmoke(
+    window,
+    coach,
+    command,
+    repository,
+    snapshot,
+  );
   return {
     settings: true,
     sizes,

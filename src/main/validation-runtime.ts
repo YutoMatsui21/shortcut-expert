@@ -30,6 +30,7 @@ import { runUiAcceptance } from "./ui-acceptance";
 
 type ValidationContext = {
   coach: DurableCoach;
+  snapshot(): import("../shared/coach").Snapshot;
   observer: ObserverClient;
   window: BrowserWindow;
   repository: SqliteRepository;
@@ -275,7 +276,7 @@ export class ValidationRuntime {
     if (mode.settings)
       return runSettingsSmoke(
         window,
-        () => coach.snapshot(),
+        context.snapshot,
         command,
         repository,
         coach,

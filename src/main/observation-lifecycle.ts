@@ -100,7 +100,6 @@ export class ObservationLifecycle {
   }
 
   async stop(): Promise<void> {
-    this.cancelRestart();
     this.deps.coach.stop();
     try {
       await this.deps.observer.stop();
@@ -109,15 +108,16 @@ export class ObservationLifecycle {
     }
   }
 
-  suspend(): void {
+  suspend(restartAfterDeletion = false): void {
     if (this.sleep && !this.sleep.resumed) return;
     const { observing, error } = this.deps.coach.snapshot();
     const active = observing || this.starting;
-    const restart = !error && (this.sleep?.restart ?? active);
+    const restart =
+      !error && (this.sleep?.restart ?? (active || restartAfterDeletion));
     this.sleep = { resumed: false, restart };
     // Gate candidates, coverage and pending notifications before queued work can run.
-    if (active) this.deps.coach.stop();
-    if (active) {
+    if (active || restart) {
+      this.deps.coach.stop();
       this.needsHelperExit = true;
       void this.deps.control.run(() => this.confirmHelperExit());
     }

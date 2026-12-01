@@ -86,7 +86,7 @@ export class ObserverClient {
       const timer = setTimeout(() => {
         this.ready = null;
         // The start caller handles this timeout, including a start interrupted by sleep.
-        this.failed(false);
+        this.retireHelper();
         reject(new Error("helper-ready-timeout"));
       }, 5000);
       this.ready = { resolve, reject, timer };
@@ -260,7 +260,13 @@ export class ObserverClient {
     if (message.type === "fault") this.failed();
   }
 
-  private failed(reportFault = true): void {
+  private failed(): void {
+    const child = this.child;
+    this.retireHelper();
+    if (child && !this.closing) this.onFault();
+  }
+
+  private retireHelper(): void {
     this.active = false;
     const child = this.child;
     this.child = null;
@@ -271,6 +277,5 @@ export class ObserverClient {
       this.ready = null;
     }
     this.requests.rejectAll();
-    if (reportFault && child && !this.closing) this.onFault();
   }
 }

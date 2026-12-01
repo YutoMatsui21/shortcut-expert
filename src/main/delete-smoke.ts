@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { app, powerMonitor, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import type { DurableCoach } from "../core/durable-coach";
-import type { CoachBridge, CandidateV2 } from "../shared/coach";
+import type { CoachBridge, CandidateV2, Snapshot } from "../shared/coach";
+import { coachTrayMenu } from "./coach-tray";
 import { waitForLearning, selectPage } from "./learning-smoke";
 import { SqliteRepository } from "./sqlite-repository";
 
@@ -13,6 +14,7 @@ export async function runDeleteSmoke(
   coach: DurableCoach,
   command: CoachBridge["command"],
   repository: SqliteRepository,
+  snapshot: () => Snapshot,
 ) {
   const js = (source: string) => window.webContents.executeJavaScript(source);
   const key = async (keyCode: string, modifiers: "shift"[] = []) => {
@@ -171,6 +173,7 @@ export async function runDeleteSmoke(
     repository,
     open,
     closed,
+    snapshot,
   });
   await command("start");
   return {
@@ -190,6 +193,7 @@ async function verifySleepStopDuringDeletion({
   repository,
   open,
   closed,
+  snapshot,
 }: {
   window: BrowserWindow;
   coach: DurableCoach;
@@ -197,6 +201,7 @@ async function verifySleepStopDuringDeletion({
   repository: SqliteRepository;
   open(): Promise<void>;
   closed(): Promise<void>;
+  snapshot(): Snapshot;
 }) {
   const commit = repository.commit.bind(repository);
   const begin = coach.begin.bind(coach);
@@ -220,9 +225,23 @@ async function verifySleepStopDuringDeletion({
     );
     await deleting;
     powerMonitor.emit("resume");
-    const stop = command("stop");
+    let stop: Promise<Snapshot> | undefined;
+    const menu = coachTrayMenu(
+      snapshot(),
+      (value) => (stop = command(value)),
+      () => {},
+      async () => {},
+    );
+    assert.equal(menu[2].enabled, true);
+    assert.equal(menu[2].label, "全停止");
+    menu[2].click?.(
+      {} as Electron.MenuItem,
+      window,
+      {} as Electron.KeyboardEvent,
+    );
     release();
     await closed();
+    assert.ok(stop);
     const stopped = await stop;
     assert.equal(stopped.observing, false);
     assert.equal(stopped.error, null);

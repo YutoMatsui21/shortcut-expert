@@ -66,8 +66,8 @@ export async function runStorageSmoke({
   await verifyMaskedQueryRecovery(fixture);
   await verifyPendingExit?.();
   await verifyNotifications?.(sample);
-  const compoundGeneration = await verifyCompoundRecords(fixture);
-  await verifySleepResume(fixture, compoundGeneration);
+  const retiredCandidate = await verifyCompoundRecords(fixture);
+  await verifySleepResume(fixture, retiredCandidate);
   await verifyReopenedStorage(fixture, workerPath, oldDay);
   return {
     fixtureOnly: true,
@@ -683,7 +683,7 @@ async function verifyCompoundRecords({
       );
     }
   }
-  return compoundGeneration;
+  return compoundDragSample(compoundGeneration, 1300, today, "maximized");
 }
 
 function compoundDragSample(
@@ -720,8 +720,8 @@ function compoundDragSample(
 }
 
 async function verifySleepResume(
-  { coach, observer, window, today }: StorageSmokeFixture,
-  oldGeneration: number,
+  { coach, observer, window }: StorageSmokeFixture,
+  retiredCandidate: CandidateV2,
 ) {
   const before = coach.snapshot();
   powerMonitor.emit("suspend");
@@ -732,9 +732,7 @@ async function verifySleepResume(
   await window.webContents.executeJavaScript("window.coach.getLearning()");
   assert.equal(coach.snapshot().observing, true);
   assert.equal(coach.snapshot().error, null);
-  await observer.inject(
-    compoundDragSample(oldGeneration, 1300, today, "maximized"),
-  );
+  await observer.inject(retiredCandidate);
   await coach.idle();
   assert.deepEqual(coach.snapshot().counts, before.counts);
 }

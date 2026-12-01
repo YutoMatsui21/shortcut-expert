@@ -24,6 +24,7 @@ test("wake waits for a new day's write during helper startup and leaves sleep ti
   const control = new SerialQueue();
   const starting = deferred<void>();
   const started = deferred<number>();
+  let helperExits = 0;
   const lifecycle = new ObservationLifecycle({
     coach,
     control,
@@ -33,7 +34,9 @@ test("wake waits for a new day's write during helper startup and leaves sleep ti
         return started.promise;
       },
       stop: async () => {},
-      shutdown: async () => {},
+      shutdown: async () => {
+        helperExits++;
+      },
     },
     canStart: () => true,
     started: () => {},
@@ -67,6 +70,13 @@ test("wake waits for a new day's write during helper startup and leaves sleep ti
   await control.run(async () => {});
   assert.equal(coach.snapshot().observing, true);
   assert.equal(coach.snapshot().error, null);
+
+  await lifecycle.stop();
+  lifecycle.suspend(true);
+  lifecycle.resume();
+  await control.run(async () => {});
+  assert.equal(helperExits, 2, "retire a helper already stopped for deletion");
+  assert.equal(coach.snapshot().observing, true);
 });
 test("explicit measurement preference survives reopen and deletion independently of notification pause", async (t) => {
   const h = await fixture(t);

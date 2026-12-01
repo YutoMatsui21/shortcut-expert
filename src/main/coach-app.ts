@@ -164,7 +164,8 @@ export async function runCoach(
     },
     startFailed: (error) => validation?.startFailed(error),
   });
-  const suspend = () => observation.suspend();
+  const suspend = () =>
+    observation.suspend(deleteResume === true && stopRequests === 0);
   const resume = () => observation.resume();
   powerMonitor.on("suspend", suspend);
   powerMonitor.on("resume", resume);
@@ -174,7 +175,10 @@ export async function runCoach(
   });
   await validation?.prepareRepository(repository);
   const startObservation = () => observation.start();
-  const stopObservation = () => observation.stop();
+  const stopObservation = () => {
+    observation.cancelRestart();
+    return observation.stop();
+  };
   const startRecording = async () => {
     if (coach.snapshot().pendingSave) return;
     if (coach.snapshot().error) await coach.initialize();
@@ -281,7 +285,7 @@ export async function runCoach(
     control.run(async () => {
       if (exitRequested) return currentSnapshot();
       deleteResume ??= coach.snapshot().observing || observation.willResume;
-      await stopObservation();
+      await observation.stop();
       await coach.deleteCounts();
       if (!coach.snapshot().error && !coach.snapshot().pendingSave) {
         const resume = deleteResume;
@@ -398,6 +402,7 @@ export async function runCoach(
   screen.on("display-metrics-changed", displaysChanged);
   await validation?.run({
     coach,
+    snapshot: currentSnapshot,
     observer,
     window,
     repository,

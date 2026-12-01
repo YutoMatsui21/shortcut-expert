@@ -104,6 +104,7 @@ export function SettingsPopover({
     </button>
   );
   const canStop = !!(snapshot?.observing || snapshot?.resumingAfterSleep);
+  const recordingBusy = busy && !snapshot?.resumingAfterSleep;
   return (
     <div
       id="settings-panel"
@@ -139,7 +140,7 @@ export function SettingsPopover({
         {switchButton(
           "計測",
           canStop,
-          busy || !snapshot || (!canStop && snapshot.pendingSave),
+          recordingBusy || !snapshot || (!canStop && snapshot.pendingSave),
           canStop ? "stop" : "start",
         )}
       </div>
