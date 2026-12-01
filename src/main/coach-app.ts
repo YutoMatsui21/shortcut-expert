@@ -402,7 +402,6 @@ export async function runCoach(
   screen.on("display-metrics-changed", displaysChanged);
   await validation?.run({
     coach,
-    snapshot: currentSnapshot,
     observer,
     window,
     repository,

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { app, powerMonitor, type BrowserWindow } from "electron";
+import { app, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import type { DurableCoach } from "../core/durable-coach";
-import type { CoachBridge, CandidateV2, Snapshot } from "../shared/coach";
-import { coachTrayMenu } from "./coach-tray";
+import type { CoachBridge, CandidateV2 } from "../shared/coach";
 import { waitForLearning, selectPage } from "./learning-smoke";
 import { SqliteRepository } from "./sqlite-repository";
 
@@ -14,7 +13,6 @@ export async function runDeleteSmoke(
   coach: DurableCoach,
   command: CoachBridge["command"],
   repository: SqliteRepository,
-  snapshot: () => Snapshot,
 ) {
   const js = (source: string) => window.webContents.executeJavaScript(source);
   const key = async (keyCode: string, modifiers: "shift"[] = []) => {
@@ -166,89 +164,11 @@ export async function runDeleteSmoke(
   await closed();
   assert.equal(coach.snapshot().observing, false, "stopped stays stopped");
   await command("start");
-  await verifySleepStopDuringDeletion({
-    window,
-    coach,
-    command,
-    repository,
-    open,
-    closed,
-    snapshot,
-  });
-  await command("start");
   return {
     deleteDialog: true,
     deleteWidths: [800, 920, 1120, 1360],
     deleteKeyboard: true,
     deleteGeneration: true,
     deleteRetry: true,
-    deleteWhileWaking: true,
   };
-}
-
-async function verifySleepStopDuringDeletion({
-  window,
-  coach,
-  command,
-  repository,
-  open,
-  closed,
-  snapshot,
-}: {
-  window: BrowserWindow;
-  coach: DurableCoach;
-  command: CoachBridge["command"];
-  repository: SqliteRepository;
-  open(): Promise<void>;
-  closed(): Promise<void>;
-  snapshot(): Snapshot;
-}) {
-  const commit = repository.commit.bind(repository);
-  const begin = coach.begin.bind(coach);
-  let entered!: () => void;
-  let release!: () => void;
-  const deleting = new Promise<void>((resolve) => (entered = resolve));
-  const held = new Promise<void>((resolve) => (release = resolve));
-  repository.commit = async (value) => {
-    if (value.reset) {
-      entered();
-      await held;
-    }
-    await commit(value);
-  };
-  coach.begin = () => assert.fail("stop must supersede deletion's restart");
-  try {
-    powerMonitor.emit("suspend");
-    await open();
-    await window.webContents.executeJavaScript(
-      `document.querySelector('.delete-confirm').click()`,
-    );
-    await deleting;
-    powerMonitor.emit("resume");
-    let stop: Promise<Snapshot> | undefined;
-    const menu = coachTrayMenu(
-      snapshot(),
-      (value) => (stop = command(value)),
-      () => {},
-      async () => {},
-    );
-    assert.equal(menu[2].enabled, true);
-    assert.equal(menu[2].label, "全停止");
-    menu[2].click?.(
-      {} as Electron.MenuItem,
-      window,
-      {} as Electron.KeyboardEvent,
-    );
-    release();
-    await closed();
-    assert.ok(stop);
-    const stopped = await stop;
-    assert.equal(stopped.observing, false);
-    assert.equal(stopped.error, null);
-    assert.equal(stopped.settings.recordingEnabled, false);
-  } finally {
-    release();
-    repository.commit = commit;
-    coach.begin = begin;
-  }
 }

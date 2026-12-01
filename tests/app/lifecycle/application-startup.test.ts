@@ -1,37 +1,25 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import * as path from "node:path";
-import { test, mock, type TestContext } from "node:test";
+import { test, mock } from "node:test";
 import { localDate } from "../../../src/core/dates.ts";
-import type { registerCoachIpc } from "../../../src/main/coach-ipc.ts";
-import {
-  loginItemName,
-  loginItemArgs,
-} from "../../../src/main/login-startup.ts";
 import { SqliteRepository } from "../../../src/main/sqlite-repository.ts";
-import { startupMode } from "../../../src/main/startup-mode.ts";
-import type { ObserverCandidate, Snapshot } from "../../../src/shared/coach.ts";
 import type { RecordMutation } from "../../../src/shared/storage.ts";
-import { deferred, v2Fixture } from "../../support/fixtures.ts";
-import { candidateFixture } from "../../support/fixtures.ts";
+import {
+  startCoachRuntime,
+  type Harness,
+  type Requests,
+} from "../../support/coach-runtime.ts";
+import {
+  candidateFixture,
+  deferred,
+  v2Fixture,
+} from "../../support/fixtures.ts";
 
 test("normal composition migrates without pruning, records via SQLite IPC, recovers stopped and closes the writer", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "coach-composition-"));
-  useResourcesPath(t, root);
   const source =
     ' {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5}}}}\n';
-  await writeFile(path.join(root, "counts.json"), source);
-  mockStorageWorkerPath();
-  const harness = mockCoachRuntime(root);
-  const { runCoach } = await import("../../../src/main/coach-app.ts");
-  t.after(async () => {
-    if (harness.api && !harness.quits) await harness.api.command("quit");
-    await rm(root, { recursive: true, force: true });
-    Reflect.deleteProperty(globalThis, "__dirname");
-  });
-  await runCoach(async () => {}, startupMode([]));
+  const { root, harness } = await startCoachRuntime(t, source);
   await checkInitialRecording(harness);
   await checkSleepWithPendingRecord(harness);
   await checkSleepWithNotificationsPaused(harness);
@@ -55,180 +43,6 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
   );
   await checkReopenedRecords(root, source);
 });
-
-function useResourcesPath(t: TestContext, root: string) {
-  const resourcesPath = Object.getOwnPropertyDescriptor(
-    process,
-    "resourcesPath",
-  );
-  Object.defineProperty(process, "resourcesPath", {
-    configurable: true,
-    value: root,
-  });
-  t.after(() => {
-    if (resourcesPath)
-      Object.defineProperty(process, "resourcesPath", resourcesPath);
-    else Reflect.deleteProperty(process, "resourcesPath");
-  });
-}
-
-function mockStorageWorkerPath() {
-  // Only OS/UI boundaries are fake. Composition, Core, selection and Worker are real.
-  Object.assign(globalThis, { __dirname: path.resolve("src/main") });
-  mock.module("node:path", {
-    namedExports: {
-      ...path,
-      join: (...parts: string[]) =>
-        parts.at(-1) === "storage-worker.cjs"
-          ? path.resolve("src/main/storage-worker.ts")
-          : path.join(...parts),
-    },
-  });
-}
-
-type Requests = Required<Parameters<typeof registerCoachIpc>[1]>;
-
-function mockCoachRuntime(root: string) {
-  const harness = {
-    api: undefined! as Requests,
-    deliver: undefined! as (candidate: ObserverCandidate) => void,
-    fault: undefined! as () => void,
-    generation: 0,
-    quits: 0,
-    notices: 0,
-    start: async () => {},
-    shutdown: async () => {},
-    power: new EventEmitter(),
-    startupEnabled: false,
-    published: undefined as Snapshot | undefined,
-    window: new EventEmitter(),
-  };
-  mockElectron(root, harness);
-  mockCoachModules(harness);
-  mockExternalEffects(harness);
-  return harness;
-}
-
-type Harness = ReturnType<typeof mockCoachRuntime>;
-
-function mockElectron(root: string, harness: Harness) {
-  const app = Object.assign(new EventEmitter(), {
-    isPackaged: true,
-    getPath: () => root,
-    quit: () => {
-      harness.quits++;
-      app.emit("will-quit");
-    },
-    getLoginItemSettings: () => ({
-      openAtLogin: false,
-      launchItems: [
-        {
-          name: loginItemName,
-          scope: "user",
-          enabled: harness.startupEnabled,
-          path: process.execPath,
-          args: loginItemArgs,
-        },
-      ],
-    }),
-    setLoginItemSettings: (value: { openAtLogin: boolean }) => {
-      harness.startupEnabled = value.openAtLogin;
-    },
-  });
-  mock.module("electron", {
-    namedExports: {
-      app,
-      dialog: { showMessageBox: () => assert.fail("unexpected dialog") },
-      Menu: { buildFromTemplate: (value: unknown) => value },
-      nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
-      screen: new EventEmitter(),
-      powerMonitor: harness.power,
-      Tray: class {
-        on() {}
-        setToolTip() {}
-        setContextMenu() {}
-        destroy() {}
-      },
-    },
-  });
-}
-
-function mockCoachModules(harness: Harness) {
-  mock.module("../../../src/main/coach-window.ts", {
-    namedExports: {
-      CoachWindow: class {
-        current = harness.window;
-        show() {}
-        publish(value: Snapshot) {
-          harness.published = value;
-        }
-        command() {}
-        resumeBounds() {}
-        correctBounds() {}
-        withWindowState(value: Snapshot) {
-          return value;
-        }
-        async flush() {}
-        async create() {
-          return harness.window;
-        }
-      },
-    },
-  });
-  mock.module("../../../src/main/coach-ipc.ts", {
-    namedExports: {
-      registerCoachIpc: (_window: unknown, requests: Requests) => {
-        harness.api = requests;
-      },
-    },
-  });
-  mock.module("../../../src/main/observer.ts", {
-    namedExports: {
-      ObserverClient: class {
-        constructor(
-          candidate: Harness["deliver"],
-          fault: Harness["fault"],
-          fixture: boolean,
-        ) {
-          assert.equal(fixture, false);
-          harness.deliver = candidate;
-          harness.fault = fault;
-        }
-        async start() {
-          await harness.start();
-          return ++harness.generation;
-        }
-        async stop() {}
-        async shutdown() {
-          await harness.shutdown();
-        }
-      },
-    },
-  });
-}
-
-function mockExternalEffects(harness: Harness) {
-  mock.module("../../../src/main/standard-notification.ts", {
-    namedExports: {
-      StandardNotifications: class {
-        async show() {
-          harness.notices++;
-          return true;
-        }
-        dispose() {}
-      },
-    },
-  });
-  mock.module("../../../src/main/validation-runtime.ts", {
-    namedExports: {
-      ValidationRuntime: class {
-        constructor() {
-          assert.fail("normal startup must not load fixtures");
-        }
-      },
-    },
-  });
-}
 
 async function checkInitialRecording(harness: Harness) {
   const { api } = harness;
