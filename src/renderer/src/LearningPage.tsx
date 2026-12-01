@@ -65,21 +65,26 @@ export function LearningPage({
             />
           </button>
           <div
-            className="learning-rows"
-            id={"learning-group-" + index}
-            hidden={collapsed.includes(index)}
+            className={`group-content ${
+              collapsed.includes(index) ? "collapsed" : ""
+            }`}
+            inert={collapsed.includes(index)}
           >
-            {learningOperations
-              .filter((operation) => operation.group === index)
-              .map((operation) => (
-                <LearningOperationRow
-                  key={operation.id}
-                  operation={operation}
-                  row={model?.rows.find((row) => row.id === operation.id)}
-                  busy={busy}
-                  change={change}
-                />
-              ))}
+            <div className="group-content-inner">
+              <div className="learning-rows">
+                {learningOperations
+                  .filter((operation) => operation.group === index)
+                  .map((operation) => (
+                    <LearningOperationRow
+                      key={operation.id}
+                      operation={operation}
+                      row={model?.rows.find((row) => row.id === operation.id)}
+                      busy={busy}
+                      change={change}
+                    />
+                  ))}
+              </div>
+            </div>
           </div>
         </section>
       ))}
