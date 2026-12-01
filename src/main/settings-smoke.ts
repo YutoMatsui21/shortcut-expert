@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { app, type BrowserWindow } from "electron";
+import { app, powerMonitor, type BrowserWindow } from "electron";
 import type { DurableCoach } from "../core/durable-coach";
 import type { CoachBridge, Snapshot } from "../shared/coach";
 import { coachTrayMenu } from "./coach-tray";
@@ -273,6 +273,19 @@ export async function runSettingsSmoke(
   await js(`${control("計測")}.click()`);
   await state("計測", true);
   await state("通知", true);
+  powerMonitor.emit("suspend");
+  await state("計測", true);
+  await state("通知", true, true);
+  await waitForLearning(
+    window,
+    `document.querySelector('.settings-popover')?.textContent.includes('計測の再開待ち')`,
+  );
+  await js(`${control("計測")}.click()`);
+  powerMonitor.emit("resume");
+  await state("計測", false);
+  assert.equal(snapshot().observing, false);
+  await command("start");
+  await state("計測", true);
   await selectPage(window, "ショートカット一覧");
   await closed();
   await open();
@@ -291,6 +304,7 @@ export async function runSettingsSmoke(
     trayCommands: true,
     keyboard: true,
     stoppedPausePreserved: true,
+    stopDuringSleep: true,
     ...deletion,
   };
 }

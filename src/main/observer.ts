@@ -10,7 +10,10 @@ import { candidateV2 } from "./observer-candidate.ts";
 import { protocolId, record } from "./observer-fields.ts";
 import { parseObserverMessage } from "./observer-json.ts";
 import { ObserverLineBuffer } from "./observer-line-buffer.ts";
-import { ObserverRequests } from "./observer-requests.ts";
+import {
+  isHelperRequestTimeout,
+  ObserverRequests,
+} from "./observer-requests.ts";
 
 export { candidateV2 } from "./observer-candidate.ts";
 export { parseObserverMessage } from "./observer-json.ts";
@@ -85,7 +88,8 @@ export class ObserverClient {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.ready = null;
-        this.failed();
+        // The start caller handles this timeout, including a start interrupted by sleep.
+        this.retireHelper();
         reject(new Error("helper-ready-timeout"));
       }, 5000);
       this.ready = { resolve, reject, timer };
@@ -145,14 +149,17 @@ export class ObserverClient {
     });
   }
 
-  async stop(): Promise<void> {
+  async stop(willConfirmExit = () => false): Promise<void> {
     this.active = false;
-    if (!this.child) return;
+    const child = this.child;
+    if (!child) return;
     try {
       const response = await this.request("stop");
       if (response.type !== "stopped") throw new Error("stop");
-    } catch {
-      this.failed();
+    } catch (error) {
+      // Suspend recovery can use a confirmed process exit in place of this ACK.
+      if (isHelperRequestTimeout(error) && willConfirmExit()) return;
+      if (this.child === child) this.failed();
       throw new Error("helper-stop-failed");
     }
   }
@@ -259,6 +266,12 @@ export class ObserverClient {
   }
 
   private failed(): void {
+    const child = this.child;
+    this.retireHelper();
+    if (child && !this.closing) this.onFault();
+  }
+
+  private retireHelper(): void {
     this.active = false;
     const child = this.child;
     this.child = null;
@@ -269,6 +282,5 @@ export class ObserverClient {
       this.ready = null;
     }
     this.requests.rejectAll();
-    if (child && !this.closing) this.onFault();
   }
 }

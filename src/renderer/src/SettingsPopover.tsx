@@ -103,6 +103,8 @@ export function SettingsPopover({
       )}
     </button>
   );
+  const canStop = !!(snapshot?.observing || snapshot?.resumingAfterSleep);
+  const recordingBusy = busy && !snapshot?.resumingAfterSleep;
   return (
     <div
       id="settings-panel"
@@ -129,13 +131,17 @@ export function SettingsPopover({
       <div className="settings-preference">
         <div>
           <span>計測</span>
-          <p>マウスとキーの操作を記録</p>
+          <p>
+            {snapshot?.resumingAfterSleep
+              ? "計測の再開待ち"
+              : "マウスとキーの操作を記録"}
+          </p>
         </div>
         {switchButton(
           "計測",
-          !!snapshot?.observing,
-          busy || !snapshot || (!snapshot.observing && snapshot.pendingSave),
-          snapshot?.observing ? "stop" : "start",
+          canStop,
+          recordingBusy || !snapshot || (!canStop && snapshot.pendingSave),
+          canStop ? "stop" : "start",
         )}
       </div>
       <div className="settings-preference">
