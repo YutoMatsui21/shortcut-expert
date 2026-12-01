@@ -110,17 +110,22 @@ export class ObservationLifecycle {
 
   suspend(restartAfterDeletion = false): void {
     if (this.sleep && !this.sleep.resumed) return;
-    const { observing, error } = this.deps.coach.snapshot();
-    const active = observing || this.starting;
-    const restart =
-      !error && (this.sleep?.restart ?? (active || restartAfterDeletion));
-    this.sleep = { resumed: false, restart };
+    const snapshot = this.deps.coach.snapshot();
+    const active = snapshot.observing || this.starting;
+    this.sleep = this.newSleepCycle(snapshot, active || restartAfterDeletion);
     // Gate candidates, coverage and pending notifications before queued work can run.
-    if (active || restart) {
+    if (active || this.sleep.restart) {
       this.deps.coach.stop();
       this.needsHelperExit = true;
       void this.deps.control.run(() => this.confirmHelperExit());
     }
+  }
+
+  private newSleepCycle(snapshot: Snapshot, wasActive: boolean): SleepCycle {
+    return {
+      resumed: false,
+      restart: !snapshot.error && (this.sleep?.restart ?? wasActive),
+    };
   }
 
   resume(): void {
