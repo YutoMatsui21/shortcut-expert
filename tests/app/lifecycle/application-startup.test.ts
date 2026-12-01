@@ -472,6 +472,12 @@ async function checkSleepWithSaveFailure(harness: Harness) {
   const generation = harness.generation;
   const entered = deferred<void>();
   const release = deferred<void>();
+  const exitRetried = deferred<void>();
+  let exitAttempts = 0;
+  harness.shutdown = async () => {
+    if (++exitAttempts === 2) exitRetried.resolve();
+    throw new Error("helper-exit-unconfirmed");
+  };
   const commit = mock.method(SqliteRepository.prototype, "commit", async () => {
     entered.resolve();
     await release.promise;
@@ -482,6 +488,8 @@ async function checkSleepWithSaveFailure(harness: Harness) {
     await entered.promise;
     harness.power.emit("suspend");
     harness.power.emit("resume");
+    await exitRetried.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
     release.resolve();
     const failed = await settledSnapshot(harness);
     assert.equal(failed.observing, false);
@@ -491,6 +499,7 @@ async function checkSleepWithSaveFailure(harness: Harness) {
   } finally {
     release.resolve();
     commit.mock.restore();
+    harness.shutdown = async () => {};
   }
   const recovered = await harness.api.command("retry-save");
   assert.equal(recovered.error, null);
