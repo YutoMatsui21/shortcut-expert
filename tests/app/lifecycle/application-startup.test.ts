@@ -36,7 +36,8 @@ test("normal composition migrates without pruning, records via SQLite IPC, recov
   await checkSleepWithPendingRecord(harness);
   await checkSleepWithNotificationsPaused(harness);
   await checkSleepDuringStartup(harness);
-  await checkStopWhileWaitingForResume(harness);
+  await checkStopWhileWaitingForResume(harness, true);
+  await checkStopWhileWaitingForResume(harness, false);
   await checkStopDuringSleep(harness);
   await checkSleepWithSaveFailure(harness);
   await checkSleepWithObserverFailure(harness);
@@ -392,7 +393,10 @@ async function checkSleepDuringStartup(harness: Harness) {
   }
 }
 
-async function checkStopWhileWaitingForResume(harness: Harness) {
+async function checkStopWhileWaitingForResume(
+  harness: Harness,
+  confirmsExit: boolean,
+) {
   const generation = harness.generation;
   const retrying = deferred<void>();
   const release = deferred<void>();
@@ -408,8 +412,11 @@ async function checkStopWhileWaitingForResume(harness: Harness) {
     harness.power.emit("resume");
     await retrying.promise;
     const stop = harness.api.command("stop");
-    release.resolve();
-    assert.equal((await stop).observing, false);
+    if (confirmsExit) release.resolve();
+    else release.reject(new Error("helper-exit-unconfirmed"));
+    const stopped = await stop;
+    assert.equal(stopped.observing, false);
+    assert.equal(stopped.errorKind, confirmsExit ? null : "observer");
     assert.equal(
       harness.generation,
       generation,

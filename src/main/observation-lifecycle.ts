@@ -142,10 +142,19 @@ export class ObservationLifecycle {
   private async resumeCycle(cycle: SleepCycle): Promise<void> {
     if (this.sleep !== cycle) return;
     try {
-      if (this.canContinue(cycle)) await this.startAttempt(cycle);
+      if (await this.confirmHelperExit()) {
+        if (this.canContinue(cycle)) await this.startAttempt(cycle);
+      } else {
+        this.reportUnconfirmedExit(cycle);
+      }
     } finally {
       if (this.sleep === cycle) this.sleep = null;
     }
+  }
+
+  private reportUnconfirmedExit(cycle: SleepCycle): void {
+    const { coach } = this.deps;
+    if (this.sleep === cycle && !coach.snapshot().error) coach.fault(stopError);
   }
 
   private async confirmHelperExit(): Promise<boolean> {
