@@ -1,6 +1,7 @@
 import type { DurableCoach } from "../core/durable-coach.ts";
 import type { SerialQueue } from "../core/serial-queue.ts";
 import type { Snapshot } from "../shared/coach.ts";
+import { isHelperRequestTimeout } from "./observer-requests.ts";
 import type { ObserverClient } from "./observer.ts";
 
 type SleepCycle = { resumed: boolean; restart: boolean };
@@ -100,9 +101,12 @@ export class ObservationLifecycle {
   }
 
   async stop(): Promise<void> {
+    const cycle = this.sleep;
     this.deps.coach.stop();
     try {
-      await this.deps.observer.stop();
+      await this.deps.observer.stop(
+        () => this.sleep !== cycle && this.needsHelperExit,
+      );
     } catch {
       this.deps.coach.fault(stopError);
     }
@@ -159,11 +163,8 @@ export class ObservationLifecycle {
 }
 
 function isStartTimeout(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    error.message === "helper-ready-timeout" ||
-    error.message === "helper-request-timeout"
-  );
+  if (isHelperRequestTimeout(error)) return true;
+  return error instanceof Error && error.message === "helper-ready-timeout";
 }
 
 function cannotStart(snapshot: Snapshot): boolean {

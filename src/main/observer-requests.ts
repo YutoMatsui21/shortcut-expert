@@ -8,6 +8,10 @@ const responseTypes: Record<string, string> = {
   fixtureFocus: "focus",
 };
 
+export function isHelperRequestTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message === "helper-request-timeout";
+}
+
 export class ObserverRequests {
   private requestId = 0;
   private pending = new Map<

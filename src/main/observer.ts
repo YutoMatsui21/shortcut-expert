@@ -10,7 +10,10 @@ import { candidateV2 } from "./observer-candidate.ts";
 import { protocolId, record } from "./observer-fields.ts";
 import { parseObserverMessage } from "./observer-json.ts";
 import { ObserverLineBuffer } from "./observer-line-buffer.ts";
-import { ObserverRequests } from "./observer-requests.ts";
+import {
+  isHelperRequestTimeout,
+  ObserverRequests,
+} from "./observer-requests.ts";
 
 export { candidateV2 } from "./observer-candidate.ts";
 export { parseObserverMessage } from "./observer-json.ts";
@@ -146,14 +149,16 @@ export class ObserverClient {
     });
   }
 
-  async stop(): Promise<void> {
+  async stop(willConfirmExit = () => false): Promise<void> {
     this.active = false;
     const child = this.child;
     if (!child) return;
     try {
       const response = await this.request("stop");
       if (response.type !== "stopped") throw new Error("stop");
-    } catch {
+    } catch (error) {
+      // Suspend recovery can use a confirmed process exit in place of this ACK.
+      if (isHelperRequestTimeout(error) && willConfirmExit()) return;
       if (this.child === child) this.failed();
       throw new Error("helper-stop-failed");
     }

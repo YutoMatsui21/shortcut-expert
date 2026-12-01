@@ -321,6 +321,25 @@ test("a retired helper's stop timeout cannot terminate a newly started helper", 
   await client.shutdown();
 });
 
+test("an interrupted stop can defer confirmation to helper exit", async (t) => {
+  const { client, child, faults } = harness(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await client.start();
+  const respond = child().respond;
+  child().respond = (request) => {
+    if (request.command !== "stop") respond?.(request);
+  };
+  let sleeping = false;
+  const stopped = client.stop(() => sleeping);
+  sleeping = true;
+  t.mock.timers.tick(2500);
+  await stopped;
+  assert.equal(faults(), 0);
+  assert.equal(child().killed, false);
+  await client.shutdown();
+  assert.equal(child().exitCode, 0);
+});
+
 test("shutdown waits for the retired helper exit after stop failure", async (t) => {
   const h = harness(t);
   await h.client.start();
