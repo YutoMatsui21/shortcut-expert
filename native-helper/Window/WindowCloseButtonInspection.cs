@@ -3,6 +3,8 @@ using System.Windows.Automation;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
+namespace ShortcutExpert.Detection;
+
 internal static class WindowCloseButtonInspection
 {
     internal sealed record Request(long Window, uint Process, uint Thread, int X, int Y);

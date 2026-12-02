@@ -80,7 +80,7 @@ internal static class WindowCloseTests
         List<object> samples,
         List<string> passed,
         bool mouse,
-        CloseCompletion? result
+        WindowClosePolicy.CloseCompletion? result
     )
     {
         var messages = new List<object>();

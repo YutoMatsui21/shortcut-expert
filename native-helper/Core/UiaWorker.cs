@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 
+namespace ShortcutExpert.Detection;
+
 // Unresponsive UIA providers are contained in a separate, restartable process.
 internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
 {

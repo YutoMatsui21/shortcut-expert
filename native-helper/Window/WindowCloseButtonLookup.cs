@@ -2,6 +2,8 @@ using System.Text.Json;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
+namespace ShortcutExpert.Detection;
+
 internal sealed record WindowCloseButtonSample(
     CloseWindow Target,
     Point Point,

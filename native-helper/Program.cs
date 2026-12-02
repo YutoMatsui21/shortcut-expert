@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using ShortcutExpert.Detection;
 
 internal static class Program
 {

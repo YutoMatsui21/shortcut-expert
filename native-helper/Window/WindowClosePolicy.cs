@@ -4,12 +4,6 @@ using Point = NativeMethods.Point;
 // Identity and native ticks live only for the bounded input transaction; never serialized.
 internal sealed record CloseWindow(nint Handle, uint Process, uint Thread, MonitorBounds? Monitor);
 
-internal sealed record CloseCompletion(string Origin, long Age, MonitorBounds? Monitor)
-{
-    internal bool Accessibility { get; init; }
-    internal bool Hidden { get; init; }
-}
-
 internal enum CloseReason
 {
     MouseDown,
@@ -54,6 +48,12 @@ internal enum CloseReason
 
 internal sealed class WindowClosePolicy
 {
+    internal sealed record CloseCompletion(string Origin, long Age, MonitorBounds? Monitor)
+    {
+        internal bool Accessibility { get; init; }
+        internal bool Hidden { get; init; }
+    }
+
     private const int CloseDeadlineMs = 1000;
     private const int KeyAfterHideDeadlineMs = 2000;
     private const int CloseProgressDeadlineMs = 5000;

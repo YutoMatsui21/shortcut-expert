@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 

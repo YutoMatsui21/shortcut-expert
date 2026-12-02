@@ -1,4 +1,5 @@
 using static NativeMethods;
+using CloseCompletion = WindowClosePolicy.CloseCompletion;
 using Point = NativeMethods.Point;
 
 // W11 keeps physical press validation separate from target lifecycles after release.
