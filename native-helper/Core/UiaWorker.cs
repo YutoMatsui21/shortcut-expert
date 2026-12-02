@@ -89,10 +89,7 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
                 try
                 {
                     long started = Interlocked.Read(ref querying);
-                    if (
-                        parent.HasExited
-                        || started != 0 && Environment.TickCount64 - started > 2500
-                    )
+                    if (parent.HasExited || QueryTimedOut(started))
                         Environment.Exit(1);
                 }
                 catch
@@ -117,4 +114,7 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
         }
         return 0;
     }
+
+    private static bool QueryTimedOut(long started) =>
+        started != 0 && Environment.TickCount64 - started > 2500;
 }

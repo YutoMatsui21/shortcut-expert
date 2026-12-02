@@ -14,12 +14,12 @@ internal sealed class WindowCloseDetector(
     private sealed record Transaction(
         CloseWindow Target,
         WindowClosePolicy Policy,
-        GestureManager Gestures,
-        GestureManager.Input Input,
-        Func<bool> Lease,
+        CloseGesture Gesture,
         ClickActivation? Activation
     )
     {
+        internal GestureManager Gestures => Gesture.Owner;
+        internal GestureManager.Input Input => Gesture.Input;
         internal CloseCompletion? Close { get; set; }
 
         internal void Cancel()
@@ -28,6 +28,19 @@ internal sealed class WindowCloseDetector(
             Gestures.Cancel(Input.Gesture);
         }
     }
+
+    private sealed record CloseGesture(
+        GestureManager Owner,
+        GestureManager.Input Input,
+        Func<bool> Lease
+    );
+
+    internal readonly record struct ActivationEvent(
+        nint Window,
+        uint Thread,
+        uint Process,
+        WindowClosePolicy.Timestamp Time
+    );
 
     // W01 uses the same proof as a direct click, with the foreground event retained
     // if the clicked window subsequently disappears.
@@ -49,15 +62,20 @@ internal sealed class WindowCloseDetector(
         {
             if (input.Message != WM_LBUTTONUP || !InTime(input.Time.At))
                 return;
-            if (dragged || OutsidePress(input.Point) || input.Injected || input.Modifiers)
+            if (!CleanRelease(input))
                 return;
             if (input.Hit.Window == target)
                 ReleasedAt = input.Time.At;
         }
 
+        private bool CleanRelease(WindowClosePolicy.MouseInput input) =>
+            !dragged && !OutsidePress(input.Point) && !input.Injected && !input.Modifiers;
+
         internal void Foreground(uint thread, WindowClosePolicy.Timestamp time)
         {
-            if (!observing || dragged || thread != target.Thread || !InTime(time.At))
+            if (!observing || dragged)
+                return;
+            if (thread != target.Thread || !InTime(time.At))
                 return;
             int age = unchecked((int)(time.Tick - press.Time.Tick));
             if (age is >= 0 and <= DeadlineMs)
@@ -283,35 +301,34 @@ internal sealed class WindowCloseDetector(
         );
         if (policy.ReleasedAt is { } released)
             owner.AwaitResult(input.Gesture, released);
-        return new(target, policy, owner, input, session.Lease(generation), activation);
+        return new(target, policy, new(owner, input, session.Lease(generation)), activation);
     }
 
-    internal void ObserveActivation(
-        nint window,
-        uint thread,
-        uint process,
-        WindowClosePolicy.Timestamp time
-    )
+    internal void ObserveActivation(ActivationEvent notice)
     {
-        if (Find(window) is not { Activation: { } activation } transaction)
+        if (Find(notice.Window) is not { Activation: { } activation } transaction)
             return;
-        if (process != transaction.Target.Process && (process != 0 || transaction.Close is null))
+        if (!MatchesActivationProcess(notice, transaction))
             return;
-        activation.Foreground(thread, time);
-        Finish(transaction, null, time.At);
+        activation.Foreground(notice.Thread, notice.Time);
+        Finish(transaction, null, notice.Time.At);
     }
 
-    internal void Foreground(nint window, bool ownedDialog, bool enabled)
+    private static bool MatchesActivationProcess(ActivationEvent notice, Transaction transaction) =>
+        notice.Process == transaction.Target.Process
+        || notice.Process == 0 && transaction.Close is not null;
+
+    internal void Foreground(WindowClosePolicy.ForegroundChange change)
     {
         if (Target is { } current)
-            Foreground(current.Handle, window, ownedDialog, enabled);
+            Foreground(current.Handle, change);
     }
 
-    internal void Foreground(nint target, nint window, bool ownedDialog, bool enabled)
+    internal void Foreground(nint target, WindowClosePolicy.ForegroundChange change)
     {
         if (Find(target) is not { } transaction)
             return;
-        transaction.Policy.Foreground(window, ownedDialog, enabled);
+        transaction.Policy.Foreground(change);
         Finish(transaction, null, now());
     }
 
@@ -322,16 +339,16 @@ internal sealed class WindowCloseDetector(
     private Transaction? Find(nint window) =>
         active?.Target.Handle == window ? active : waiting.GetValueOrDefault(window);
 
-    internal void Lifecycle(uint kind, nint window, uint tick, uint? thread = null)
+    internal void Lifecycle(WindowClosePolicy.LifecycleEvent notice)
     {
-        if (Find(window) is not { } transaction)
+        if (Find(notice.Window) is not { } transaction)
             return;
-        transaction.Policy.Lifecycle(kind, window, tick, thread);
+        transaction.Policy.Lifecycle(notice);
         Finish(
             transaction,
             null,
             now(),
-            interrupted: kind == EVENT_OBJECT_CREATE && transaction.Policy.Target is null
+            interrupted: notice.Kind == EVENT_OBJECT_CREATE && transaction.Policy.Target is null
         );
     }
 
@@ -362,9 +379,12 @@ internal sealed class WindowCloseDetector(
             ? tracked.ConfirmGone(presence)
             : tracked.Poll(presence);
         Finish(transaction, completed, presence.At);
-        if (trackedClose && tracked.Target is null && completed is null)
+        if (trackedClose && CloseWasCanceled(tracked, completed))
             diagnostic?.Invoke(CloseReason.PollCancel);
     }
+
+    private static bool CloseWasCanceled(WindowClosePolicy tracked, CloseCompletion? completed) =>
+        tracked.Target is null && completed is null;
 
     private void Finish(
         Transaction transaction,
@@ -393,7 +413,7 @@ internal sealed class WindowCloseDetector(
         var input = transaction.Input;
         var gesture = input.Gesture;
         if (
-            !transaction.Lease()
+            !transaction.Gesture.Lease()
             || !transaction.Gestures.Complete(gesture, new(input.Window, new(at, input.Before)))
         )
         {

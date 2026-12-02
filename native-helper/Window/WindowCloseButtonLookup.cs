@@ -112,13 +112,14 @@ internal sealed class WindowCloseButtonLookup(
 
     internal void InvalidateWindow(nint window)
     {
-        if (
-            PressedWindow == window
-            || verified?.Sample.Target.Handle == window
-            || CurrentObservation?.Sample.Target.Handle == window
-        )
+        if (HasEvidenceFor(window))
             Invalidate();
     }
+
+    private bool HasEvidenceFor(nint window) =>
+        PressedWindow == window
+        || verified?.Sample.Target.Handle == window
+        || CurrentObservation?.Sample.Target.Handle == window;
 
     internal void Invalidate()
     {

@@ -168,35 +168,41 @@ internal static partial class Program
 
     private static void CloseWindowEvents()
     {
-        AssertCloseWindowEvents(IndependentCloseRoute.CloseButton);
-        AssertCloseWindowEvents(IndependentCloseRoute.AltF4);
-        AssertCloseWindowEvents(IndependentCloseRoute.CloseButton, hidden: true);
-        AssertCloseWindowEvents(IndependentCloseRoute.AltF4, hidden: true);
-        AssertCloseWindowEvents(IndependentCloseRoute.CloseButton, titleReadFailsOnPress: true);
+        AssertCloseWindowEvents(new(IndependentCloseRoute.CloseButton));
+        AssertCloseWindowEvents(new(IndependentCloseRoute.AltF4));
+        AssertCloseWindowEvents(new(IndependentCloseRoute.CloseButton) { Hidden = true });
+        AssertCloseWindowEvents(new(IndependentCloseRoute.AltF4) { Hidden = true });
         AssertCloseWindowEvents(
-            IndependentCloseRoute.CloseButton,
-            titleReadFailsOnPress: true,
-            pressHit: ClientHit,
-            expected: false
+            new(IndependentCloseRoute.CloseButton) { TitleReadFailsOnPress = true }
+        );
+        AssertCloseWindowEvents(
+            new(IndependentCloseRoute.CloseButton)
+            {
+                TitleReadFailsOnPress = true,
+                PressHit = ClientHit,
+                Expected = false,
+            }
         );
     }
 
-    private static void AssertCloseWindowEvents(
-        IndependentCloseRoute route,
-        bool titleReadFailsOnPress = false,
-        int pressHit = HTCLOSE,
-        bool expected = true,
-        bool hidden = false
-    )
+    private sealed record CloseScenario(IndependentCloseRoute Route)
+    {
+        internal bool TitleReadFailsOnPress { get; init; }
+        internal int PressHit { get; init; } = HTCLOSE;
+        internal bool Expected { get; init; } = true;
+        internal bool Hidden { get; init; }
+    }
+
+    private static void AssertCloseWindowEvents(CloseScenario scenario)
     {
         var candidates = new List<object>();
         var reasons = new List<CloseReason>();
         using var observer = new Observer(candidates.Add, closeDiagnostic: reasons.Add);
         FixtureTargets(Root, Root, Root);
         FixtureState(SW_SHOWNORMAL, 0);
-        FixtureHit(pressHit, HTCLOSE, titleReadFailsOnPress ? 1 : 0, 0);
+        FixtureHit(scenario.PressHit, HTCLOSE, scenario.TitleReadFailsOnPress ? 1 : 0, 0);
         observer.Start(1);
-        if (route == IndependentCloseRoute.CloseButton)
+        if (scenario.Route == IndependentCloseRoute.CloseButton)
         {
             Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
             FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
@@ -208,33 +214,33 @@ internal static partial class Program
             Equal(Forwarded, FixtureKey(0, WM_SYSKEYDOWN, VK_F4, 0));
         }
         FixtureTargets(Other, Other, Other);
-        FixtureRootHidden(hidden ? 1 : 0);
+        FixtureRootHidden(scenario.Hidden ? 1 : 0);
         FixtureEvent(EVENT_OBJECT_HIDE, Root, WindowObject, Self);
         FixtureEvent(EVENT_SYSTEM_FOREGROUND, Other, WindowObject, Self);
-        Equal(hidden ? 1 : 0, candidates.Count);
+        Equal(scenario.Hidden ? 1 : 0, candidates.Count);
 
         FixtureRootDestroyed(1);
         try
         {
             FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, 1);
-            Equal(hidden ? 1 : 0, candidates.Count);
+            Equal(scenario.Hidden ? 1 : 0, candidates.Count);
             FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
             FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
-            if (!expected)
+            if (!scenario.Expected)
             {
                 Equal(0, candidates.Count);
                 return;
             }
             if (candidates.Count != 1)
                 throw new InvalidOperationException(
-                    $"Close {route}: {string.Join(", ", reasons)}."
+                    $"Close {scenario.Route}: {string.Join(", ", reasons)}."
                 );
             var candidate = (CandidateEnvelope)candidates.Single();
             var proof = (IndependentCloseProof)
                 ((IndependentResultsEvidence)candidate.evidence).results.Single();
-            Equal(route, proof.route);
-            Equal(!hidden, proof.destroyed);
-            Equal(hidden, proof.hidden);
+            Equal(scenario.Route, proof.route);
+            Equal(!scenario.Hidden, proof.destroyed);
+            Equal(scenario.Hidden, proof.hidden);
         }
         finally
         {

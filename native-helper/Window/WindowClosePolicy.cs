@@ -166,6 +166,19 @@ internal sealed class WindowClosePolicy
         Timestamp Time
     );
 
+    internal readonly record struct ForegroundChange(
+        nint Window,
+        bool OwnedDialog,
+        bool TargetEnabled
+    );
+
+    internal readonly record struct LifecycleEvent(
+        uint Kind,
+        nint Window,
+        uint Tick,
+        uint? Thread = null
+    );
+
     internal readonly record struct Presence(bool Exists, bool SameIdentity, long At)
     {
         internal bool Replaced => Exists && !SameIdentity;
@@ -270,54 +283,69 @@ internal sealed class WindowClosePolicy
             !released ? CloseDeadlineMs
             : ReleasedAccessible || !presence.Exists ? DeliveryDeadline
             : CloseDeadline;
-        if (
-            presence.Replaced
-            || !InTime(presence.At, deadline)
-            || VisibleAfterHideDeadline(presence)
-        )
+        return ResolvePresence(presence, deadline, waitingForDestroy: false);
+    }
+
+    private CloseCompletion? ResolvePresence(
+        Presence presence,
+        int deadline,
+        bool waitingForDestroy
+    )
+    {
+        if (!ValidPresence(presence, deadline))
         {
             Cancel();
             return null;
         }
+        if (waitingForDestroy && !presence.Exists)
+            return Finish(accessibility ? destroyAge : presence.At - started.At);
         return ConfirmHidden(presence);
     }
 
-    internal void Foreground(nint window, bool ownedDialog, bool targetEnabled)
+    private bool ValidPresence(Presence presence, int deadline) =>
+        !presence.Replaced && InTime(presence.At, deadline) && !VisibleAfterHideDeadline(presence);
+
+    internal void Foreground(ForegroundChange change)
     {
         // A close can activate another window before its result is confirmed.
         // An owned dialog or a disabled target without a hide event cancels the close.
-        if (target is null || window == target.Handle)
+        if (target is null || change.Window == target.Handle)
             return;
-        if (ownedDialog || (!targetEnabled && !hiddenTick.HasValue))
+        if (change.OwnedDialog || DisabledWithoutHide(change))
             Cancel();
     }
 
-    internal void Lifecycle(uint kind, nint window, uint tick, uint? thread = null)
+    private bool DisabledWithoutHide(ForegroundChange change) =>
+        !change.TargetEnabled && !hiddenTick.HasValue;
+
+    internal void Lifecycle(LifecycleEvent notice)
     {
-        if (target?.Handle != window || AgeOf(tick) < 0)
+        if (target?.Handle != notice.Window || AgeOf(notice.Tick) < 0)
             return;
-        if (kind == EVENT_OBJECT_CREATE)
+        if (notice.Kind == EVENT_OBJECT_CREATE)
             Cancel();
-        else if (released && (thread is null || thread == target.Thread))
-            ObserveVisibility(kind, tick);
+        else if (released && SameEventThread(notice))
+            ObserveVisibility(notice);
     }
 
-    private void ObserveVisibility(uint kind, uint tick)
+    private bool SameEventThread(LifecycleEvent notice) =>
+        notice.Thread is null || notice.Thread == target!.Thread;
+
+    private void ObserveVisibility(LifecycleEvent notice)
     {
-        if (
-            kind == EVENT_OBJECT_HIDE
-            && hiddenTick is null
-            && AgeOf(tick) <= InitialCloseDeadline
-            && AfterRelease(tick)
-        )
-            hiddenTick = tick;
-        else if (
-            kind == EVENT_OBJECT_SHOW
-            && hiddenTick is { } hidden
-            && unchecked((int)(tick - hidden)) >= 0
-        )
+        if (notice.Kind == EVENT_OBJECT_HIDE && IsFirstCloseHide(notice))
+            hiddenTick = notice.Tick;
+        else if (notice.Kind == EVENT_OBJECT_SHOW && WasReshown(notice))
             Cancel();
     }
+
+    private bool IsFirstCloseHide(LifecycleEvent notice) =>
+        hiddenTick is null
+        && AgeOf(notice.Tick) <= InitialCloseDeadline
+        && AfterRelease(notice.Tick);
+
+    private bool WasReshown(LifecycleEvent notice) =>
+        hiddenTick is { } hidden && unchecked((int)(notice.Tick - hidden)) >= 0;
 
     private bool VisibleAfterHideDeadline(Presence presence) =>
         hiddenTick.HasValue
@@ -397,18 +425,7 @@ internal sealed class WindowClosePolicy
         if (target is null || !destroying)
             return null;
         int deadline = accessibility ? DeliveryDeadline : CloseDeadline;
-        if (
-            !InTime(presence.At, deadline)
-            || presence.Replaced
-            || VisibleAfterHideDeadline(presence)
-        )
-        {
-            Cancel();
-            return null;
-        }
-        if (presence.Exists)
-            return ConfirmHidden(presence);
-        return Finish(accessibility ? destroyAge : presence.At - started.At);
+        return ResolvePresence(presence, deadline, waitingForDestroy: true);
     }
 
     private CloseCompletion Finish(long age, bool hidden = false)

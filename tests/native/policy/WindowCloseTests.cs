@@ -270,7 +270,7 @@ internal static class WindowCloseTests
             wrapped.Destroy(new(11, 8, false, new(5, 120))) is not null
         );
         var departure = Begin(false);
-        departure.Foreground(12, false, true);
+        departure.Foreground(new(12, false, true));
         Check(
             passed,
             "close activates B while A exists before destroy",
@@ -284,11 +284,11 @@ internal static class WindowCloseTests
         {
             var p = Begin(false);
             if (mode == "modal")
-                p.Foreground(12, true, true);
+                p.Foreground(new(12, true, true));
             if (mode == "disabled")
-                p.Foreground(12, false, false);
+                p.Foreground(new(12, false, false));
             if (mode == "recreated")
-                p.Lifecycle(EVENT_OBJECT_CREATE, 11, 160);
+                p.Lifecycle(new(EVENT_OBJECT_CREATE, 11, 160));
             Check(
                 passed,
                 mode + " cancellation is latched before destroy",
@@ -304,9 +304,9 @@ internal static class WindowCloseTests
             var p = Begin(mouse);
             if (mouse)
                 Release(p);
-            p.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
+            p.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 160));
             p.Poll(new(true, true, 170)); // Same hidden HWND/process/thread, before DESTROY.
-            p.Foreground(12, false, true);
+            p.Foreground(new(12, false, true));
             Check(
                 passed,
                 "observed normal close hide-before-destroy " + mouse,
@@ -314,7 +314,7 @@ internal static class WindowCloseTests
             );
         }
         var hideOnly = Begin(false);
-        hideOnly.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
+        hideOnly.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 160));
         hideOnly.Poll(new(true, true, 180));
         Check(
             passed,
@@ -328,7 +328,7 @@ internal static class WindowCloseTests
             hideOnly.Destroy(new(11, 8, false, new(200, 2102))) is null
         );
         var oldHide = Begin(false);
-        oldHide.Lifecycle(EVENT_OBJECT_HIDE, 11, 99);
+        oldHide.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 99));
         Check(
             passed,
             "stale hide cannot cancel new input",
@@ -351,8 +351,8 @@ internal static class WindowCloseTests
             var p = Begin(mouse);
             if (mouse)
                 Release(p);
-            p.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
-            p.Foreground(12, false, true);
+            p.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 160));
+            p.Foreground(new(12, false, true));
             Check(
                 passed,
                 "DESTROY while HWND still exists waits " + mouse,
@@ -384,7 +384,7 @@ internal static class WindowCloseTests
             if (mode != "no-destroy")
                 p.Destroy(new(11, 8, true, new(180, 180)));
             if (mode == "create")
-                p.Lifecycle(EVENT_OBJECT_CREATE, 11, 190);
+                p.Lifecycle(new(EVENT_OBJECT_CREATE, 11, 190));
             if (mode == "stop")
                 p = new();
             Check(

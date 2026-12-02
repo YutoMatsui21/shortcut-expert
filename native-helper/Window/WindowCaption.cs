@@ -155,6 +155,9 @@ internal static class WindowCaption
         internal string? Source =>
             SnapGeometry.Source(info.Bounds[2], info.Bounds[3], info.Bounds[5], window);
 
+        internal Rect Window => window;
+        internal Point Point => point;
+
         internal bool ContainsButton(CaptionButton button) =>
             SnapGeometry.Contains(info.Bounds[(int)button], point);
 

@@ -158,29 +158,34 @@ internal sealed class WindowCloseObserver(
         if (!WindowCaption.Read(window, out TitleInfo title))
             return CloseWithoutTitleInfo(target, point, rect, released);
         var geometry = new WindowCaption.WindowCaptionGeometry(title, rect, point);
-        if (geometry.Source == "title-rect")
-            return WindowCaption.CloseButton(geometry, diagnostic)
+        return geometry.Source == "title-rect"
+            ? WindowCaption.CloseButton(geometry, diagnostic)
                 ? ButtonEvidence.Native
-                : ButtonEvidence.None;
-        int hit = WindowCaption.QueryRootHit(window, point);
-        var (root, process, thread) = ReadIdentity(target, point);
+                : ButtonEvidence.None
+            : ProbeRootClose(target, geometry, released);
+    }
+
+    private ButtonEvidence ProbeRootClose(
+        CloseWindow target,
+        WindowCaption.WindowCaptionGeometry geometry,
+        bool released
+    )
+    {
+        int hit = WindowCaption.QueryRootHit(target.Handle, geometry.Point);
+        var (root, process, thread) = ReadIdentity(target, geometry.Point);
         bool native = WindowCaption.VerifiedRootClose(hit, root, process, thread);
         if (WindowCaption.CloseButton(geometry, diagnostic, native))
             return ButtonEvidence.Native;
-        return
-            root
-            && process
-            && thread
-            && hit == HTCLIENT
-            && geometry.Source == "hit-fallback"
-            && ConfirmAccessibleClose(
-                target,
-                point,
-                rect,
-                requirePress: released && policy.HasAccessiblePress(target)
-            )
-            ? ButtonEvidence.Accessibility
-            : ButtonEvidence.None;
+        if ((root, process, thread) is not (true, true, true))
+            return ButtonEvidence.None;
+        if (hit != HTCLIENT || geometry.Source != "hit-fallback")
+            return ButtonEvidence.None;
+        return AccessibleEvidence(
+            target,
+            geometry.Point,
+            geometry.Window,
+            released && policy.HasAccessiblePress(target)
+        );
     }
 
     private ButtonEvidence CloseWithoutTitleInfo(
@@ -197,16 +202,39 @@ internal sealed class WindowCloseObserver(
         diagnostic?.Invoke(confirmed ? CloseReason.RootHitConfirmed : CloseReason.RootHitRejected);
         if (confirmed)
             return ButtonEvidence.Native;
-        if (released && hit is null)
-            diagnostic?.Invoke(CloseReason.ReleaseHitUnavailable);
-        return
+        return ReleaseWithoutTitleInfo(
+            target,
+            rect,
+            new(point, hit, (root, process, thread)),
             released
-            && (hit is null or HTCLIENT)
-            && (root, process, thread) is (true, true, true)
-            && policy.HasAccessiblePress(target)
-            && ConfirmAccessibleClose(target, point, rect, requirePress: true)
-            ? ButtonEvidence.Accessibility
-            : ButtonEvidence.None;
+        );
+    }
+
+    private readonly record struct RootHit(
+        Point Point,
+        int? Code,
+        (bool Root, bool Process, bool Thread) Identity
+    )
+    {
+        internal bool MatchesTarget => Identity is (true, true, true);
+    }
+
+    private ButtonEvidence ReleaseWithoutTitleInfo(
+        CloseWindow target,
+        Rect rect,
+        RootHit hit,
+        bool released
+    )
+    {
+        if (!released)
+            return ButtonEvidence.None;
+        if (hit.Code is null)
+            diagnostic?.Invoke(CloseReason.ReleaseHitUnavailable);
+        if (hit.Code is not (null or HTCLIENT))
+            return ButtonEvidence.None;
+        if (!hit.MatchesTarget || !policy.HasAccessiblePress(target))
+            return ButtonEvidence.None;
+        return AccessibleEvidence(target, hit.Point, rect, requirePress: true);
     }
 
     private static (bool Root, bool Process, bool Thread) ReadIdentity(
@@ -221,7 +249,7 @@ internal sealed class WindowCloseObserver(
         return (root, process == target.Process, thread == target.Thread);
     }
 
-    private bool ConfirmAccessibleClose(
+    private ButtonEvidence AccessibleEvidence(
         CloseWindow target,
         Point point,
         Rect rect,
@@ -243,10 +271,10 @@ internal sealed class WindowCloseObserver(
         {
             if (requirePress)
                 diagnostic?.Invoke(CloseReason.ReleasePressEvidenceRejected);
-            return false;
+            return ButtonEvidence.None;
         }
         diagnostic?.Invoke(CloseReason.AccessibilityClose);
-        return true;
+        return ButtonEvidence.Accessibility;
     }
 
     private void Mouse(RawMouseEvent input)
@@ -259,69 +287,94 @@ internal sealed class WindowCloseObserver(
             policy.PointerMoved(input.Point);
             return;
         }
+        ObserveButtonInput(input);
+    }
+
+    private void ObserveButtonInput(RawMouseEvent input)
+    {
         var previous = policy.Target;
         ReportMouseInput(input);
-        var (window, hit) = ReadClickTarget(input);
-        CompetingMouse(input.Message, input.Point, input.Flags, window, hit);
-        var evidence = hit is null
-            ? ButtonEvidence.None
-            : CloseButton(hit, input.Point, released: input.Message == WM_LBUTTONUP);
-        bool button = evidence != ButtonEvidence.None;
-        if (button)
-            diagnostic?.Invoke(CloseReason.CloseRectangle);
-        var target = new WindowClosePolicy.ClickTarget(hit, button, GetForegroundWindow() == window)
-        {
-            Accessibility = evidence == ButtonEvidence.Accessibility,
-        };
-        bool injected = MouseInjected(input);
-        bool modifiers = ModifiersHeld();
+        var click = ReadClickTarget(input);
+        CompetingMouse(new(input.Message, input.Point, input.Flags), click);
+        var target = ReadButtonEvidence(input, click);
         bool released = policy.Mouse(
             new(input.Message, target, new(input.InputTime, now()))
             {
-                Injected = injected,
-                Modifiers = modifiers,
+                Injected = MouseInjected(input),
+                Modifiers = ModifiersHeld(),
                 SwitchEligible =
                     input.Message == WM_LBUTTONDOWN && switchMousePending?.Invoke() == true,
                 Point = input.Point,
             }
         );
-        if (
-            input.Message == WM_LBUTTONDOWN
-            && hit is not null
-            && evidence == ButtonEvidence.Accessibility
-            && policy.HasAccessiblePress(hit)
+        UpdatePressEvidence(input, target);
+        ReportMouseResult(previous, released);
+    }
+
+    private WindowClosePolicy.ClickTarget ReadButtonEvidence(
+        RawMouseEvent input,
+        ClickLocation click
+    )
+    {
+        var evidence = click.Hit is { } hit
+            ? CloseButton(hit, input.Point, released: input.Message == WM_LBUTTONUP)
+            : ButtonEvidence.None;
+        bool button = evidence != ButtonEvidence.None;
+        if (button)
+            diagnostic?.Invoke(CloseReason.CloseRectangle);
+        return new(click.Hit, button, GetForegroundWindow() == click.Window)
+        {
+            Accessibility = evidence == ButtonEvidence.Accessibility,
+        };
+    }
+
+    private void UpdatePressEvidence(RawMouseEvent input, WindowClosePolicy.ClickTarget hit)
+    {
+        if (input.Message != WM_LBUTTONDOWN)
+            buttons.Invalidate();
+        else if (
+            hit is { Accessibility: true, Window: { } target }
+            && policy.HasAccessiblePress(target)
         )
             buttons.RememberPress();
-        else if (input.Message != WM_LBUTTONDOWN || policy.Target is null)
+        else if (policy.Target is null)
             buttons.Invalidate();
-        ReportMouseResult(previous, released);
     }
 
     internal bool IsCloseInput(long at) => policy.IsCloseInput(at);
 
     internal bool OwnsMousePress(uint tick) => policy.OwnsMousePress(tick);
 
-    internal void CompetingMouse(nint message, Point point, uint flags) =>
-        CompetingMouse(message, point, flags, 0, null);
-
-    private void CompetingMouse(nint message, Point point, uint flags, nint hit, CloseWindow? click)
+    private readonly record struct MouseLocation(nint Message, Point Point, uint Flags)
     {
-        if (!policy.HasWaiting || (message == 0x200 && flags == 0))
+        internal bool UnflaggedMove => Message == 0x200 && Flags == 0;
+        internal bool Injected => (Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
+        internal bool Wheel => Message is WM_MOUSEWHEEL or 0x20E;
+    }
+
+    private readonly record struct ClickLocation(nint Window, CloseWindow? Hit);
+
+    internal void CompetingMouse(nint message, Point point, uint flags) =>
+        CompetingMouse(new(message, point, flags), default);
+
+    private void CompetingMouse(MouseLocation mouse, ClickLocation click)
+    {
+        if (!policy.HasWaiting || mouse.UnflaggedMove)
             return;
-        if (
-            (flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0
-            || !ReadInputQueue(out var gui)
-        )
+        if (mouse.Injected || !ReadInputQueue(out var gui))
         {
             policy.Interrupt(0);
             return;
         }
-        nint pointer = hit != 0 ? hit : GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
+        nint pointer =
+            click.Window != 0
+                ? click.Window
+                : GetAncestor(WindowFromPhysicalPoint(mouse.Point), GA_ROOT);
         nint recipient = gui.Capture == 0 ? pointer : GetAncestor(gui.Capture, GA_ROOT);
         // Wheel targeting can follow either focus or the pointer. Treat disagreement as unknown.
-        if (message is WM_MOUSEWHEEL or 0x20E && recipient != gui.Active)
+        if (mouse.Wheel && recipient != gui.Active)
             recipient = 0;
-        policy.Interrupt(VerifiedInputTarget(recipient, click));
+        policy.Interrupt(VerifiedInputTarget(recipient, click.Hit));
     }
 
     private nint VerifiedInputTarget(nint recipient, CloseWindow? click = null) =>
@@ -356,12 +409,12 @@ internal sealed class WindowCloseObserver(
             diagnostic?.Invoke(CloseReason.NotReady);
     }
 
-    private (nint Window, CloseWindow? Hit) ReadClickTarget(RawMouseEvent input)
+    private ClickLocation ReadClickTarget(RawMouseEvent input)
     {
         if (input.Message is not (WM_LBUTTONDOWN or WM_LBUTTONUP))
-            return (0, null);
+            return default;
         nint window = GetAncestor(WindowFromPhysicalPoint(input.Point), GA_ROOT);
-        return (window, Read(window));
+        return new(window, Read(window));
     }
 
     private void ReportMouseResult(CloseWindow? previous, bool released)
@@ -403,7 +456,9 @@ internal sealed class WindowCloseObserver(
 
     private nint KeyRecipient(RawKeyEvent input)
     {
-        if (KeyInjected(input) || MayBeGlobalKey(input.Key) || !ReadInputQueue(out var gui))
+        if (KeyInjected(input) || MayBeGlobalKey(input.Key))
+            return 0;
+        if (!ReadInputQueue(out var gui))
             return 0;
         return GetAncestor(gui.Focus, GA_ROOT) == gui.Active ? VerifiedInputTarget(gui.Active) : 0;
     }
@@ -427,43 +482,23 @@ internal sealed class WindowCloseObserver(
         if (generation == 0)
             return;
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND)
-        {
-            // Activation of the pressed close target can arrive before mouse-up.
-            // The physical point, root and geometry are checked again on release.
-            if (policy.Target?.Handle != notification.Window)
-                buttons.Invalidate();
-            if (notification.IsWindow && policy.TracksActivation(notification.Window))
-            {
-                _ = GetWindowThreadProcessId(notification.Window, out uint process);
-                policy.ObserveActivation(
-                    notification.Window,
-                    notification.Source.Thread,
-                    process,
-                    new(notification.Time, now())
-                );
-            }
-            ObserveForeground(notification);
-        }
-        if (!notification.IsWindow)
-            return;
-        if (
-            notification.Kind
-            is EVENT_OBJECT_CREATE
-                or EVENT_OBJECT_HIDE
-                or EVENT_OBJECT_SHOW
-                or EVENT_OBJECT_DESTROY
-        )
-            buttons.InvalidateWindow(notification.Window);
-        if (notification.Kind == EVENT_OBJECT_LOCATIONCHANGE)
-            WindowLocationChanged(notification.Window);
+            OnForeground(notification);
+        if (notification.IsWindow)
+            OnWindowEvent(notification);
+    }
+
+    private void OnWindowEvent(Observer.WindowEvent notification)
+    {
         switch (notification.Kind)
         {
             case EVENT_OBJECT_CREATE:
             case EVENT_OBJECT_HIDE:
             case EVENT_OBJECT_SHOW:
+                buttons.InvalidateWindow(notification.Window);
                 ObserveLifecycle(notification);
                 break;
             case EVENT_OBJECT_DESTROY:
+                buttons.InvalidateWindow(notification.Window);
                 policy.Destroy(
                     new(
                         notification.Window,
@@ -474,23 +509,42 @@ internal sealed class WindowCloseObserver(
                     diagnostic
                 );
                 break;
+            case EVENT_OBJECT_LOCATIONCHANGE:
+                if (!PreservesPressedGeometry(notification.Window))
+                    buttons.InvalidateWindow(notification.Window);
+                break;
         }
     }
 
-    private void WindowLocationChanged(nint window)
+    private void OnForeground(Observer.WindowEvent notification)
     {
-        if (
-            buttons.PressedWindow == window
-            && GetWindowRect(window, out Rect rect)
-            && buttons.PressGeometryMatches(
-                rect,
-                GetDpiForWindow(window),
-                displayRevision?.Invoke() ?? 0
-            )
-        )
-            return;
-        buttons.InvalidateWindow(window);
+        // Activation of the pressed close target can arrive before mouse-up.
+        // The physical point, root and geometry are checked again on release.
+        if (policy.Target?.Handle != notification.Window)
+            buttons.Invalidate();
+        if (notification.IsWindow && policy.TracksActivation(notification.Window))
+        {
+            _ = GetWindowThreadProcessId(notification.Window, out uint process);
+            policy.ObserveActivation(
+                new(
+                    notification.Window,
+                    notification.Source.Thread,
+                    process,
+                    new(notification.Time, now())
+                )
+            );
+        }
+        ObserveForeground(notification);
     }
+
+    private bool PreservesPressedGeometry(nint window) =>
+        buttons.PressedWindow == window
+        && GetWindowRect(window, out Rect rect)
+        && buttons.PressGeometryMatches(
+            rect,
+            GetDpiForWindow(window),
+            displayRevision?.Invoke() ?? 0
+        );
 
     private void ObserveForeground(Observer.WindowEvent notification)
     {
@@ -501,9 +555,11 @@ internal sealed class WindowCloseObserver(
                 continue;
             policy.Foreground(
                 target.Handle,
-                notification.Window,
-                owner == target.Handle,
-                !IsWindow(target.Handle) || IsWindowEnabled(target.Handle)
+                new(
+                    notification.Window,
+                    owner == target.Handle,
+                    !IsWindow(target.Handle) || IsWindowEnabled(target.Handle)
+                )
             );
             diagnostic?.Invoke(
                 policy.Tracks(target.Handle)
@@ -520,10 +576,12 @@ internal sealed class WindowCloseObserver(
         if (notification.Kind == EVENT_OBJECT_HIDE)
             diagnostic?.Invoke(CloseReason.HideObserved);
         policy.Lifecycle(
-            notification.Kind,
-            notification.Window,
-            notification.Time,
-            notification.Source.Thread
+            new(
+                notification.Kind,
+                notification.Window,
+                notification.Time,
+                notification.Source.Thread
+            )
         );
         if (
             notification.Kind == EVENT_OBJECT_HIDE
@@ -567,13 +625,16 @@ internal sealed class WindowCloseObserver(
             return null;
         uint dpi = GetDpiForWindow(window);
         // Limit background queries to the top of the window. Position is never button evidence.
-        if (!SnapGeometry.Contains(rect, point) || dpi == 0 || point.Y - rect.Top >= dpi)
+        if (!WithinCaptionProbeArea(rect, point, dpi))
             return null;
         var target = Read(window, report: false);
         return target is not null && ReadIdentity(target, point) is (true, true, true)
             ? new(target, point, rect, dpi, displayRevision?.Invoke() ?? 0)
             : null;
     }
+
+    private static bool WithinCaptionProbeArea(Rect bounds, Point point, uint dpi) =>
+        SnapGeometry.Contains(bounds, point) && dpi != 0 && point.Y - bounds.Top < dpi;
 
     private void PollTarget(CloseWindow target)
     {
@@ -584,7 +645,10 @@ internal sealed class WindowCloseObserver(
         nint foreground = visible == false ? GetForegroundWindow() : 0;
         if (foreground != 0 && GetWindow(foreground, 4) == target.Handle)
         {
-            policy.Foreground(target.Handle, foreground, ownedDialog: true, enabled: false);
+            policy.Foreground(
+                target.Handle,
+                new(foreground, OwnedDialog: true, TargetEnabled: false)
+            );
             return;
         }
         policy.Poll(
