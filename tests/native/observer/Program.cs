@@ -73,6 +73,7 @@ internal static partial class Program
         CloseWindowEvents();
         AccessibleCloseWindowEvents();
         AccessibleCloseEvidence();
+        AccessibleClosePollingInterval();
         InactiveCaptionCancellation();
         SnapInvocationFixtures();
         SwitchProcessLookupFailure();
@@ -119,6 +120,31 @@ internal static partial class Program
         pending.InvalidateWindow(Root);
         reply.SetResult(true);
         Equal(false, pending.Confirmed(sample, 150));
+    }
+
+    private static void AccessibleClosePollingInterval()
+    {
+        var target = new CloseWindow(Root, 2, 3, null);
+        var sample = new WindowCloseButtonSample(target, new() { X = 780, Y = 10 }, new(), 96, 1);
+        var moved = sample with
+        {
+            Point = new() { X = 781, Y = 10 },
+        };
+        int queries = 0;
+        using var lookup = new WindowCloseButtonLookup(_ =>
+        {
+            queries++;
+            return Task.FromResult(true);
+        });
+        lookup.Observe(sample, 100);
+        Equal(true, lookup.Confirmed(sample, 100));
+        lookup.PointerMoved(moved.Point);
+        Equal(false, lookup.IsDue(149));
+        lookup.Observe(moved, 149);
+        Equal(1, queries);
+        Equal(true, lookup.IsDue(250));
+        lookup.Observe(moved, 250);
+        Equal(2, queries);
     }
 
     private static void AssertAccessibleClose(bool button, bool moved, bool expected)
@@ -362,6 +388,7 @@ internal static partial class Program
             FixtureProcess((uint)target.Id);
             AssertInactiveCaptionCancellation();
             AssertInactiveCloseCompound(accessibility: false);
+            AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
                 accessibility: true,
@@ -408,7 +435,8 @@ internal static partial class Program
 
     private static void AssertInactiveCloseCompound(
         bool accessibility,
-        int? releaseHitWithUnavailableTitle = null
+        int? releaseHitWithUnavailableTitle = null,
+        bool dragged = false
     )
     {
         var candidates = new List<object>();
@@ -433,6 +461,8 @@ internal static partial class Program
             FixtureTargets(Root, Root, Root);
             FixtureEvent(EVENT_SYSTEM_FOREGROUND, Root, WindowObject, Self);
             FixtureEvent(EVENT_OBJECT_LOCATIONCHANGE, Root, WindowObject, Self);
+            if (dragged)
+                Equal(Forwarded, FixtureMouseAt(0, MouseMove, 0, 783, 10));
             if (releaseHitWithUnavailableTitle is { } releaseHit)
                 FixtureHit(releaseHit, ClientHit, 1, 0);
             Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
@@ -440,18 +470,7 @@ internal static partial class Program
             FixtureRootHidden(1);
             FixtureEvent(EVENT_OBJECT_HIDE, Root, WindowObject, Self);
             FixtureEvent(EVENT_SYSTEM_FOREGROUND, Other, WindowObject, Self);
-            var candidate = (CandidateEnvelope)candidates.Single();
-            var results = ((IndependentResultsEvidence)candidate.evidence).results;
-            bool closeExpected =
-                releaseHitWithUnavailableTitle is null or ClientHit
-                || releaseHitWithUnavailableTitle == -1;
-            Equal(closeExpected ? 2 : 1, results.Count);
-            Equal(
-                true,
-                results[0] is IndependentSwitchProof { route: IndependentSwitchRoute.DirectClick }
-            );
-            if (closeExpected)
-                Equal(true, results[1] is IndependentCloseProof { hidden: true });
+            AssertInactiveCloseResults(candidates, releaseHitWithUnavailableTitle, dragged);
         }
         finally
         {
@@ -460,6 +479,31 @@ internal static partial class Program
             FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
             FixturePointer(10, 10);
         }
+    }
+
+    private static void AssertInactiveCloseResults(
+        List<object> candidates,
+        int? releaseHitWithUnavailableTitle,
+        bool dragged
+    )
+    {
+        var candidate = (CandidateEnvelope)candidates.Single();
+        var results = ((IndependentResultsEvidence)candidate.evidence).results;
+        if (dragged)
+        {
+            Equal(true, results.Single() is IndependentCloseProof { hidden: true });
+            return;
+        }
+        bool closeExpected =
+            releaseHitWithUnavailableTitle is null or ClientHit
+            || releaseHitWithUnavailableTitle == -1;
+        Equal(closeExpected ? 2 : 1, results.Count);
+        Equal(
+            true,
+            results[0] is IndependentSwitchProof { route: IndependentSwitchRoute.DirectClick }
+        );
+        if (closeExpected)
+            Equal(true, results[1] is IndependentCloseProof { hidden: true });
     }
 
     private static void PollResults(Observer observer)

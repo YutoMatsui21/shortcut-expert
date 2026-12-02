@@ -220,13 +220,12 @@ internal sealed class WindowSwitchObserver(
     {
         if (!policy.Pending || mouseDown is not { } start)
             return;
-        if (OutsideDragThreshold(start, input.Point))
+        if (ReadDragThreshold().Exceeded(start, input.Point))
             Cancel();
     }
 
-    private static bool OutsideDragThreshold(Point start, Point current) =>
-        Math.Abs((long)current.X - start.X) > Math.Max(1, GetSystemMetrics(68) / 2)
-        || Math.Abs((long)current.Y - start.Y) > Math.Max(1, GetSystemMetrics(69) / 2);
+    internal static MouseDragThreshold ReadDragThreshold() =>
+        new(Math.Max(1, GetSystemMetrics(68) / 2), Math.Max(1, GetSystemMetrics(69) / 2));
 
     private void DispatchMouse(RawMouseEvent input)
     {

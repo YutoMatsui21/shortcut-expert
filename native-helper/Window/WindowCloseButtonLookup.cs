@@ -127,12 +127,12 @@ internal sealed class WindowCloseButtonLookup(
     {
         revision++;
         verified = pressed = null;
-        next = 0;
     }
 
     internal void Stop()
     {
         Invalidate();
+        next = 0;
         pending = null;
         worker?.Dispose();
         worker = null;

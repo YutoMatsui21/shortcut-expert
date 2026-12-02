@@ -298,13 +298,15 @@ internal sealed class WindowCloseObserver(
         var click = ReadClickTarget(input);
         CompetingMouse(new(input.Message, input.Point, input.Flags), click);
         var target = ReadButtonEvidence(input, click);
+        bool switchEligible =
+            input.Message == WM_LBUTTONDOWN && switchMousePending?.Invoke() == true;
         bool released = policy.Mouse(
             new(input.Message, target, new(input.InputTime, now()))
             {
                 Injected = MouseInjected(input),
                 Modifiers = ModifiersHeld(),
-                SwitchEligible =
-                    input.Message == WM_LBUTTONDOWN && switchMousePending?.Invoke() == true,
+                SwitchEligible = switchEligible,
+                DragThreshold = switchEligible ? WindowSwitchObserver.ReadDragThreshold() : default,
                 Point = input.Point,
             }
         );

@@ -47,21 +47,23 @@ internal sealed class WindowCloseDetector(
     // if the clicked window subsequently disappears.
     private sealed class ClickActivation(CloseWindow target, WindowClosePolicy.MouseInput press)
     {
-        private const int DeadlineMs = 500;
+        private const int ActivationDeadlineMs = 500;
         private bool dragged;
         private bool observing = true;
         private int? foregroundAge;
+        private int? foregroundAgeWithoutProcess;
         internal long? ReleasedAt { get; private set; }
 
-        private bool OutsidePress(Point point) =>
-            Math.Abs((long)point.X - press.Point.X) > 4
-            || Math.Abs((long)point.Y - press.Point.Y) > 4;
+        private bool OutsidePress(Point point) => press.DragThreshold.Exceeded(press.Point, point);
 
         internal void Moved(Point point) => dragged |= OutsidePress(point);
 
         internal void Release(WindowClosePolicy.MouseInput input)
         {
-            if (input.Message != WM_LBUTTONUP || !InTime(input.Time.At))
+            if (
+                input.Message != WM_LBUTTONUP
+                || !InTime(input.Time.At, WindowClosePolicy.MouseReleaseDeadlineMs)
+            )
                 return;
             if (!CleanRelease(input))
                 return;
@@ -72,26 +74,52 @@ internal sealed class WindowCloseDetector(
         private bool CleanRelease(WindowClosePolicy.MouseInput input) =>
             !dragged && !OutsidePress(input.Point) && !input.Injected && !input.Modifiers;
 
-        internal void Foreground(uint thread, WindowClosePolicy.Timestamp time)
+        internal void Foreground(ActivationEvent notice)
         {
-            if (!observing || dragged)
+            if (!IsMatchingCallback(notice))
                 return;
-            if (thread != target.Thread || !InTime(time.At))
+            int age = unchecked((int)(notice.Time.Tick - press.Time.Tick));
+            if (age is < 0 or > ActivationDeadlineMs)
                 return;
-            int age = unchecked((int)(time.Tick - press.Time.Tick));
-            if (age is >= 0 and <= DeadlineMs)
+            if (notice.Process == target.Process)
                 foregroundAge ??= age;
+            else if (notice.Process == 0)
+                foregroundAgeWithoutProcess ??= age;
         }
 
-        private bool InTime(long at) => at - press.Time.At is >= 0 and <= DeadlineMs;
+        private bool IsMatchingCallback(ActivationEvent notice) =>
+            observing
+            && !dragged
+            && notice.Thread == target.Thread
+            && WithinCallbackDeadline(notice.Time.At);
 
-        internal bool AwaitingForeground(long at) =>
-            observing && ReleasedAt.HasValue && foregroundAge is null && InTime(at);
+        private bool InTime(long at, int deadline) =>
+            at - press.Time.At >= 0 && at - press.Time.At <= deadline;
+
+        private bool WithinCallbackDeadline(long at) =>
+            InTime(at, WindowSwitchPolicy.MouseDeadlineMs);
+
+        internal bool AwaitingForeground(CloseCompletion? close, long at) =>
+            observing
+            && ReleasedAt.HasValue
+            && ConfirmedAge(close) is null
+            && WithinCallbackDeadline(at);
+
+        private int? ConfirmedAge(CloseCompletion? close)
+        {
+            if (foregroundAge is { } observed)
+                return observed;
+            // The PID can be unavailable if dispatch lags behind destruction.
+            // Use the same HWND/thread and a source tick preceding verified destruction.
+            if (close is not { Hidden: false } || foregroundAgeWithoutProcess is not { } pending)
+                return null;
+            return pending <= close.EvidenceAge ? pending : null;
+        }
 
         internal void StopObserving() => observing = false;
 
-        internal IndependentSwitchProof? Proof() =>
-            ReleasedAt is { } released && foregroundAge is { } age
+        internal IndependentSwitchProof? Proof(CloseCompletion? close) =>
+            ReleasedAt is { } released && ConfirmedAge(close) is { } age
                 ? new(
                     IndependentSwitchRoute.DirectClick,
                     true,
@@ -309,15 +337,9 @@ internal sealed class WindowCloseDetector(
     {
         if (Find(notice.Window) is not { Activation: { } activation } transaction)
             return;
-        if (!MatchesActivationProcess(notice, transaction))
-            return;
-        activation.Foreground(notice.Thread, notice.Time);
+        activation.Foreground(notice);
         Finish(transaction, null, notice.Time.At);
     }
-
-    private static bool MatchesActivationProcess(ActivationEvent notice, Transaction transaction) =>
-        notice.Process == transaction.Target.Process
-        || notice.Process == 0 && transaction.Close is not null;
 
     internal void Foreground(WindowClosePolicy.ForegroundChange change)
     {
@@ -397,10 +419,13 @@ internal sealed class WindowCloseDetector(
         transaction.Close ??= close;
         if (transaction.Policy.Target is not null)
             return;
-        if (!interrupted && transaction.Activation?.AwaitingForeground(at) == true)
+        if (
+            !interrupted
+            && transaction.Activation?.AwaitingForeground(transaction.Close, at) == true
+        )
             return;
         Remove(transaction);
-        var switched = transaction.Activation?.Proof();
+        var switched = transaction.Activation?.Proof(transaction.Close);
         if (transaction.Close is null && switched is null)
         {
             transaction.Cancel();

@@ -7,8 +7,29 @@ internal static partial class Program
     private static void IndependentCloseTests()
     {
         InactiveCloseScenarios();
+        DelayedCloseActivationScenarios();
         IndependentCloseLifecycleScenarios();
         AccessibilityCloseScenarios();
+    }
+
+    private static void DelayedCloseActivationScenarios()
+    {
+        Check(
+            "inactive close keeps activation delivered before the destroyed window's notification",
+            () => new CloseReplayFixture(true, "destroyed-before-lookup").ReplayDelayedActivation()
+        );
+        Check(
+            "inactive close rejects an unverifiable foreground event dated after destruction",
+            () => new CloseReplayFixture(true, "activation-after-destroy").ReplayDelayedActivation()
+        );
+        Check(
+            "inactive close retains activation with a later same-window release",
+            () => new CloseReplayFixture(true, "slow-release").ReplayDelayedActivation()
+        );
+        Check(
+            "inactive close retains on-time activation delivered late",
+            () => new CloseReplayFixture(true, "slow-delivery").ReplayDelayedActivation()
+        );
     }
 
     private static void InactiveCloseScenarios()
@@ -223,7 +244,7 @@ internal static partial class Program
             );
             ReplayInactiveWindowHide();
             ReplayDeferredActivation();
-            at = 1120;
+            at = 1620;
             detector.Poll(11, new(true, true, at) { Visible = true });
             AssertInactiveClickOutput();
         }
@@ -289,6 +310,38 @@ internal static partial class Program
                 "no-result" => [],
                 _ => ["W11"],
             };
+            AssertInactiveClickOutput(expected, hidden: true);
+        }
+
+        internal void ReplayDelayedActivation()
+        {
+            var hit = new WindowClosePolicy.ClickTarget(target, true, false);
+            detector.Mouse(new(WM_LBUTTONDOWN, hit, new(100, at)) { SwitchEligible = true });
+            bool slowRelease = mode == "slow-release";
+            if (slowRelease)
+                detector.ObserveActivation(new(11, target.Thread, target.Process, new(105, 110)));
+            at = slowRelease ? 800 : 150;
+            detector.Mouse(new(WM_LBUTTONUP, hit, new((uint)at, at)));
+            if (!slowRelease)
+                ObserveDelayedActivation();
+            at = 950;
+            detector.Destroy(new(11, target.Thread, false, new(slowRelease ? 850u : 200u, at)));
+            at = 1620;
+            detector.Poll(11, new(false, false, at));
+            string[] expected = mode == "activation-after-destroy" ? ["W11"] : ["W01", "W11"];
+            AssertInactiveClickOutput(expected, hidden: false);
+        }
+
+        private void ObserveDelayedActivation()
+        {
+            at = 910;
+            uint tick = mode == "activation-after-destroy" ? 201u : 105u;
+            uint process = mode == "slow-delivery" ? target.Process : 0;
+            detector.ObserveActivation(new(11, target.Thread, process, new(tick, at)));
+        }
+
+        private void AssertInactiveClickOutput(string[] expected, bool hidden)
+        {
             Equal(expected.Length == 0 ? 0 : 1, messages.Count);
             if (expected.Length == 0)
                 return;
@@ -298,7 +351,7 @@ internal static partial class Program
             Equal(expected.Contains("W01"), results.Any(proof => proof is IndependentSwitchProof));
             Equal(
                 expected.Contains("W11"),
-                results.Any(proof => proof is IndependentCloseProof { hidden: true })
+                results.Any(proof => proof is IndependentCloseProof close && close.hidden == hidden)
             );
             independentMouseSamples.Add(
                 new

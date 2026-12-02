@@ -1,3 +1,4 @@
+using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
@@ -52,8 +53,10 @@ internal sealed class WindowClosePolicy
     {
         internal bool Accessibility { get; init; }
         internal bool Hidden { get; init; }
+        internal int EvidenceAge { get; init; }
     }
 
+    internal const int MouseReleaseDeadlineMs = 1000;
     private const int CloseDeadlineMs = 1000;
     private const int KeyAfterHideDeadlineMs = 2000;
     private const int CloseProgressDeadlineMs = 5000;
@@ -155,6 +158,7 @@ internal sealed class WindowClosePolicy
         internal bool Injected { get; init; }
         internal bool Modifiers { get; init; }
         internal bool SwitchEligible { get; init; }
+        internal MouseDragThreshold DragThreshold { get; init; }
         internal Point Point { get; init; }
         internal bool IsPhysicalMove => Message == 0x200 && !Injected;
     }
@@ -266,7 +270,7 @@ internal sealed class WindowClosePolicy
         IsAwaitingMouseRelease
         && input is { Message: WM_LBUTTONUP, Hit.OnCloseButton: true }
         && input.Hit.Window == target
-        && InTime(input.Time.At);
+        && InTime(input.Time.At, MouseReleaseDeadlineMs);
 
     private bool IsAwaitingMouseRelease =>
         target is not null && route == CloseRoute.Mouse && !released;
@@ -280,7 +284,7 @@ internal sealed class WindowClosePolicy
             return null;
         // Native events can be queued; the source tick still has to meet the close deadline.
         int deadline =
-            !released ? CloseDeadlineMs
+            !released ? MouseReleaseDeadlineMs
             : ReleasedAccessible || !presence.Exists ? DeliveryDeadline
             : CloseDeadline;
         return ResolvePresence(presence, deadline, waitingForDestroy: false);
@@ -298,7 +302,7 @@ internal sealed class WindowClosePolicy
             return null;
         }
         if (waitingForDestroy && !presence.Exists)
-            return Finish(accessibility ? destroyAge : presence.At - started.At);
+            return Finish(accessibility ? destroyAge : presence.At - started.At, destroyAge);
         return ConfirmHidden(presence);
     }
 
@@ -352,10 +356,13 @@ internal sealed class WindowClosePolicy
         && presence.Visible == true
         && !InTime(presence.At, InitialCloseDeadline);
 
-    private CloseCompletion? ConfirmHidden(Presence presence) =>
-        presence is { Exists: true, Visible: false } && hiddenTick is { } tick
-            ? Finish(AgeOf(tick), hidden: true)
-            : null;
+    private CloseCompletion? ConfirmHidden(Presence presence)
+    {
+        if (!(presence is { Exists: true, Visible: false } && hiddenTick is { } tick))
+            return null;
+        int age = AgeOf(tick);
+        return Finish(age, age, hidden: true);
+    }
 
     private int AgeOf(uint tick) => unchecked((int)(tick - started.Tick));
 
@@ -393,7 +400,7 @@ internal sealed class WindowClosePolicy
                 !accessibility && InTime(notice.Time.At, CloseDeadline)
                     ? notice.Time.At - started.At
                     : destroyAge;
-            return Finish(age);
+            return Finish(age, destroyAge);
         }
         destroying = true;
         return null;
@@ -428,7 +435,7 @@ internal sealed class WindowClosePolicy
         return ResolvePresence(presence, deadline, waitingForDestroy: true);
     }
 
-    private CloseCompletion Finish(long age, bool hidden = false)
+    private CloseCompletion Finish(long age, int evidenceAge, bool hidden = false)
     {
         var completed = new CloseCompletion(
             route == CloseRoute.Mouse ? "mouse" : "key",
@@ -438,6 +445,7 @@ internal sealed class WindowClosePolicy
         {
             Accessibility = accessibility,
             Hidden = hidden,
+            EvidenceAge = evidenceAge,
         };
         Cancel();
         return completed;
