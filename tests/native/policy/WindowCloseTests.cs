@@ -321,11 +321,11 @@ internal static class WindowCloseTests
             "hide-only cannot complete without DESTROY",
             hideOnly.ConfirmGone(new(false, false, 190)) is null
         );
-        hideOnly.Poll(new(true, true, 1101));
+        hideOnly.Poll(new(true, true, 2101));
         Check(
             passed,
             "hide-only expires and cannot revive",
-            hideOnly.Destroy(new(11, 8, false, new(200, 1102))) is null
+            hideOnly.Destroy(new(11, 8, false, new(200, 2102))) is null
         );
         var oldHide = Begin(false);
         oldHide.Lifecycle(EVENT_OBJECT_HIDE, 11, 99);

@@ -29,6 +29,9 @@ static int root_hit = client_hit, child_hit = caption_hit;
 static int win_pressed, root_title_fails, child_reparents;
 static int thread_lookup_fails;
 static int snap_style;
+static int root_destroyed;
+static int root_hidden;
+static int title_buttons = 1;
 static Point cursor = { 10, 10 };
 static int cursor_reads;
 static InputHook mouse_hook, key_hook;
@@ -64,10 +67,18 @@ EXPORT int FixturePointerReads(void) { return cursor_reads; }
 EXPORT void FixtureSnapStyle(int enabled) { snap_style = enabled; }
 EXPORT void FixtureThreadLookupFails(int fails) { thread_lookup_fails = fails; }
 
-EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
-    MouseData data = { { 10, 10 }, 0, flags, ++tick, 0 };
+EXPORT Handle FixtureMouseAt(int code, Handle message, unsigned flags, int x, int y) {
+    MouseData data = { { x, y }, 0, flags, ++tick, 0 };
     return mouse_hook(code, message, &data);
 }
+
+EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
+    return FixtureMouseAt(code, message, flags, 10, 10);
+}
+
+EXPORT void FixtureRootDestroyed(int destroyed) { root_destroyed = destroyed; }
+EXPORT void FixtureRootHidden(int hidden) { root_hidden = hidden; }
+EXPORT void FixtureTitleButtons(int enabled) { title_buttons = enabled; }
 
 EXPORT Handle FixtureKey(int code, Handle message, unsigned key, unsigned flags) {
     KeyData data = { key, 0, flags, ++tick, 0 };
@@ -121,8 +132,12 @@ EXPORT Handle GetWindow(Handle window, unsigned command) { return 0; }
 EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) { return 2; }
 EXPORT Handle WindowFromPoint(Point point) { return logical; }
 EXPORT Handle WindowFromPhysicalPoint(Point point) { return physical; }
-EXPORT int IsWindowVisible(Handle window) { return window == root || window == other; }
-EXPORT int IsWindow(Handle window) { return window == child || IsWindowVisible(window); }
+EXPORT int IsWindowVisible(Handle window) {
+    return (window == root && !root_destroyed && !root_hidden) || window == other;
+}
+EXPORT int IsWindow(Handle window) {
+    return window == child || (window == root && !root_destroyed) || window == other;
+}
 EXPORT int IsWindowEnabled(Handle window) { return IsWindow(window); }
 EXPORT int IsIconic(Handle window) { return show == 2; }
 EXPORT int IsZoomed(Handle window) { return show == 3; }
@@ -211,13 +226,14 @@ static Handle QueryHit(Handle window, uintptr_t *result) {
     int hit = window == child ? child_hit : root_hit;
     if (window == child && child_reparents == 1) child_reparents = 2;
     if (hit == -1) return 0;
-    *result = (uintptr_t)hit;
+    *result = (uintptr_t)(hit == -1001 ? -1 : hit);
     return 1;
 }
 
 static Handle QueryTitle(Handle window, TitleInfo *title) {
     if (window == root && root_title_fails) return 0;
     title->bar = (Rect){ 0, 0, 800, 40 };
+    if (!title_buttons) return 1;
     title->bounds[2] = (Rect){ 680, 0, 720, 40 };
     title->bounds[3] = (Rect){ 720, 0, 760, 40 };
     title->bounds[5] = (Rect){ 760, 0, 800, 40 };

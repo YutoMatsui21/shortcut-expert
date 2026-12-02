@@ -1,9 +1,14 @@
 using static NativeMethods;
+using Point = NativeMethods.Point;
 
 // Identity and native ticks live only for the bounded input transaction; never serialized.
 internal sealed record CloseWindow(nint Handle, uint Process, uint Thread, MonitorBounds? Monitor);
 
-internal sealed record CloseCompletion(string Origin, long Age, MonitorBounds? Monitor);
+internal sealed record CloseCompletion(string Origin, long Age, MonitorBounds? Monitor)
+{
+    internal bool Accessibility { get; init; }
+    internal bool Hidden { get; init; }
+}
 
 internal enum CloseReason
 {
@@ -42,14 +47,27 @@ internal enum CloseReason
     GeometryReadFailed,
     RootHitConfirmed,
     RootHitRejected,
+    AccessibilityClose,
+    ReleaseHitUnavailable,
+    ReleasePressEvidenceRejected,
 }
 
 internal sealed class WindowClosePolicy
 {
+    private const int CloseDeadlineMs = 1000;
+    private const int KeyAfterHideDeadlineMs = 2000;
+    private const int CloseProgressDeadlineMs = 5000;
+    private const int AccessibleCloseDeadlineMs = 60000;
+    private const int CallbackGraceMs = 1000;
+
     private readonly HashSet<uint> held = new();
     private bool ready,
         released,
-        destroying;
+        destroying,
+        accessibility;
+    private uint? hiddenTick;
+    private uint releasedTick;
+    private int destroyAge;
     private CloseRoute route;
     private CloseWindow? target;
     private Timestamp started;
@@ -57,6 +75,23 @@ internal sealed class WindowClosePolicy
     internal bool Ready => ready;
     internal bool DestroyPending => destroying;
     internal long? ReleasedAt { get; private set; }
+    internal bool AccessiblePress => accessibility;
+    internal bool ReleasedAccessible => accessibility && released;
+
+    internal bool OwnsMousePress(uint tick) => IsAwaitingMouseRelease && started.Tick == tick;
+
+    internal bool HasAccessiblePress(CloseWindow window) =>
+        IsAwaitingMouseRelease && accessibility && target == window;
+
+    internal int CallbackDeadlineMs =>
+        accessibility ? AccessibleCloseDeadlineMs : CloseDeadlineMs + CallbackGraceMs;
+    private int InitialCloseDeadline => accessibility ? CloseProgressDeadlineMs : CloseDeadlineMs;
+    private int CloseDeadline =>
+        !hiddenTick.HasValue ? InitialCloseDeadline
+        : accessibility ? AccessibleCloseDeadlineMs
+        : route == CloseRoute.Key ? KeyAfterHideDeadlineMs
+        : CloseDeadlineMs;
+    private int DeliveryDeadline => Math.Min(CallbackDeadlineMs, CloseDeadline + CallbackGraceMs);
 
     private enum CloseRoute
     {
@@ -77,15 +112,23 @@ internal sealed class WindowClosePolicy
     {
         target = null;
         ready = false;
-        released = destroying = false;
+        released = destroying = accessibility = false;
+        hiddenTick = null;
         ReleasedAt = null;
     }
 
-    private void Begin(CloseWindow window, CloseRoute source, Timestamp time)
+    private void Begin(
+        CloseWindow window,
+        CloseRoute source,
+        Timestamp time,
+        bool accessible = false
+    )
     {
         target = window;
         route = source;
+        accessibility = accessible;
         released = source == CloseRoute.Key;
+        releasedTick = time.Tick;
         ReleasedAt = released ? time.At : null;
         started = time;
     }
@@ -103,13 +146,16 @@ internal sealed class WindowClosePolicy
 
     internal readonly record struct ClickTarget(CloseWindow? Window, bool Button, bool Foreground)
     {
-        internal bool OnCloseButton => Window is not null && Button && Foreground;
+        internal bool Accessibility { get; init; }
+        internal bool OnCloseButton => Window is not null && Button;
     }
 
     internal readonly record struct MouseInput(nint Message, ClickTarget Hit, Timestamp Time)
     {
         internal bool Injected { get; init; }
         internal bool Modifiers { get; init; }
+        internal bool SwitchEligible { get; init; }
+        internal Point Point { get; init; }
         internal bool IsPhysicalMove => Message == 0x200 && !Injected;
     }
 
@@ -123,6 +169,7 @@ internal sealed class WindowClosePolicy
     internal readonly record struct Presence(bool Exists, bool SameIdentity, long At)
     {
         internal bool Replaced => Exists && !SameIdentity;
+        internal bool? Visible { get; init; }
     }
 
     internal void Key(KeyInput input)
@@ -184,10 +231,12 @@ internal sealed class WindowClosePolicy
             return;
         }
         if (CanStartMouse(input))
-            Begin(input.Hit.Window!, CloseRoute.Mouse, input.Time);
+            Begin(input.Hit.Window!, CloseRoute.Mouse, input.Time, input.Hit.Accessibility);
         else if (CanReleaseMouse(input))
         {
+            accessibility &= input.Hit.Accessibility;
             released = true;
+            releasedTick = input.Time.Tick;
             ReleasedAt = input.Time.At;
         }
         else
@@ -209,38 +258,94 @@ internal sealed class WindowClosePolicy
     private bool IsAwaitingMouseRelease =>
         target is not null && route == CloseRoute.Mouse && !released;
 
-    private bool InTime(long at) => at - started.At is >= 0 and <= 1000;
+    private bool InTime(long at, int deadline = CloseDeadlineMs) =>
+        at - started.At >= 0 && at - started.At <= deadline;
 
-    internal void Poll(Presence presence)
+    internal CloseCompletion? Poll(Presence presence)
     {
         if (target is null)
-            return;
-        if (presence.Replaced || !InTime(presence.At))
+            return null;
+        // Native events can be queued; the source tick still has to meet the close deadline.
+        int deadline =
+            !released ? CloseDeadlineMs
+            : ReleasedAccessible || !presence.Exists ? DeliveryDeadline
+            : CloseDeadline;
+        if (
+            presence.Replaced
+            || !InTime(presence.At, deadline)
+            || VisibleAfterHideDeadline(presence)
+        )
+        {
             Cancel();
+            return null;
+        }
+        return ConfirmHidden(presence);
     }
 
     internal void Foreground(nint window, bool ownedDialog, bool targetEnabled)
     {
-        // A normal close can activate B before A's DESTROY. Only a verified modal/disabled
-        // target cancels here; independent input, hide, identity change and deadline still cancel.
+        // A close can activate another window before its result is confirmed.
+        // An owned dialog or a disabled target without a hide event cancels the close.
         if (target is null || window == target.Handle)
             return;
-        if (ownedDialog || !targetEnabled)
+        if (ownedDialog || (!targetEnabled && !hiddenTick.HasValue))
             Cancel();
     }
 
-    internal void Lifecycle(uint kind, nint window, uint tick)
+    internal void Lifecycle(uint kind, nint window, uint tick, uint? thread = null)
     {
-        if (target?.Handle != window)
+        if (target?.Handle != window || AgeOf(tick) < 0)
             return;
-        // HIDE also precedes a normal close in observed Windows callbacks. It cannot
-        // prove either cancellation or closure. Hide-only expires without any completion.
-        if (kind == EVENT_OBJECT_CREATE && unchecked((int)(tick - started.Tick)) >= 0)
+        if (kind == EVENT_OBJECT_CREATE)
+            Cancel();
+        else if (released && (thread is null || thread == target.Thread))
+            ObserveVisibility(kind, tick);
+    }
+
+    private void ObserveVisibility(uint kind, uint tick)
+    {
+        if (
+            kind == EVENT_OBJECT_HIDE
+            && hiddenTick is null
+            && AgeOf(tick) <= InitialCloseDeadline
+            && AfterRelease(tick)
+        )
+            hiddenTick = tick;
+        else if (
+            kind == EVENT_OBJECT_SHOW
+            && hiddenTick is { } hidden
+            && unchecked((int)(tick - hidden)) >= 0
+        )
             Cancel();
     }
 
-    private bool ValidDestroyTick(DestroyEvent notice) =>
-        unchecked((int)(notice.Time.Tick - started.Tick)) is >= 0 and <= 1000;
+    private bool VisibleAfterHideDeadline(Presence presence) =>
+        hiddenTick.HasValue
+        && presence.Visible == true
+        && !InTime(presence.At, InitialCloseDeadline);
+
+    private CloseCompletion? ConfirmHidden(Presence presence) =>
+        presence is { Exists: true, Visible: false } && hiddenTick is { } tick
+            ? Finish(AgeOf(tick), hidden: true)
+            : null;
+
+    private int AgeOf(uint tick) => unchecked((int)(tick - started.Tick));
+
+    private bool AfterRelease(uint tick) => unchecked((int)(tick - releasedTick)) >= 0;
+
+    private bool ValidDestroyTick(DestroyEvent notice)
+    {
+        int age = AgeOf(notice.Time.Tick);
+        return age >= 0
+            && age <= CloseDeadline
+            && (!accessibility || AfterRelease(notice.Time.Tick));
+    }
+
+    private bool ValidDestroyReceipt(DestroyEvent notice) =>
+        InTime(
+            notice.Time.At,
+            notice.WindowExists && !accessibility ? CloseDeadline : DeliveryDeadline
+        );
 
     internal CloseCompletion? Destroy(DestroyEvent notice, Action<CloseReason>? diagnostic = null)
     {
@@ -252,15 +357,25 @@ internal sealed class WindowClosePolicy
             Cancel();
             return null;
         }
+        destroyAge = AgeOf(notice.Time.Tick);
+        if (!notice.WindowExists)
+        {
+            // A delayed callback proves when DESTROY occurred through its native tick.
+            long age =
+                !accessibility && InTime(notice.Time.At, CloseDeadline)
+                    ? notice.Time.At - started.At
+                    : destroyAge;
+            return Finish(age);
+        }
         destroying = true;
-        return ConfirmGone(new(notice.WindowExists, true, notice.Time.At));
+        return null;
     }
 
     private bool ConfirmedDestroy(DestroyEvent notice) =>
         released
         && notice.Thread == target!.Thread
         && ValidDestroyTick(notice)
-        && InTime(notice.Time.At);
+        && ValidDestroyReceipt(notice);
 
     private void ReportDestroy(DestroyEvent notice, Action<CloseReason>? diagnostic)
     {
@@ -271,7 +386,7 @@ internal sealed class WindowClosePolicy
             diagnostic?.Invoke(CloseReason.DestroyThread);
         if (!ValidDestroyTick(notice))
             diagnostic?.Invoke(CloseReason.DestroyTick);
-        if (!InTime(notice.Time.At))
+        if (!ValidDestroyReceipt(notice))
             diagnostic?.Invoke(CloseReason.DestroyAge);
         if (!released)
             diagnostic?.Invoke(CloseReason.DestroyUnreleased);
@@ -281,19 +396,33 @@ internal sealed class WindowClosePolicy
     {
         if (target is null || !destroying)
             return null;
-        if (!InTime(presence.At) || presence.Replaced)
+        int deadline = accessibility ? DeliveryDeadline : CloseDeadline;
+        if (
+            !InTime(presence.At, deadline)
+            || presence.Replaced
+            || VisibleAfterHideDeadline(presence)
+        )
         {
             Cancel();
             return null;
         }
         if (presence.Exists)
-            return null;
-        var before = target;
-        Cancel();
-        return new(
+            return ConfirmHidden(presence);
+        return Finish(accessibility ? destroyAge : presence.At - started.At);
+    }
+
+    private CloseCompletion Finish(long age, bool hidden = false)
+    {
+        var completed = new CloseCompletion(
             route == CloseRoute.Mouse ? "mouse" : "key",
-            presence.At - started.At,
-            before.Monitor
-        );
+            age,
+            target!.Monitor
+        )
+        {
+            Accessibility = accessibility,
+            Hidden = hidden,
+        };
+        Cancel();
+        return completed;
     }
 }

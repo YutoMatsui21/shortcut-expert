@@ -18,6 +18,7 @@ internal static class NativeMethods
         EVENT_SYSTEM_MINIMIZESTART = 0x16,
         EVENT_SYSTEM_MINIMIZEEND = 0x17;
     internal const uint EVENT_OBJECT_CREATE = 0x8000,
+        EVENT_OBJECT_SHOW = 0x8002,
         EVENT_OBJECT_HIDE = 0x8003;
     internal const int OBJID_WINDOW = 0,
         CHILDID_SELF = 0;
@@ -32,6 +33,7 @@ internal static class NativeMethods
         SMTO_ABORTIFHUNG = 2;
     internal const int HTMAXBUTTON = 9,
         HTCAPTION = 2,
+        HTCLIENT = 1,
         HTMINBUTTON = 8,
         HTCLOSE = 20;
     internal const int VK_SHIFT = 0x10,
@@ -212,6 +214,23 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GuiThreadInfo
+    {
+        internal uint Size,
+            Flags;
+        internal nint Active,
+            Focus,
+            Capture,
+            MenuOwner,
+            MoveSize,
+            Caret;
+        internal Rect CaretBounds;
+    }
+
+    [DllImport("user32.dll")]
+    internal static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
 
     [DllImport("user32.dll")]
     internal static extern nint GetAncestor(nint window, uint flags);

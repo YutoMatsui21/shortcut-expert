@@ -99,13 +99,15 @@ export type IndependentProof =
       inputAgeMs: number;
       monitor: Bounds;
     }
-  | {
+  | ({
       kind: "close";
-      route: "close-button" | "alt-f4";
-      destroyed: true;
+      route: "close-button" | "accessibility-close-button" | "alt-f4";
       inputAgeMs: number;
       monitor: Bounds | null;
-    }
+    } & (
+      | { destroyed: true; hidden?: never }
+      | { hidden: true; destroyed?: never }
+    ))
   | {
       kind: "taskbar";
       route: "taskbar-click" | "win-digit";

@@ -209,7 +209,7 @@ W04はRestoreMinimizeDetectorが共通入力と結果を照合する。物理解
 
 ## W11の独立判定（Issue #183）
 
-WindowCloseObserverはOS観測と50ms timerを担当する。Raw入力は専用のRouter購読から受け、WindowCloseDetectorが既存WindowClosePolicyの入力・対象identity・native tick・DESTROY・有界消滅確認を管理する。Switch/Tracker/Taskbarの内部状態には依存しない。HIDEやforeground変更のみでは成立せず、既存の確認ダイアログ取消・HWND再利用・1000ms期限を維持する。
+WindowCloseObserverはOS観測と50ms timerを担当する。Raw入力は専用のRouter購読から受け、WindowCloseDetectorがWindowClosePolicyの入力・対象identity・native tickと、同じ対象のHIDE／非表示またはDESTROY／消滅の照合を管理する。Switch/Tracker/Taskbarの内部状態には依存しない。確認ダイアログ・HWND再利用・待機期限は[W11の操作別設計](../../operations/window-close.md)を参照。
 
 共通Gestureに入力由来と解放／Alt+F4成立時刻を保持し、session leaseとComposerにより単一のclose Proofを送る。Stop/Reset・同一世代の再開始・取消で保留を失効させる。W01は共通Gestureの閉鎖由来を参照して閉鎖後の前面変更を流用せず、次の別入力では由来を退役する。旧window-closeはfixture／読み取り互換として残す。実入力と実OS通知の受入は#186に残す。
 

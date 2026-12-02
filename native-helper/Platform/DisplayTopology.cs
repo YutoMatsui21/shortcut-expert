@@ -7,6 +7,7 @@ namespace ShortcutExpert.Detection;
 internal sealed class DisplayTopology(Func<string?> read)
 {
     private long revision;
+    internal long Revision => Volatile.Read(ref revision);
 
     internal string? Capture()
     {

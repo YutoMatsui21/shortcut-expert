@@ -38,6 +38,18 @@ internal static partial class Program
     private static partial nint FixtureMouse(int code, nint message, uint flags);
 
     [LibraryImport(Library)]
+    private static partial nint FixtureMouseAt(int code, nint message, uint flags, int x, int y);
+
+    [LibraryImport(Library)]
+    private static partial void FixtureRootDestroyed(int destroyed);
+
+    [LibraryImport(Library)]
+    private static partial void FixtureRootHidden(int hidden);
+
+    [LibraryImport(Library)]
+    private static partial void FixtureTitleButtons(int enabled);
+
+    [LibraryImport(Library)]
     private static partial nint FixtureKey(int code, nint message, uint key, uint flags);
 
     [LibraryImport(Library)]
@@ -58,10 +70,177 @@ internal static partial class Program
         CaptionHitResolution();
         MouseEvents();
         KeyAndWindowEvents();
+        CloseWindowEvents();
+        AccessibleCloseWindowEvents();
+        AccessibleCloseEvidence();
         InactiveCaptionCancellation();
         SnapInvocationFixtures();
         SwitchProcessLookupFailure();
         Console.WriteLine("Observer fixtures passed.");
+    }
+
+    private static void AccessibleCloseWindowEvents()
+    {
+        AssertAccessibleClose(true, false, true);
+        AssertAccessibleClose(false, false, false);
+        AssertAccessibleClose(true, true, false);
+    }
+
+    private static void AccessibleCloseEvidence()
+    {
+        Equal(true, WindowCloseButtonInspection.NamesClose("closeButton", "閉じる"));
+        Equal(false, WindowCloseButtonInspection.NamesClose("closeTab", "Close"));
+        Equal(false, WindowCloseButtonInspection.NamesClose("closeButton", "Update and restart"));
+        Equal(
+            true,
+            WindowCloseButtonInspection.IsContent(System.Windows.Automation.ControlType.TabItem)
+        );
+        Equal(
+            true,
+            WindowCloseButtonInspection.IsContent(System.Windows.Automation.ControlType.Document)
+        );
+        Equal(
+            false,
+            WindowCloseButtonInspection.IsContent(System.Windows.Automation.ControlType.Pane)
+        );
+
+        var target = new CloseWindow(Root, 2, 3, null);
+        var sample = new WindowCloseButtonSample(target, new() { X = 780, Y = 10 }, new(), 96, 1);
+        using var lookup = new WindowCloseButtonLookup(_ => Task.FromResult(true));
+        lookup.Observe(sample, 100);
+        Equal(true, lookup.Confirmed(sample, 150));
+        Equal(false, lookup.Confirmed(sample with { Layout = 2 }, 150));
+        Equal(false, lookup.Confirmed(sample with { Dpi = 144 }, 150));
+        Equal(false, lookup.Confirmed(sample, 551));
+
+        var reply = new TaskCompletionSource<bool>();
+        using var pending = new WindowCloseButtonLookup(_ => reply.Task);
+        pending.Observe(sample, 100);
+        pending.InvalidateWindow(Root);
+        reply.SetResult(true);
+        Equal(false, pending.Confirmed(sample, 150));
+    }
+
+    private static void AssertAccessibleClose(bool button, bool moved, bool expected)
+    {
+        var candidates = new List<object>();
+        using var observer = new Observer(
+            candidates.Add,
+            inspectCloseButton: _ => Task.FromResult(button)
+        );
+        FixtureTargets(Root, Root, Root);
+        FixtureState(SW_SHOWNORMAL, 0);
+        FixtureHit(ClientHit, ClientHit, 0, 0);
+        FixtureTitleButtons(0);
+        FixturePointer(780, 10);
+        try
+        {
+            observer.Start(1);
+            ProbeCloseButton(observer);
+            ProbeCloseButton(observer);
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
+            if (moved)
+                Equal(Forwarded, FixtureMouseAt(0, MouseMove, 0, 790, 10));
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
+            Equal(0, candidates.Count);
+            FixtureRootDestroyed(1);
+            FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
+            Equal(expected ? 1 : 0, candidates.Count);
+        }
+        finally
+        {
+            FixtureRootDestroyed(0);
+            FixtureTitleButtons(1);
+            FixturePointer(10, 10);
+            FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
+        }
+    }
+
+    private static void ProbeCloseButton(Observer observer)
+    {
+        var closing = typeof(Observer)
+            .GetField("closing", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(observer);
+        typeof(WindowCloseObserver)
+            .GetMethod("ProbeCloseButton", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(closing, null);
+    }
+
+    private static void CloseWindowEvents()
+    {
+        AssertCloseWindowEvents(IndependentCloseRoute.CloseButton);
+        AssertCloseWindowEvents(IndependentCloseRoute.AltF4);
+        AssertCloseWindowEvents(IndependentCloseRoute.CloseButton, hidden: true);
+        AssertCloseWindowEvents(IndependentCloseRoute.AltF4, hidden: true);
+        AssertCloseWindowEvents(IndependentCloseRoute.CloseButton, titleReadFailsOnPress: true);
+        AssertCloseWindowEvents(
+            IndependentCloseRoute.CloseButton,
+            titleReadFailsOnPress: true,
+            pressHit: ClientHit,
+            expected: false
+        );
+    }
+
+    private static void AssertCloseWindowEvents(
+        IndependentCloseRoute route,
+        bool titleReadFailsOnPress = false,
+        int pressHit = HTCLOSE,
+        bool expected = true,
+        bool hidden = false
+    )
+    {
+        var candidates = new List<object>();
+        var reasons = new List<CloseReason>();
+        using var observer = new Observer(candidates.Add, closeDiagnostic: reasons.Add);
+        FixtureTargets(Root, Root, Root);
+        FixtureState(SW_SHOWNORMAL, 0);
+        FixtureHit(pressHit, HTCLOSE, titleReadFailsOnPress ? 1 : 0, 0);
+        observer.Start(1);
+        if (route == IndependentCloseRoute.CloseButton)
+        {
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
+            FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
+        }
+        else
+        {
+            Equal(Forwarded, FixtureKey(0, WM_SYSKEYDOWN, VK_LMENU, 0));
+            Equal(Forwarded, FixtureKey(0, WM_SYSKEYDOWN, VK_F4, 0));
+        }
+        FixtureTargets(Other, Other, Other);
+        FixtureRootHidden(hidden ? 1 : 0);
+        FixtureEvent(EVENT_OBJECT_HIDE, Root, WindowObject, Self);
+        FixtureEvent(EVENT_SYSTEM_FOREGROUND, Other, WindowObject, Self);
+        Equal(hidden ? 1 : 0, candidates.Count);
+
+        FixtureRootDestroyed(1);
+        try
+        {
+            FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, 1);
+            Equal(hidden ? 1 : 0, candidates.Count);
+            FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
+            FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
+            if (!expected)
+            {
+                Equal(0, candidates.Count);
+                return;
+            }
+            if (candidates.Count != 1)
+                throw new InvalidOperationException(
+                    $"Close {route}: {string.Join(", ", reasons)}."
+                );
+            var candidate = (CandidateEnvelope)candidates.Single();
+            var proof = (IndependentCloseProof)
+                ((IndependentResultsEvidence)candidate.evidence).results.Single();
+            Equal(route, proof.route);
+            Equal(!hidden, proof.destroyed);
+            Equal(hidden, proof.hidden);
+        }
+        finally
+        {
+            FixtureRootDestroyed(0);
+            FixtureRootHidden(0);
+        }
     }
 
     private static void CaptionHitResolution()
@@ -176,6 +355,19 @@ internal static partial class Program
         {
             FixtureProcess((uint)target.Id);
             AssertInactiveCaptionCancellation();
+            AssertInactiveCloseCompound(accessibility: false);
+            AssertInactiveCloseCompound(accessibility: true);
+            AssertInactiveCloseCompound(
+                accessibility: true,
+                releaseHitWithUnavailableTitle: ClientHit
+            );
+            AssertInactiveCloseCompound(accessibility: true, releaseHitWithUnavailableTitle: -1);
+            // The fixture's -1001 returns HTTRANSPARENT successfully instead of timing out.
+            AssertInactiveCloseCompound(accessibility: true, releaseHitWithUnavailableTitle: -1001);
+            AssertInactiveCloseCompound(
+                accessibility: true,
+                releaseHitWithUnavailableTitle: HTMAXBUTTON
+            );
         }
         finally
         {
@@ -206,6 +398,62 @@ internal static partial class Program
         FixtureEvent(EVENT_SYSTEM_MOVESIZESTART, Root, WindowObject, Self);
         Equal(Forwarded, FixtureMouse(0, WM_LBUTTONUP, 0));
         Equal(0, candidates.Count);
+    }
+
+    private static void AssertInactiveCloseCompound(
+        bool accessibility,
+        int? releaseHitWithUnavailableTitle = null
+    )
+    {
+        var candidates = new List<object>();
+        using var observer = new Observer(
+            candidates.Add,
+            inspectCloseButton: _ => Task.FromResult(true)
+        );
+        FixtureState(SW_SHOWNORMAL, 0);
+        FixtureTargets(Other, Root, Root);
+        FixtureHit(accessibility ? ClientHit : HTCLOSE, HTCLOSE, 0, 0);
+        FixtureTitleButtons(accessibility ? 0 : 1);
+        FixturePointer(780, 10);
+        try
+        {
+            observer.Start(3);
+            if (accessibility)
+            {
+                ProbeCloseButton(observer);
+                ProbeCloseButton(observer);
+            }
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
+            FixtureTargets(Root, Root, Root);
+            FixtureEvent(EVENT_SYSTEM_FOREGROUND, Root, WindowObject, Self);
+            FixtureEvent(EVENT_OBJECT_LOCATIONCHANGE, Root, WindowObject, Self);
+            if (releaseHitWithUnavailableTitle is { } releaseHit)
+                FixtureHit(releaseHit, ClientHit, 1, 0);
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
+            FixtureTargets(Other, Other, Other);
+            FixtureRootHidden(1);
+            FixtureEvent(EVENT_OBJECT_HIDE, Root, WindowObject, Self);
+            FixtureEvent(EVENT_SYSTEM_FOREGROUND, Other, WindowObject, Self);
+            var candidate = (CandidateEnvelope)candidates.Single();
+            var results = ((IndependentResultsEvidence)candidate.evidence).results;
+            bool closeExpected =
+                releaseHitWithUnavailableTitle is null or ClientHit
+                || releaseHitWithUnavailableTitle == -1;
+            Equal(closeExpected ? 2 : 1, results.Count);
+            Equal(
+                true,
+                results[0] is IndependentSwitchProof { route: IndependentSwitchRoute.DirectClick }
+            );
+            if (closeExpected)
+                Equal(true, results[1] is IndependentCloseProof { hidden: true });
+        }
+        finally
+        {
+            FixtureRootHidden(0);
+            FixtureTitleButtons(1);
+            FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
+            FixturePointer(10, 10);
+        }
     }
 
     private static void PollResults(Observer observer)

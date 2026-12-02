@@ -98,7 +98,7 @@ internal sealed class Panel : Form
         ),
         new(
             "hide",
-            "4秒待つ → A右上の通常の× → Aが非表示になったらF8。閉鎖とは数えません。",
+            "4秒待つ → A右上の通常の× → Aが非表示になったらF8。閉じる操作として1件記録されます。",
             CloseBehavior.Hide
         ),
         new(
@@ -285,15 +285,30 @@ internal sealed class Panel : Form
         if (!value.TryGetProperty("evidence", out var evidence))
             return;
         string? kind = evidence.GetProperty("kind").GetString();
-        if (kind == "window-close")
+        string? origin = value.GetProperty("origin").GetString();
+        if (kind == "independent-results")
         {
-            if (value.GetProperty("origin").GetString() == "mouse")
-                mouse++;
-            else
-                key++;
+            foreach (var result in evidence.GetProperty("results").EnumerateArray())
+                CountResult(result.GetProperty("kind").GetString(), origin);
+            return;
         }
-        else if (kind == "window-switch")
-            switches++;
+        CountResult(kind, origin);
+    }
+
+    private void CountResult(string? kind, string? origin)
+    {
+        switch (kind)
+        {
+            case "window-close" or "close" when origin == "mouse":
+                mouse++;
+                break;
+            case "window-close" or "close" when origin == "key":
+                key++;
+                break;
+            case "window-switch" or "switch":
+                switches++;
+                break;
+        }
     }
 
     private bool CanArm() => ready && !active && countdown <= 0 && !done;

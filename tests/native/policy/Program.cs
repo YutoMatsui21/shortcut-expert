@@ -191,6 +191,7 @@ internal static partial class Program
                 independentResultSamples,
                 composerSamples,
                 independentDragSamples,
+                parallelCloseSamples,
                 independentInputSamples = IndependentSequenceTests()
                     .Concat(independentMouseSamples)
                     .ToArray(),
