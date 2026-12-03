@@ -86,7 +86,7 @@ internal sealed class WindowCloseDetector(
         {
             if (!IsMatchingCallback(notice))
                 return;
-            int age = SourceAge(notice.Time);
+            int age = SourceAge(notice.Time.Tick);
             if (age is < 0 or > ActivationDeadlineMs)
                 return;
             if (notice.Process == target.Process)
@@ -95,8 +95,7 @@ internal sealed class WindowCloseDetector(
                 foregroundAgeWithoutProcess = Math.Min(foregroundAgeWithoutProcess ?? age, age);
         }
 
-        private int SourceAge(WindowClosePolicy.Timestamp time) =>
-            unchecked((int)(time.Tick - press.Time.Tick));
+        private int SourceAge(uint tick) => unchecked((int)(tick - press.Time.Tick));
 
         private bool IsMatchingCallback(ActivationEvent notice) =>
             observing
@@ -142,7 +141,7 @@ internal sealed class WindowCloseDetector(
                 return;
             if (notice.Thread != target.Thread || !WithinCallbackDeadline(notice.Time.At))
                 return;
-            if (SourceAge(notice.Time) < hidden.EvidenceAge)
+            if (SourceAge(notice.Time.Tick) < hidden.EvidenceAge)
                 return;
             hiddenDestruction = notice.WindowExists
                 ? HiddenDestruction.Notified
@@ -151,12 +150,34 @@ internal sealed class WindowCloseDetector(
 
         internal void ObservePresence(WindowClosePolicy.Presence presence)
         {
+            if (presence.Replaced)
+            {
+                CancelActivation();
+                return;
+            }
             if (hiddenDestruction != HiddenDestruction.Notified)
                 return;
-            if (presence.Replaced)
-                hiddenDestruction = HiddenDestruction.None;
-            else if (!presence.Exists && WithinCallbackDeadline(presence.At))
+            if (!presence.Exists && WithinCallbackDeadline(presence.At))
                 hiddenDestruction = HiddenDestruction.Confirmed;
+        }
+
+        internal void ObserveClose(CloseCompletion? close)
+        {
+            if (close is { AwaitingDisappearance: true })
+                hiddenDestruction = HiddenDestruction.Notified;
+        }
+
+        internal void ObserveLifecycle(WindowClosePolicy.LifecycleEvent notice)
+        {
+            if (notice.Kind == EVENT_OBJECT_CREATE && SourceAge(notice.Tick) >= 0)
+                CancelActivation();
+        }
+
+        private void CancelActivation()
+        {
+            StopObserving();
+            foregroundAge = foregroundAgeWithoutProcess = null;
+            hiddenDestruction = HiddenDestruction.None;
         }
 
         internal void StopObserving() => observing = false;
@@ -409,13 +430,9 @@ internal sealed class WindowCloseDetector(
     {
         if (Find(notice.Window) is not { } transaction)
             return;
+        transaction.Activation?.ObserveLifecycle(notice);
         transaction.Policy.Lifecycle(notice);
-        Finish(
-            transaction,
-            null,
-            now(),
-            interrupted: notice.Kind == EVENT_OBJECT_CREATE && transaction.Policy.Target is null
-        );
+        Finish(transaction, null, now());
     }
 
     internal void Destroy(
@@ -451,6 +468,7 @@ internal sealed class WindowCloseDetector(
         var completed = tracked.DestroyPending
             ? tracked.ConfirmGone(presence)
             : tracked.Poll(presence);
+        transaction.Activation?.ObserveClose(completed);
         Finish(transaction, completed, presence.At);
         if (trackedClose && CloseWasCanceled(tracked, completed))
             diagnostic?.Invoke(CloseReason.PollCancel);

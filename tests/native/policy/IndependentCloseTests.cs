@@ -15,7 +15,18 @@ internal static partial class Program
 
     private static void HiddenCloseActivationScenarios()
     {
-        foreach (string mode in new[] { "destroyed", "deferred-destroy", "hidden-only", "reshown" })
+        foreach (
+            string mode in new[]
+            {
+                "destroy-pending-before-hide",
+                "destroyed",
+                "deferred-destroy",
+                "hidden-only",
+                "reshown",
+                "after-hide-no-pid",
+                "replaced-after-destroy",
+            }
+        )
             Check(
                 $"inactive close with late activation after confirmed hide {mode}",
                 () => new CloseReplayFixture(true, mode).ReplayHiddenBeforeActivation()
@@ -358,24 +369,53 @@ internal static partial class Program
             detector.Mouse(new(WM_LBUTTONUP, hit, new(150, at)));
             at = 210;
             detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 200, target.Thread));
+            if (mode == "destroy-pending-before-hide")
+                detector.Destroy(new(11, target.Thread, true, new(220, 230)));
+            at = 240;
             detector.Poll(11, new(true, true, at) { Visible = false });
             Equal(0, messages.Count);
+            ReplayDestructionAfterHide();
+            if (mode == "replaced-after-destroy")
+            {
+                detector.Poll(11, new(true, false, 740));
+                Equal(1, messages.Count);
+            }
+            ReplayForegroundAfterHide();
+            FinishHiddenActivationReplay();
+        }
 
-            bool destroyed = mode is "destroyed" or "deferred-destroy";
-            if (destroyed)
+        private void ReplayDestructionAfterHide()
+        {
+            if (
+                mode
+                is "destroyed"
+                    or "deferred-destroy"
+                    or "after-hide-no-pid"
+                    or "replaced-after-destroy"
+            )
                 detector.Destroy(new(11, target.Thread, mode == "deferred-destroy", new(220, 730)));
+        }
+
+        private void ReplayForegroundAfterHide()
+        {
             if (mode == "reshown")
                 detector.Lifecycle(new(EVENT_OBJECT_SHOW, 11, 230, target.Thread));
-            var activation =
-                mode == "reshown"
-                    ? new WindowCloseDetector.ActivationEvent(
-                        11,
-                        target.Thread,
-                        target.Process,
-                        new(235, 751)
-                    )
-                    : new WindowCloseDetector.ActivationEvent(11, target.Thread, 0, new(105, 751));
-            detector.ObserveActivation(activation);
+            uint foregroundTick = mode switch
+            {
+                "reshown" => 235u,
+                "after-hide-no-pid" => 210u,
+                _ => 105u,
+            };
+            uint process = mode == "reshown" ? target.Process : 0;
+            detector.ObserveActivation(new(11, target.Thread, process, new(foregroundTick, 751)));
+        }
+
+        private void FinishHiddenActivationReplay()
+        {
+            if (mode is "deferred-destroy" or "destroy-pending-before-hide")
+                Equal(0, messages.Count);
+            bool destroyed =
+                mode is "destroyed" or "deferred-destroy" or "destroy-pending-before-hide";
             if (destroyed)
                 detector.Poll(11, new(false, false, 760));
             at = 1620;

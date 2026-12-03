@@ -54,6 +54,7 @@ internal sealed class WindowClosePolicy
         internal bool Accessibility { get; init; }
         internal bool Hidden { get; init; }
         internal int EvidenceAge { get; init; }
+        internal bool AwaitingDisappearance { get; init; }
     }
 
     internal const int MouseReleaseDeadlineMs = 1000;
@@ -446,6 +447,7 @@ internal sealed class WindowClosePolicy
             Accessibility = accessibility,
             Hidden = hidden,
             EvidenceAge = evidenceAge,
+            AwaitingDisappearance = hidden && destroying && destroyAge >= evidenceAge,
         };
         Cancel();
         return completed;
