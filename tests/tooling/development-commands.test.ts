@@ -19,6 +19,46 @@ import {
   smokeFailureSummary,
 } from "../../scripts/test/smoke-result.mjs";
 
+test("workspace Git command adds only its checkout and forwards arguments and status", () => {
+  const child = `
+    console.log(JSON.stringify({
+      count: process.env.GIT_CONFIG_COUNT,
+      existing: [process.env.GIT_CONFIG_KEY_0, process.env.GIT_CONFIG_VALUE_0],
+      workspace: [process.env.GIT_CONFIG_KEY_1, process.env.GIT_CONFIG_VALUE_1],
+      args: process.argv.slice(1),
+    }));
+    process.exitCode = 7;
+  `;
+  const result = spawnSync(
+    process.execPath,
+    [
+      resolve("scripts/dev/with-workspace-git.mjs"),
+      process.execPath,
+      "-e",
+      child,
+      "--",
+      "a & b",
+    ],
+    {
+      env: {
+        ...process.env,
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.quotepath",
+        GIT_CONFIG_VALUE_0: "false",
+      },
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  assert.equal(result.status, 7, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    count: "2",
+    existing: ["core.quotepath", "false"],
+    workspace: ["safe.directory", resolve(".").replaceAll("\\", "/")],
+    args: ["a & b"],
+  });
+});
+
 test("builder cache runs downloaded CommonJS icon tools inside an ESM workspace", (t) => {
   mkdirSync(".tools/tests", { recursive: true });
   const root = mkdtempSync(resolve(".tools/tests/builder-module-"));
