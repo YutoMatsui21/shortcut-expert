@@ -1,0 +1,229 @@
+import { randomInt, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { developmentEnvironment } from "../dev/dev-environment.mjs";
+import {
+  DesktopDriver,
+  ValidationFailure,
+  driverFailure,
+  until,
+} from "./windows-e2e-driver.mjs";
+import {
+  cases,
+  compareTrial,
+  persistedCountsMatch,
+} from "./windows-e2e-result.mjs";
+
+function productControl(data, driver, signal) {
+  let sequence = 0;
+  const status = () =>
+    until(
+      async () => {
+        driver.ensureRunning();
+        try {
+          const current = JSON.parse(
+            await readFile(join(data, `status-${sequence}.json`), "utf8"),
+          );
+          return current.sequence === sequence && current;
+        } catch (error) {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        }
+      },
+      "app-status-timeout",
+      signal,
+    );
+
+  async function send(action, payload, expected, progress) {
+    sequence++;
+    const file = join(data, "automation.tmp");
+    await writeFile(file, JSON.stringify({ sequence, action, ...payload }));
+    await rename(file, join(data, `control-${sequence}.json`));
+    const current = await status();
+    requireProductStatus(current, expected, progress);
+    return current.results.at(-1);
+  }
+
+  return { status, send };
+}
+
+function requireProductStatus(
+  { state, error, errorReason, results },
+  expected,
+  progress,
+) {
+  if (!error && state === expected) return;
+  if (progress)
+    progress.product = {
+      state,
+      error,
+      errorReason,
+      trialCount: results.length,
+    };
+  throw new ValidationFailure("app-control-rejected");
+}
+
+async function prepareTarget(driver, action, signal) {
+  await driver.expect("target-created", action);
+  await until(
+    async () => {
+      const reply = await driver.ask("prepare");
+      if (reply.state === "target-not-foreground") return false;
+      if (reply.state !== "target-ready") throw driverFailure(reply.state);
+      return true;
+    },
+    "target-focus-timeout",
+    signal,
+    2000,
+  );
+}
+
+const confirmation = {
+  result: "not-observed",
+  notification: "not-seen",
+  equivalence: "not-tested",
+};
+
+async function captureTrial({ driver, control, signal }, action, progress) {
+  progress.stage = "prepare";
+  await prepareTarget(driver, action, signal);
+  progress.stage = "arm";
+  await control.send(
+    "arm",
+    {
+      plan: {
+        caseId: cases[action].caseId,
+        application: "standard",
+        state: "learning",
+        secondaryState: "learning",
+        paused: false,
+        stopped: false,
+        slot: 1,
+      },
+    },
+    "ARMED",
+  );
+  // The close policy resamples neutral key state on its 50ms timer.
+  await delay(250, undefined, { signal });
+  if (action !== "close") {
+    progress.stage = "position";
+    await driver.expect("cursor-positioned", "position");
+  }
+  progress.stage = "input";
+  await driver.expect("injected", "act");
+  // The close policy accepts up to 15s for the result and 1s for event delivery.
+  progress.stage = "observe";
+  await delay(action === "close" ? 16_100 : 1750, undefined, { signal });
+  const os = await driver.expect("measured", "measure");
+  progress.os = os;
+  progress.stage = "finish";
+  const product = await control.send(
+    "finish",
+    { confirmation },
+    "IDLE",
+    progress,
+  );
+  if (!product) throw new ValidationFailure("app-result-missing");
+  return { action, os, product };
+}
+
+export function readPersistedCounts(data) {
+  const db = new DatabaseSync(join(data, "records-v1", "records.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    return db
+      .prepare(
+        "SELECT operation, SUM(mouse) AS mouse, SUM(key) AS key FROM counts GROUP BY operation ORDER BY operation",
+      )
+      .all();
+  } finally {
+    db.close();
+  }
+}
+
+function isolatedEnvironment(data) {
+  const env = {
+    ...developmentEnvironment(),
+    COACH_TEST_DATA_DIR: data,
+    COACH_E2E_DESKTOP: "ShortcutExpertE2E-" + randomUUID().replaceAll("-", ""),
+    COACH_E2E_INPUT_TAG: randomInt(1, 0x80000000).toString(16),
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.ELECTRON_RENDERER_URL;
+  return env;
+}
+
+async function stopProduct({ control, driver, signal }) {
+  await control.send("end", {}, "CLOSED");
+  await until(
+    async () => {
+      const state = await driver.ask("app-state");
+      if (state.state === "app-running") return false;
+      if (state.state !== "app-exit" || state.data !== 0)
+        throw new ValidationFailure("app-shutdown-failed");
+      return true;
+    },
+    "app-exit-timeout",
+    signal,
+  );
+  await driver.expect("app-exit", "quit");
+}
+
+async function executeTrials(session, report, normalBuild) {
+  report.inProgress = { stage: "startup" };
+  await session.driver.expect("awaiting-activation");
+  await session.driver.expect("started", "activate");
+  const ready = await session.control.status();
+  requireProductStatus(ready, "IDLE", report.inProgress);
+  const actions = normalBuild
+    ? ["close", "maximize"]
+    : ["close", "maximize", "right", "double"];
+  for (const action of actions) {
+    report.inProgress = { action };
+    const trial = await captureTrial(session, action, report.inProgress);
+    const reason = compareTrial(action, trial.os, trial.product, normalBuild);
+    report.trials.push({ ...trial, passed: reason === null, reason });
+  }
+  delete report.inProgress;
+  await stopProduct(session);
+}
+
+export async function runBuild(
+  { driverPath, app, signal },
+  { normalBuild, data, report },
+) {
+  await mkdir(data);
+  signal.throwIfAborted();
+  const driver = new DesktopDriver(
+    driverPath,
+    app,
+    isolatedEnvironment(data),
+    signal,
+  );
+  const control = productControl(data, driver, signal);
+  let failure;
+  try {
+    await executeTrials({ driver, control, signal }, report, normalBuild);
+  } catch (error) {
+    failure = error;
+  } finally {
+    report.cleanup = await driver.close();
+  }
+  if (report.cleanup.reason) throw new ValidationFailure(report.cleanup.reason);
+  if (failure) throw failure;
+  return verifyBuild(data, report, normalBuild);
+}
+
+function verifyBuild(data, report, normalBuild) {
+  if (report.cleanup.code !== 0 || !report.cleanup.restored)
+    throw new ValidationFailure("desktop-cleanup-unconfirmed");
+  report.persistedCounts = readPersistedCounts(data);
+  const failed = report.trials.find((trial) => !trial.passed);
+  if (failed) return failed.reason;
+  if (!persistedCountsMatch(report.persistedCounts, normalBuild))
+    return "sqlite-counts-mismatch";
+  return null;
+}

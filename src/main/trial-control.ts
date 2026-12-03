@@ -8,9 +8,9 @@ import type {
 } from "../shared/coach.ts";
 import type { WindowDiagnosticCounts } from "../shared/window-diagnostics.ts";
 
-async function readControlFile(directory: string) {
+async function readControlFile(directory: string, filename: string) {
   try {
-    return await readFile(join(directory, "control.json"), "utf8");
+    return await readFile(join(directory, filename), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -46,7 +46,7 @@ export function runTrialControl(
   quit: () => Promise<void>,
   name: string,
   create: (start: Start) => ManualTrials,
-  countdown = false,
+  { countdown = false, numberedStatus = false } = {},
 ) {
   let sequence = 0,
     busy = false,
@@ -66,29 +66,39 @@ export function runTrialControl(
   let deadline: NodeJS.Timeout | undefined;
   let trialRetry: NodeJS.Timeout | undefined,
     shutdownRetry: NodeJS.Timeout | undefined;
-  const status = async (error = false) => {
+  const status = async (error?: unknown) => {
+    const filename = numberedStatus ? `status-${sequence}.json` : "status.json";
     const text = JSON.stringify({
       sequence,
       state: trials.armed ? "ARMED" : expired ? "CLOSED" : "IDLE",
-      error,
+      error: error !== undefined,
+      ...(numberedStatus && error !== undefined
+        ? { errorReason: controlErrorReason(error) }
+        : {}),
       results: trials.results,
       visibleNotification:
         "unverified; API requests are not visible OS delivery",
     });
     await writeFile(join(directory, "status.tmp"), text);
-    await rename(join(directory, "status.tmp"), join(directory, "status.json"));
+    await rename(join(directory, "status.tmp"), join(directory, filename));
   };
-  const finish = async (completed: boolean, confirmation?: unknown) => {
+  const settle = async (completed: boolean, confirmation?: unknown) => {
     clearTimeout(deadline);
     clearTimeout(trialRetry);
     await trials.finish(completed, confirmation);
+  };
+  const finish = async (completed: boolean, confirmation?: unknown) => {
+    await settle(completed, confirmation);
     await status();
   };
   const timer = setInterval(async () => {
     if (busy || expired) return;
     busy = true;
     try {
-      const raw = await readControlFile(directory);
+      const filename = numberedStatus
+        ? `control-${sequence + 1}.json`
+        : "control.json";
+      const raw = await readControlFile(directory, filename);
       if (raw === undefined) return;
       if (raw.length > 2048) throw new Error("invalid-control");
       const request = JSON.parse(raw);
@@ -99,10 +109,10 @@ export function runTrialControl(
         return;
       sequence = request.sequence;
       await dispatch(request);
-    } catch {
+    } catch (error) {
       await deps.stop();
       await trials.finish(false);
-      await status(true);
+      await status(error ?? "unknown");
     } finally {
       busy = false;
     }
@@ -121,7 +131,8 @@ export function runTrialControl(
         await finish(request.action === "finish", request.confirmation);
         return;
       case "end":
-        await finish(false);
+        if (numberedStatus) await settle(false);
+        else await finish(false);
         expired = true;
         await status();
         await quit();
@@ -155,7 +166,8 @@ export function runTrialControl(
     }
     busy = true;
     try {
-      await finish(false);
+      if (numberedStatus) await settle(false);
+      else await finish(false);
       if (end) await quit();
     } finally {
       busy = false;
@@ -192,4 +204,13 @@ export function runTrialControl(
       clearTimeout(sessionDeadline);
     },
   };
+}
+
+function controlErrorReason(error: unknown): string {
+  if (!(error instanceof Error)) return "control-error";
+  const code = "code" in error ? error.code : undefined;
+  return (
+    ["EBUSY", "EPERM", "EACCES", "EEXIST"].find((value) => value === code) ??
+    "control-error"
+  );
 }

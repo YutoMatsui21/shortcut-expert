@@ -9,5 +9,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
+    <DefineConstants Condition="'$(WindowsE2E)' == 'true'"
+      >$(DefineConstants);WINDOWS_E2E</DefineConstants>
   </PropertyGroup>
 </Project>
