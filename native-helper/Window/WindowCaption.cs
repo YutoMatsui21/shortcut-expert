@@ -49,7 +49,9 @@ internal static class WindowCaption
         bool sameThread
     ) => hit == HTCLOSE && sameRoot && sameProcess && sameThread;
 
-    internal static int QueryRootHit(nint window, Point point)
+    internal static int QueryRootHit(nint window, Point point) => ReadRootHit(window, point) ?? -1;
+
+    internal static int? ReadRootHit(nint window, Point point)
     {
         long packed = (uint)((point.Y & 0xffff) << 16) | (uint)(point.X & 0xffff);
         return
@@ -63,7 +65,7 @@ internal static class WindowCaption
                 out nuint hit
             ) != 0
             ? unchecked((int)hit)
-            : -1;
+            : null;
     }
 
     internal static bool Read(nint window, out TitleInfo info)
@@ -152,6 +154,9 @@ internal static class WindowCaption
 
         internal string? Source =>
             SnapGeometry.Source(info.Bounds[2], info.Bounds[3], info.Bounds[5], window);
+
+        internal Rect Window => window;
+        internal Point Point => point;
 
         internal bool ContainsButton(CaptionButton button) =>
             SnapGeometry.Contains(info.Bounds[(int)button], point);

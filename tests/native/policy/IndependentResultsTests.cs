@@ -231,7 +231,7 @@ internal static class IndependentResultsTests
         {
             foreach (var route in Enum.GetValues<IndependentCloseRoute>())
                 Add(
-                    route == IndependentCloseRoute.CloseButton ? "mouse" : "key",
+                    route == IndependentCloseRoute.AltF4 ? "key" : "mouse",
                     new IndependentCloseProof(route, true, 1000, null)
                 );
         }

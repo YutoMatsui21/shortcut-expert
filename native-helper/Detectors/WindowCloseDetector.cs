@@ -1,26 +1,233 @@
-// Operation-local pending/deadline policy. No Switch/Tracker/Taskbar state is consulted.
+using static NativeMethods;
+using CloseCompletion = WindowClosePolicy.CloseCompletion;
+using Point = NativeMethods.Point;
+
+// W11 keeps physical press validation separate from target lifecycles after release.
 internal sealed class WindowCloseDetector(
     DetectionSession session,
-    GestureManager gestures,
     CandidateSink sink,
     Func<long> now,
     Func<string>? date = null,
     Action<CloseReason>? diagnostic = null
 )
 {
+    private sealed record Transaction(
+        CloseWindow Target,
+        WindowClosePolicy Policy,
+        CloseGesture Gesture,
+        ClickActivation? Activation
+    )
+    {
+        internal GestureManager Gestures => Gesture.Owner;
+        internal GestureManager.Input Input => Gesture.Input;
+        internal CloseCompletion? Close { get; set; }
+
+        internal void Cancel()
+        {
+            Policy.Cancel();
+            Gestures.Cancel(Input.Gesture);
+        }
+    }
+
+    private sealed record CloseGesture(
+        GestureManager Owner,
+        GestureManager.Input Input,
+        Func<bool> Lease
+    );
+
+    internal readonly record struct ActivationEvent(
+        nint Window,
+        uint Thread,
+        uint Process,
+        WindowClosePolicy.Timestamp Time
+    );
+
+    // W01 uses the same proof as a direct click, with the foreground event retained
+    // if the clicked window subsequently disappears.
+    private sealed class ClickActivation(CloseWindow target, WindowClosePolicy.MouseInput press)
+    {
+        private enum HiddenDestruction
+        {
+            None,
+            Notified,
+            Confirmed,
+        }
+
+        private const int ActivationDeadlineMs = 500;
+        private bool dragged;
+        private bool observing = true;
+        private int? foregroundAge;
+        private int? foregroundAgeWithoutProcess;
+        private HiddenDestruction hiddenDestruction;
+        internal long? ReleasedAt { get; private set; }
+
+        private bool OutsidePress(Point point) => press.DragThreshold.Exceeded(press.Point, point);
+
+        internal void Moved(Point point) => dragged |= OutsidePress(point);
+
+        internal void Release(WindowClosePolicy.MouseInput input)
+        {
+            if (
+                input.Message != WM_LBUTTONUP
+                || !InTime(input.Time.At, WindowClosePolicy.MouseReleaseDeadlineMs)
+            )
+                return;
+            if (!CleanRelease(input))
+                return;
+            if (input.Hit.Window == target)
+                ReleasedAt = input.Time.At;
+        }
+
+        private bool CleanRelease(WindowClosePolicy.MouseInput input) =>
+            !dragged && !OutsidePress(input.Point) && !input.Injected && !input.Modifiers;
+
+        internal void Foreground(ActivationEvent notice)
+        {
+            if (!IsMatchingCallback(notice))
+                return;
+            int age = SourceAge(notice.Time.Tick);
+            if (age is < 0 or > ActivationDeadlineMs)
+                return;
+            if (notice.Process == target.Process)
+                foregroundAge = Math.Min(foregroundAge ?? age, age);
+            else if (notice.Process == 0)
+                foregroundAgeWithoutProcess = Math.Min(foregroundAgeWithoutProcess ?? age, age);
+        }
+
+        private int SourceAge(uint tick) => unchecked((int)(tick - press.Time.Tick));
+
+        private bool IsMatchingCallback(ActivationEvent notice) =>
+            observing
+            && !dragged
+            && notice.Thread == target.Thread
+            && WithinCallbackDeadline(notice.Time.At);
+
+        private bool InTime(long at, int deadline) =>
+            at - press.Time.At >= 0 && at - press.Time.At <= deadline;
+
+        private bool WithinCallbackDeadline(long at) =>
+            InTime(at, WindowSwitchPolicy.MouseDeadlineMs);
+
+        internal bool AwaitingForeground(CloseCompletion? close, long at) =>
+            observing
+            && ReleasedAt.HasValue
+            && ConfirmedAge(close) is null
+            && WithinCallbackDeadline(at);
+
+        private int? ConfirmedAge(CloseCompletion? close)
+        {
+            // The PID can be unavailable if dispatch lags behind destruction.
+            // Reuse the verified destruction of the same HWND/thread as identity evidence.
+            if (PrecedesClose(foregroundAge, close))
+                return foregroundAge;
+            return DestructionVerified(close) && PrecedesClose(foregroundAgeWithoutProcess, close)
+                ? foregroundAgeWithoutProcess
+                : null;
+        }
+
+        private static bool PrecedesClose(int? age, CloseCompletion? close) =>
+            age.HasValue && (close is null || age <= close.EvidenceAge);
+
+        private bool DestructionVerified(CloseCompletion? close) =>
+            close is { Hidden: false } || hiddenDestruction == HiddenDestruction.Confirmed;
+
+        internal void ObserveDestroyAfterHide(
+            WindowClosePolicy.DestroyEvent notice,
+            CloseCompletion hidden
+        )
+        {
+            if (hiddenDestruction == HiddenDestruction.Confirmed)
+                return;
+            if (notice.Thread != target.Thread || !WithinCallbackDeadline(notice.Time.At))
+                return;
+            if (SourceAge(notice.Time.Tick) < hidden.EvidenceAge)
+                return;
+            hiddenDestruction = notice.WindowExists
+                ? HiddenDestruction.Notified
+                : HiddenDestruction.Confirmed;
+        }
+
+        internal void ObservePresence(WindowClosePolicy.Presence presence)
+        {
+            if (presence.Replaced)
+            {
+                CancelActivation();
+                return;
+            }
+            if (hiddenDestruction != HiddenDestruction.Notified)
+                return;
+            if (!presence.Exists && WithinCallbackDeadline(presence.At))
+                hiddenDestruction = HiddenDestruction.Confirmed;
+        }
+
+        internal void ObserveClose(CloseCompletion? close)
+        {
+            if (close is { AwaitingDisappearance: true })
+                hiddenDestruction = HiddenDestruction.Notified;
+        }
+
+        internal void ObserveLifecycle(WindowClosePolicy.LifecycleEvent notice)
+        {
+            if (notice.Kind == EVENT_OBJECT_CREATE && SourceAge(notice.Tick) >= 0)
+                CancelActivation();
+        }
+
+        private void CancelActivation()
+        {
+            StopObserving();
+            foregroundAge = foregroundAgeWithoutProcess = null;
+            hiddenDestruction = HiddenDestruction.None;
+        }
+
+        internal void StopObserving() => observing = false;
+
+        internal IndependentSwitchProof? Proof(CloseCompletion? close) =>
+            ReleasedAt is { } released && ConfirmedAge(close) is { } age
+                ? new(
+                    IndependentSwitchRoute.DirectClick,
+                    true,
+                    true,
+                    true,
+                    Math.Max(released - press.Time.At, age),
+                    0,
+                    target.Monitor
+                )
+                : null;
+    }
+
+    private readonly Dictionary<nint, Transaction> waiting = new();
     private WindowClosePolicy policy = new();
-    private GestureManager.Input? input;
-    private ResultComposer.Pending? pending;
+    private Transaction? active,
+        recentReleased;
     private int generation;
     internal CloseWindow? Target => policy.Target;
     internal bool Ready => policy.Ready;
-    internal bool DestroyPending => policy.DestroyPending;
+    internal bool HasWaiting => waiting.Count != 0;
+
+    internal bool IsWaitingFor(nint window) => waiting.ContainsKey(window);
+
+    internal bool OwnsMousePress(uint tick) => policy.OwnsMousePress(tick);
+
+    internal bool HasAccessiblePress(CloseWindow window) => policy.HasAccessiblePress(window);
+
+    internal bool TracksActivation(nint window) => Find(window)?.Activation is not null;
+
+    internal bool IsCloseInput(long at) =>
+        active?.Gestures.IsCloseInput(at) == true
+        || recentReleased?.Gestures.IsCloseInput(at) == true;
+
+    internal IEnumerable<CloseWindow> Targets()
+    {
+        if (Target is { } target)
+            yield return target;
+        foreach (var transaction in waiting.Values.ToArray())
+            yield return transaction.Target;
+    }
 
     internal void Start(int epoch)
     {
         Stop();
         generation = epoch;
-        gestures.Reset(epoch);
     }
 
     internal void Stop()
@@ -28,17 +235,46 @@ internal sealed class WindowCloseDetector(
         Cancel();
         generation = 0;
         policy = new();
-        gestures.Reset(0);
     }
 
     internal void Cancel()
     {
+        CancelPress();
+        foreach (var transaction in waiting.Values)
+            transaction.Cancel();
+        waiting.Clear();
+        recentReleased = null;
+    }
+
+    internal void CancelPress()
+    {
         policy.Cancel();
-        pending?.Cancel();
-        gestures.Cancel(input?.Gesture);
-        pending = null;
-        input = null;
-        gestures.Reset(generation);
+        CancelActive();
+    }
+
+    private void CancelActive()
+    {
+        active?.Cancel();
+        active = null;
+    }
+
+    // Zero denotes an input whose recipient cannot be established.
+    internal void Interrupt(nint window)
+    {
+        if (window != 0)
+        {
+            if (waiting.GetValueOrDefault(window) is { } transaction)
+                Interrupt(transaction);
+            return;
+        }
+        foreach (var transaction in waiting.Values.ToArray())
+            Interrupt(transaction);
+    }
+
+    private void Interrupt(Transaction transaction)
+    {
+        transaction.Policy.Cancel();
+        Finish(transaction, null, now(), interrupted: true);
     }
 
     internal void Neutral(bool neutral)
@@ -47,173 +283,268 @@ internal sealed class WindowCloseDetector(
             policy.Neutral();
     }
 
-    internal void Mouse(WindowClosePolicy.MouseInput observed)
+    internal void PointerMoved(Point point) => active?.Activation?.Moved(point);
+
+    internal bool Mouse(WindowClosePolicy.MouseInput observed)
     {
-        if (generation == 0)
-            return;
-        if (input is null && observed.Message != 0x200)
-            gestures.Reset(generation);
+        if (generation == 0 || observed.IsPhysicalMove)
+            return false;
+        EndPreviousActivation(observed.Time.At);
+        var current = active;
+        current?.Activation?.Release(observed);
         policy.Mouse(observed);
-        Synchronize(CloseInputSource.Mouse, observed.Time);
+        if (current is null)
+        {
+            BeginMouse(observed);
+            return false;
+        }
+        return UpdateMouse(current, observed.Time.At);
     }
 
-    internal void Key(WindowClosePolicy.KeyInput observed)
-    {
-        if (generation == 0)
-            return;
-        if (input is null && observed.Down)
-            gestures.Reset(generation);
-        policy.Key(observed);
-        Synchronize(CloseInputSource.Key, observed.Time);
-    }
-
-    private enum CloseInputSource
-    {
-        Mouse,
-        Key,
-    }
-
-    private void Synchronize(CloseInputSource source, WindowClosePolicy.Timestamp time)
+    private void BeginMouse(WindowClosePolicy.MouseInput observed)
     {
         if (policy.Target is not { } target)
-        {
-            RetireCancelledInput();
             return;
-        }
-        if (input is null)
-            Begin(target, source, time);
-        else
-            ObserveRelease();
+        var activation =
+            observed.SwitchEligible && !observed.Hit.Foreground
+                ? new ClickActivation(target, observed)
+                : null;
+        active = Begin(target, "mouse", observed.Time.At, activation);
     }
 
-    private void RetireCancelledInput()
+    private bool UpdateMouse(Transaction current, long at)
     {
-        if (input is not null)
-            Cancel();
+        var closeRelease = policy.ReleasedAt;
+        if ((closeRelease ?? current.Activation?.ReleasedAt) is { } released)
+            WaitForResult(current, released);
+        Finish(current, null, at);
+        return closeRelease.HasValue;
     }
 
-    private void ObserveRelease()
+    private void WaitForResult(Transaction transaction, long released)
     {
-        if (input is { } current && policy.ReleasedAt is { } released)
-            gestures.AwaitResult(current.Gesture, released);
+        Interrupt(transaction.Target.Handle);
+        transaction.Gestures.AwaitResult(transaction.Input.Gesture, released);
+        waiting.Add(transaction.Target.Handle, transaction);
+        recentReleased = transaction;
+        active = null;
+        policy = policy.ContinueInput();
     }
 
-    private void Begin(
+    internal bool Key(WindowClosePolicy.KeyInput observed, Func<nint>? recipient = null)
+    {
+        if (generation == 0 || policy.Key(observed))
+            return false;
+        if (observed.Down || observed.Injected)
+            EndPreviousActivation(observed.Time.At);
+        if (QueueKeyClose())
+            return true;
+        InterruptCompetingKey(observed, recipient);
+        if (policy.Target is null)
+            CancelActive();
+        return false;
+    }
+
+    private void InterruptCompetingKey(WindowClosePolicy.KeyInput input, Func<nint>? recipient)
+    {
+        if (!HasWaiting)
+            return;
+        if (input.Injected)
+            Interrupt(0);
+        else if (input.Down)
+            Interrupt(recipient?.Invoke() ?? 0);
+    }
+
+    private bool QueueKeyClose()
+    {
+        if (policy.ReleasedAt is not { } started || policy.Target is not { } target)
+            return false;
+        WaitForResult(Begin(target, "key", started), started);
+        return true;
+    }
+
+    private void EndPreviousActivation(long at)
+    {
+        var previous = recentReleased;
+        recentReleased = null;
+        if (
+            previous?.Activation is not { } activation
+            || !ReferenceEquals(Find(previous.Target.Handle), previous)
+        )
+            return;
+        activation.StopObserving();
+        Finish(previous, null, at);
+    }
+
+    private Transaction Begin(
         CloseWindow target,
-        CloseInputSource source,
-        WindowClosePolicy.Timestamp time
+        string origin,
+        long at,
+        ClickActivation? activation = null
     )
     {
-        var (origin, route) =
-            source == CloseInputSource.Mouse ? ("mouse", "close-button") : ("key", "alt-f4");
-        long at = time.At;
-        // Close needs identity only: no live post-destruction state is fabricated or serialized.
+        var owner = new GestureManager();
+        owner.Reset(generation);
         var identity = new WindowState(target.Process, "", 0, null, target.Monitor);
-        input = gestures.Begin(
+        var input = owner.Begin(
             new(target.Handle, new(at, identity)),
             new(false, false, true),
-            new(origin, route, session.Allocator(generation)())
-        );
-        if (policy.ReleasedAt is { } accepted)
-            gestures.AwaitResult(input.Gesture, accepted);
-        var composer = new ResultComposer(session, gestures, sink, now);
-        pending = composer.Begin(
             new(
-                input,
-                "",
-                at + 1000,
-                () => true,
-                date ?? (() => DateTime.Now.ToString("yyyy-MM-dd"))
-            ),
-            new[] { new ResultComposer.Subscription("close", at + 1000) }
+                origin,
+                origin == "mouse" ? "close-button" : "alt-f4",
+                session.Allocator(generation)()
+            )
         );
+        return new(target, policy, new(owner, input, session.Lease(generation)), activation);
     }
 
-    internal void Foreground(nint window, bool ownedDialog, bool enabled)
+    internal void ObserveActivation(ActivationEvent notice)
     {
-        policy.Foreground(window, ownedDialog, enabled);
-        if (policy.Target is null && input is not null)
-            Cancel();
+        if (Find(notice.Window) is not { Activation: { } activation } transaction)
+            return;
+        activation.Foreground(notice);
+        Finish(transaction, null, notice.Time.At);
     }
 
-    internal void Lifecycle(uint kind, nint window, uint tick)
+    internal void Foreground(nint target, WindowClosePolicy.ForegroundChange change)
     {
-        policy.Lifecycle(kind, window, tick);
-        if (policy.Target is null && input is not null)
-            Cancel();
+        if (Find(target) is not { } transaction)
+            return;
+        transaction.Policy.Foreground(change);
+        Finish(transaction, null, now());
+    }
+
+    internal bool Tracks(nint window) => Find(window) is not null;
+
+    internal CloseWindow? TargetFor(nint window) => Find(window)?.Policy.Target;
+
+    private Transaction? Find(nint window) =>
+        active?.Target.Handle == window ? active : waiting.GetValueOrDefault(window);
+
+    internal void Lifecycle(WindowClosePolicy.LifecycleEvent notice)
+    {
+        if (Find(notice.Window) is not { } transaction)
+            return;
+        transaction.Activation?.ObserveLifecycle(notice);
+        transaction.Policy.Lifecycle(notice);
+        Finish(transaction, null, now());
     }
 
     internal void Destroy(
         WindowClosePolicy.DestroyEvent observed,
         Action<CloseReason>? diagnostic = null
-    ) => Complete(policy.Destroy(observed, diagnostic), observed.Time.At);
-
-    internal void Poll(WindowClosePolicy.Presence presence)
+    )
     {
-        if (policy.DestroyPending)
-            ConfirmDisappearance(presence);
-        else
-            CheckIdentityAndDeadline(presence);
+        if (Find(observed.Window) is not { } transaction)
+            return;
+        if (transaction.Close is { Hidden: true } hidden)
+        {
+            transaction.Activation?.ObserveDestroyAfterHide(observed, hidden);
+            Finish(transaction, null, observed.Time.At);
+            return;
+        }
+        var completed = transaction.Policy.Destroy(observed, diagnostic);
+        Finish(transaction, completed, observed.Time.At);
     }
 
-    private void ConfirmDisappearance(WindowClosePolicy.Presence presence)
+    internal void Poll(nint window, WindowClosePolicy.Presence presence)
     {
-        var before = input;
-        var completed = policy.ConfirmGone(presence);
-        Complete(completed, presence.At);
-        if (completed is null && PreviousInputLost(before))
+        if (Find(window) is not { } transaction)
+            return;
+        transaction.Activation?.ObservePresence(presence);
+        var tracked = transaction.Policy;
+        bool trackedClose = tracked.Target is not null;
+        var completed = tracked.Poll(presence);
+        transaction.Activation?.ObserveClose(completed);
+        Finish(transaction, completed, presence.At);
+        if (trackedClose && CloseWasCanceled(tracked, completed))
             diagnostic?.Invoke(CloseReason.PollCancel);
     }
 
-    private bool PreviousInputLost(GestureManager.Input? previous) =>
-        previous is not null && policy.Target is null;
+    private static bool CloseWasCanceled(WindowClosePolicy tracked, CloseCompletion? completed) =>
+        tracked.Target is null && completed is null;
 
-    private void CheckIdentityAndDeadline(WindowClosePolicy.Presence presence)
+    private void Finish(
+        Transaction transaction,
+        CloseCompletion? close,
+        long at,
+        bool interrupted = false
+    )
     {
-        policy.Poll(presence);
-        if (policy.Target is not null || input is null)
+        transaction.Close ??= close;
+        if (transaction.Policy.Target is not null)
             return;
-        diagnostic?.Invoke(CloseReason.PollCancel);
-        Cancel();
-    }
-
-    private void RetireIfTargetGone()
-    {
-        if (policy.Target is null)
-            RetireCancelledInput();
-    }
-
-    private void Complete(CloseCompletion? completed, long at)
-    {
-        if (completed is null)
+        if (
+            !interrupted
+            && transaction.Activation?.AwaitingForeground(transaction.Close, at) == true
+        )
+            return;
+        Remove(transaction);
+        var switched = transaction.Activation?.Proof(transaction.Close);
+        if (transaction.Close is null && switched is null)
         {
-            RetireIfTargetGone();
+            transaction.Cancel();
             return;
         }
-        if (input is null || pending is null)
-            return;
-        // The retained policy proves mouse release or the Alt+F4 chord, and DESTROY + gone.
-        if (!gestures.Complete(input.Gesture, new(input.Window, new(at, input.Before))))
+        Publish(transaction, switched, at);
+    }
+
+    private void Publish(Transaction transaction, IndependentSwitchProof? switched, long at)
+    {
+        var input = transaction.Input;
+        var gesture = input.Gesture;
+        if (
+            !transaction.Gesture.Lease()
+            || !transaction.Gestures.Complete(gesture, new(input.Window, new(at, input.Before)))
+        )
         {
-            Cancel();
+            transaction.Cancel();
             return;
         }
-        bool confirmed = pending.Confirm(
-            "close",
-            new(generation, input.Window, input.Before.Process, input.Gesture.Source),
-            input.Gesture,
-            new IndependentCloseProof(
-                completed.Origin == "mouse"
-                    ? IndependentCloseRoute.CloseButton
-                    : IndependentCloseRoute.AltF4,
-                true,
-                completed.Age,
-                completed.Monitor
-            )
+        var pending = new ResultComposer(session, transaction.Gestures, sink, () => at).Begin(
+            new(input, date?.Invoke() ?? DateTime.Now.ToString("yyyy-MM-dd"), at, () => true),
+            new ResultComposer.Subscription[] { new("switch", at), new("close", at) }
         );
-        if (pending.Seal() && confirmed)
+        var identity = new DetectionRouter.CompletionIdentity(
+            generation,
+            input.Window,
+            input.Before.Process,
+            gesture.Source
+        );
+        if (switched is not null)
+            pending.Confirm("switch", identity, gesture, switched);
+        else
+            pending.Reject("switch", identity, gesture);
+        bool closed = false;
+        if (transaction.Close is { } close)
+            closed = pending.Confirm("close", identity, gesture, CloseProof(close));
+        else
+            pending.Reject("close", identity, gesture);
+        if (pending.Seal() && closed)
             diagnostic?.Invoke(CloseReason.Completed);
-        pending = null;
-        input = null;
+    }
+
+    private static IndependentCloseProof CloseProof(CloseCompletion completed) =>
+        new(
+            (completed.Origin, completed.Accessibility) switch
+            {
+                ("mouse", true) => IndependentCloseRoute.AccessibilityCloseButton,
+                ("mouse", false) => IndependentCloseRoute.CloseButton,
+                _ => IndependentCloseRoute.AltF4,
+            },
+            !completed.Hidden,
+            completed.Age,
+            completed.Monitor
+        )
+        {
+            hidden = completed.Hidden,
+        };
+
+    private void Remove(Transaction transaction)
+    {
+        if (ReferenceEquals(transaction, active))
+            active = null;
+        else
+            waiting.Remove(transaction.Target.Handle);
     }
 }

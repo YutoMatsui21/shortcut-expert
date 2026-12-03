@@ -71,8 +71,8 @@ function placementProof(value: ObjectValue, origin: Origin): boolean {
 }
 function closeProof(value: ObjectValue): boolean {
   return (
-    value.destroyed === true &&
-    integer(value.inputAgeMs, 1000) &&
+    (value.hidden === true || value.destroyed === true) &&
+    integer(value.inputAgeMs, 15000) &&
     nullableBounds(value.monitor)
   );
 }
@@ -87,7 +87,7 @@ function taskbarProof(value: ObjectValue): boolean {
 }
 type OperationProofKind = Exclude<IndependentProof["kind"], "state">;
 type OperationProofSchema = {
-  fields: string;
+  fields: string | ((value: ObjectValue) => string);
   mouseRoutes: string;
   keyRoutes: string;
   verify(value: ObjectValue, origin: Origin): boolean;
@@ -115,8 +115,11 @@ const operationProofs = {
     verify: placementProof,
   },
   close: {
-    fields: "kind route destroyed inputAgeMs monitor",
-    mouseRoutes: "close-button",
+    fields: (value: ObjectValue) =>
+      Object.hasOwn(value, "hidden")
+        ? "kind route hidden inputAgeMs monitor"
+        : "kind route destroyed inputAgeMs monitor",
+    mouseRoutes: "close-button accessibility-close-button",
     keyRoutes: "alt-f4",
     verify: closeProof,
   },
@@ -139,7 +142,10 @@ function operationProof(
   schema: OperationProofSchema,
 ): boolean {
   return (
-    keys(value, schema.fields) &&
+    keys(
+      value,
+      typeof schema.fields === "string" ? schema.fields : schema.fields(value),
+    ) &&
     originRoute(value.route, origin, schema.mouseRoutes, schema.keyRoutes) &&
     schema.verify(value, origin)
   );

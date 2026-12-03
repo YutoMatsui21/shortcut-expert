@@ -36,7 +36,6 @@ internal sealed class Observer : IDisposable
     private readonly TaskbarInputObserver taskbar;
     private readonly WindowSwitchObserver switching;
     private readonly WindowCloseObserver closing;
-    private readonly GestureManager closeGestures = new();
 
     // Native側がcallbackを呼ぶ間、解除までdelegateをGCから保護する。
     private readonly InputHook mouseCallback,
@@ -60,7 +59,8 @@ internal sealed class Observer : IDisposable
         Action<object> emit,
         bool fixture = false,
         Action<CloseReason>? closeDiagnostic = null,
-        Action<WindowDiagnosticReason>? windowDiagnostic = null
+        Action<WindowDiagnosticReason>? windowDiagnostic = null,
+        Func<WindowCloseButtonSample, Task<bool>>? inspectCloseButton = null
     )
     {
         protocol = new CandidateSink(emit);
@@ -85,6 +85,19 @@ internal sealed class Observer : IDisposable
             ),
             () => clock.ElapsedMilliseconds
         );
+        closing = new(
+            new WindowCloseDetector(
+                session,
+                protocol,
+                () => clock.ElapsedMilliseconds,
+                diagnostic: closeDiagnostic
+            ),
+            () => clock.ElapsedMilliseconds,
+            closeDiagnostic,
+            () => displayTopology.Revision,
+            inspectCloseButton,
+            HasPendingMouseSwitch
+        );
         switching = new(
             new WindowSwitchDetector(
                 session,
@@ -95,18 +108,7 @@ internal sealed class Observer : IDisposable
             ),
             () => clock.ElapsedMilliseconds,
             windowDiagnostic,
-            () => closeGestures.IsCloseInput(clock.ElapsedMilliseconds)
-        );
-        closing = new(
-            new WindowCloseDetector(
-                session,
-                closeGestures,
-                protocol,
-                () => clock.ElapsedMilliseconds,
-                diagnostic: closeDiagnostic
-            ),
-            () => clock.ElapsedMilliseconds,
-            closeDiagnostic
+            () => closing.IsCloseInput(clock.ElapsedMilliseconds)
         );
         new DedicatedInputAdapter(taskbar, switching).Register(router);
         closing.Register(router);
@@ -118,6 +120,8 @@ internal sealed class Observer : IDisposable
     }
 
     private int NextTransaction() => session.Allocator(epoch)();
+
+    private bool HasPendingMouseSwitch() => switching.MousePending;
 
     internal bool Active =>
         mouseHook != 0 && keyHook != 0 && eventHooks.Count == winEventRanges.Length;
@@ -467,7 +471,10 @@ internal sealed class Observer : IDisposable
         var mouse = Marshal.PtrToStructure<MouseData>(data);
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
+        {
+            closing.CompetingMouse(message, mouse.Point, mouse.Flags);
             return false;
+        }
         router.Dispatch(new MouseMessageEvent(epoch, clock.ElapsedMilliseconds, message));
         bool probeRelease = ShouldProbeMouseRelease(message);
         Point? physicalBefore =
@@ -542,6 +549,12 @@ internal sealed class Observer : IDisposable
     private bool ObserveMousePress(MouseData mouse, nint pressForeground)
     {
         windowDiagnostic?.Invoke(WindowDiagnosticReason.MouseDown);
+        if (closing.OwnsMousePress(mouse.Time))
+        {
+            switching.Cancel();
+            tracker.ClearInput();
+            return false;
+        }
         nint target = GetAncestor(WindowFromPoint(mouse.Point), GA_ROOT);
         if (ReadMousePressTarget(target) is not { } before)
             return false;
@@ -599,7 +612,7 @@ internal sealed class Observer : IDisposable
         if (!captionClick.Fallback)
             tracker.ClearInput();
         switching.Cancel();
-        closing.Cancel();
+        closing.CancelPress();
         SyncMaximizeTimer();
         return !captionClick.Fallback;
     }

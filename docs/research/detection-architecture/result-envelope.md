@@ -117,13 +117,15 @@ type Proof =
       inputAgeMs: number;
       monitor: Bounds;
     }
-  | {
+  | ({
       kind: "close";
-      route: "close-button" | "alt-f4";
-      destroyed: true;
+      route: "close-button" | "accessibility-close-button" | "alt-f4";
       inputAgeMs: number;
       monitor: Bounds | null;
-    }
+    } & (
+      | { destroyed: true; hidden?: never }
+      | { hidden: true; destroyed?: never }
+    ))
   | {
       kind: "taskbar";
       route: "taskbar-click" | "win-digit";
@@ -141,7 +143,7 @@ C#型案は `IndependentResultsEvidence(bool targetMatched, bool released, bool 
 
 構造・次の意味制約に1つでも違反したwireは**Envelope全体を拒否**。不正な1要素を黙って読み飛ばさない。Detectorがrejectedの結果を送らないことと、壊れたwireから部分救済することを混同しない。parserは型/範囲/route対応、Coreも採用条件を防御的に検証する。
 
-ageは整数ms、下限0（生の入力時刻・時刻列ではない）。inputAgeMs上限はmonitor-move/state/closeが由来にかかわらず1000、stateのmouse-state-fallbackおよびinactive-*は500。switchはmouse 1500/key 15000、placementはmouse 1000/key 15000。switchのsettleMsは0以上inputAgeMs以下、mouseは1500以下、keyは250〜2000。taskbarはslotが整数1〜10、snapshotAgeMsは0〜750、confirmationAgeMsは0〜2500。期限は操作固有であり、このwire上限のためにNative期限を延長しない。
+ageは整数ms、下限0（生の入力時刻・時刻列ではない）。inputAgeMs上限はmonitor-move/stateが1000、stateのmouse-state-fallbackおよびinactive-*は500。closeは全経路で入力成立から非表示・破棄イベントの発生まで15000。switchはmouse 1500/key 15000、placementはmouse 1000/key 15000。switchのsettleMsは0以上inputAgeMs以下、mouseは1500以下、keyは250〜2000。taskbarはslotが整数1〜10、snapshotAgeMsは0〜750、confirmationAgeMsは0〜2500。期限は操作固有であり、このwire上限のためにNative期限を延長しない。
 
 | proof / TS分類                       | 必須の因果・終端・キー規則                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -150,7 +152,7 @@ ageは整数ms、下限0（生の入力時刻・時刻列ではない）。input
 | state maximize → W03                 | normal→maximized、mouseはmax-button/caption-double-click/caption-top-drag/mouse-state-fallback、keyはwin-up。mouseのbeforeArrangedは既知。caption-top-dragの同画面限定は新形式で外し、別画面移動の成否と独立に最終最大化を証明。Win + ↑                                                                                                                                                                                            |
 | state restore/minimize → W04         | restoreはmaximized→normalかつafterArranged=false、mouseはmax-button/caption-double-click/mouse-state-fallback、keyはwin-down。minimizeはnormal/maximized→minimized、mouseはmin-button/mouse-state-fallback、keyはwin-down。最小化のkeyはbeforeArranged=false必須、mouseの案内条件は現行通りbeforeArranged=falseならWin + ↓、それ以外null。restoreはWin + ↓。派生の一時復元は禁止                                                   |
 | placement half → W06 / quarter → W07 | mouseはcaption-edge-drag、keyはwin-held-arrows。最終形状と入力方向列をDetectorが照合、mouseは既知開始配置と異なる終端・OS docking/DPI等の条件を維持。monitorChanged=falseという旧variant限定条件は引き継がない。halfはWin + ←/→、quarterはWin保持の横→縦。中間halfはproofにしない                                                                                                                                                  |
-| close → W11                          | mouse close-button/key alt-f4。対象同一性とDESTROY/消滅確認必須。HIDEや別対象destroyだけでは証明にならない。Alt + F4                                                                                                                                                                                                                                                                                                               |
+| close → W11                          | mouse close-buttonまたはaccessibility-close-button、key alt-f4。同じ対象のHIDEと非表示、またはDESTROYと消滅を確認する。hiddenとdestroyedは片方だけ送る。Alt + F4                                                                                                                                                                                                                                                                   |
 | taskbar → W12                        | mouse taskbar-click/key win-digit。入力後UIA/slot照合、stale/不明/追加修飾/repeatは不可。slot10はWin + 0。それ以外Win + slot。不成立時にW01へfallbackしない                                                                                                                                                                                                                                                                        |
 
 この表は組合せ制限ではない。W01/W12も各々が自身の入力源を証明できることが必要で、一律禁止の調停テーブルを作らない。同じ入力を2つのsourceだと推測して両方生成しない。

@@ -13,6 +13,11 @@ typedef struct { unsigned size; Rect monitor, work; unsigned flags; } MonitorInf
 typedef struct { unsigned size; Rect bar; unsigned state[6]; Rect bounds[6]; } TitleInfo;
 typedef struct { Point point; unsigned data, flags, time; uintptr_t extra; } MouseData;
 typedef struct { unsigned key, scan, flags, time; uintptr_t extra; } KeyData;
+typedef struct {
+    unsigned size, flags;
+    Handle active, focus, capture, menu_owner, move_size, caret;
+    Rect caret_bounds;
+} GuiThreadInfo;
 typedef Handle (*InputHook)(int, Handle, void *);
 typedef void (*EventHook)(Handle, unsigned, Handle, int, int, unsigned, unsigned);
 typedef int (*WindowCallback)(Handle, Handle);
@@ -20,6 +25,7 @@ typedef int (*MonitorCallback)(Handle, Handle, Rect *, Handle);
 
 enum { root = 101, child = 102, other = 103, next_hook = 73 };
 enum { hit_test = 0x84, title_info = 0x33f, client_hit = 1, caption_hit = 2 };
+enum { no_owned_window, tool_palette, confirmation_dialog, unavailable_owner };
 
 static Handle foreground = root, logical = root, physical = root;
 // Casting this ID to a managed int gives -1, which never selects a real process.
@@ -29,6 +35,12 @@ static int root_hit = client_hit, child_hit = caption_hit;
 static int win_pressed, root_title_fails, child_reparents;
 static int thread_lookup_fails;
 static int snap_style;
+static int root_destroyed;
+static int root_hidden;
+static int root_disabled;
+static int other_borderless;
+static Handle other_owner;
+static int title_buttons = 1;
 static Point cursor = { 10, 10 };
 static int cursor_reads;
 static InputHook mouse_hook, key_hook;
@@ -64,10 +76,24 @@ EXPORT int FixturePointerReads(void) { return cursor_reads; }
 EXPORT void FixtureSnapStyle(int enabled) { snap_style = enabled; }
 EXPORT void FixtureThreadLookupFails(int fails) { thread_lookup_fails = fails; }
 
-EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
-    MouseData data = { { 10, 10 }, 0, flags, ++tick, 0 };
+EXPORT Handle FixtureMouseAt(int code, Handle message, unsigned flags, int x, int y) {
+    MouseData data = { { x, y }, 0, flags, ++tick, 0 };
     return mouse_hook(code, message, &data);
 }
+
+EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
+    return FixtureMouseAt(code, message, flags, 10, 10);
+}
+
+EXPORT void FixtureRootDestroyed(int destroyed) { root_destroyed = destroyed; }
+EXPORT void FixtureRootHidden(int hidden) { root_hidden = hidden; }
+EXPORT void FixtureOtherBorderless(int enabled) { other_borderless = enabled; }
+EXPORT void FixtureOwnedWindow(int scenario) {
+    root_disabled = scenario == confirmation_dialog;
+    other_owner = scenario == unavailable_owner ? 900 : root;
+    if (scenario == no_owned_window) other_owner = 0;
+}
+EXPORT void FixtureTitleButtons(int enabled) { title_buttons = enabled; }
 
 EXPORT Handle FixtureKey(int code, Handle message, unsigned key, unsigned flags) {
     KeyData data = { key, 0, flags, ++tick, 0 };
@@ -111,19 +137,33 @@ EXPORT Handle SetWinEventHook(unsigned min, unsigned max, Handle module, EventHo
 }
 
 EXPORT Handle GetAncestor(Handle window, unsigned flags) {
+    if (flags == 3 && window == other) return other_owner ? other_owner : other;
     return window == child ? (child_reparents == 2 ? other : root) : window;
 }
 
 EXPORT Handle GetForegroundWindow(void) { return foreground; }
+EXPORT int GetGUIThreadInfo(unsigned thread, GuiThreadInfo *info) {
+    info->active = foreground;
+    info->focus = foreground;
+    return 1;
+}
 EXPORT Handle GetDesktopWindow(void) { return 1; }
 EXPORT Handle GetShellWindow(void) { return 2; }
-EXPORT Handle GetWindow(Handle window, unsigned command) { return 0; }
+EXPORT Handle GetWindow(Handle window, unsigned command) {
+    return window == other && command == 4 ? other_owner : 0;
+}
 EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) { return 2; }
 EXPORT Handle WindowFromPoint(Point point) { return logical; }
 EXPORT Handle WindowFromPhysicalPoint(Point point) { return physical; }
-EXPORT int IsWindowVisible(Handle window) { return window == root || window == other; }
-EXPORT int IsWindow(Handle window) { return window == child || IsWindowVisible(window); }
-EXPORT int IsWindowEnabled(Handle window) { return IsWindow(window); }
+EXPORT int IsWindowVisible(Handle window) {
+    return (window == root && !root_destroyed && !root_hidden) || window == other;
+}
+EXPORT int IsWindow(Handle window) {
+    return window == child || (window == root && !root_destroyed) || window == other;
+}
+EXPORT int IsWindowEnabled(Handle window) {
+    return window == root && root_disabled ? 0 : IsWindow(window);
+}
 EXPORT int IsIconic(Handle window) { return show == 2; }
 EXPORT int IsZoomed(Handle window) { return show == 3; }
 EXPORT uint32_t GetDpiForWindow(Handle window) { return 96; }
@@ -143,6 +183,7 @@ EXPORT unsigned GetWindowThreadProcessId(Handle window, unsigned *pid) {
 }
 
 EXPORT Handle GetWindowLongPtrW(Handle window, int index) {
+    if (window == other && other_borderless) return 0;
     return index == -16 ? 0x00c00000 | (snap_style ? 0x00050000 : 0) : 0;
 }
 
@@ -211,13 +252,14 @@ static Handle QueryHit(Handle window, uintptr_t *result) {
     int hit = window == child ? child_hit : root_hit;
     if (window == child && child_reparents == 1) child_reparents = 2;
     if (hit == -1) return 0;
-    *result = (uintptr_t)hit;
+    *result = (uintptr_t)(hit == -1001 ? -1 : hit);
     return 1;
 }
 
 static Handle QueryTitle(Handle window, TitleInfo *title) {
     if (window == root && root_title_fails) return 0;
     title->bar = (Rect){ 0, 0, 800, 40 };
+    if (!title_buttons) return 1;
     title->bounds[2] = (Rect){ 680, 0, 720, 40 };
     title->bounds[3] = (Rect){ 720, 0, 760, 40 };
     title->bounds[5] = (Rect){ 760, 0, 800, 40 };

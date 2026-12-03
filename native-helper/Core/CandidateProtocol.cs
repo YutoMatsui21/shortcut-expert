@@ -74,10 +74,14 @@ internal sealed record IndependentPlacementProof(
 
 internal sealed record IndependentCloseProof(
     IndependentCloseRoute route,
-    bool destroyed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool destroyed,
     long inputAgeMs,
     MonitorBounds? monitor
-) : IndependentProof;
+) : IndependentProof
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool hidden { get; init; }
+}
 
 internal sealed record IndependentTaskbarProof(
     IndependentTaskbarRoute route,
@@ -228,6 +232,9 @@ internal enum IndependentCloseRoute
 {
     [JsonStringEnumMemberName("close-button")]
     CloseButton,
+
+    [JsonStringEnumMemberName("accessibility-close-button")]
+    AccessibilityCloseButton,
 
     [JsonStringEnumMemberName("alt-f4")]
     AltF4,

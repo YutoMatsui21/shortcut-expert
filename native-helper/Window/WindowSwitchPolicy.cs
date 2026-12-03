@@ -10,6 +10,12 @@ internal sealed record SwitchCompletion(
 
 namespace ShortcutExpert.Detection
 {
+    internal readonly record struct MouseDragThreshold(int X, int Y)
+    {
+        internal bool Exceeded(NativeMethods.Point start, NativeMethods.Point current) =>
+            Math.Abs((long)current.X - start.X) > X || Math.Abs((long)current.Y - start.Y) > Y;
+    }
+
     internal readonly record struct SwitchShellWindow(
         string Class,
         uint Process,
@@ -28,6 +34,7 @@ namespace ShortcutExpert.Detection
 
 internal sealed class WindowSwitchPolicy
 {
+    internal const int MouseDeadlineMs = 1500;
     internal Action<WindowDiagnosticReason>? Diagnostic { get; set; }
     private readonly HashSet<uint> held = new();
     private bool ready,
@@ -242,7 +249,7 @@ internal sealed class WindowSwitchPolicy
     private void ReleaseMouse(SwitchMouseEvent input)
     {
         bool matchingClick = Pending && !key && input.Hit == target;
-        if (!matchingClick || input.At - started is < 0 or > 1500)
+        if (!matchingClick || input.At - started is < 0 or > MouseDeadlineMs)
         {
             Cancel();
             return;
@@ -390,7 +397,7 @@ internal sealed class WindowSwitchPolicy
     }
 
     private bool WithinAge(SwitchTiming timing) =>
-        timing.Age >= 0 && timing.Age <= (key ? 15000 : 1500);
+        timing.Age >= 0 && timing.Age <= (key ? 15000 : MouseDeadlineMs);
 
     private bool WithinSettle(SwitchTiming timing) =>
         timing.Settle >= 0 && timing.Settle <= (key ? 2000 : 1500);

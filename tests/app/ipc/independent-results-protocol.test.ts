@@ -307,8 +307,9 @@ function assertInputAgeBoundaries() {
     [2, "mouse", "mouse-state-fallback", 500, 0],
     [3, "mouse", "caption-edge-drag", 1000, 0],
     [3, "key", "win-held-arrows", 15000, 0],
-    [4, "mouse", "close-button", 1000, 0],
-    [4, "key", "alt-f4", 1000, 0],
+    [4, "mouse", "close-button", 15000, 0],
+    [4, "mouse", "accessibility-close-button", 15000, 0],
+    [4, "key", "alt-f4", 15000, 0],
   ] as const) {
     const proof = {
       ...proofs[index],
@@ -320,6 +321,10 @@ function assertInputAgeBoundaries() {
     for (const inputAgeMs of [-1, 0.1, max + 1, Infinity, NaN])
       assert.equal(accepts({ ...proof, inputAgeMs }, origin), null);
   }
+  assert.equal(
+    accepts({ ...proofs[4], route: "accessibility-close-button" }, "key"),
+    null,
+  );
 }
 function assertTaskbarBoundaries() {
   for (const slot of [1, 10]) assert.ok(accepts({ ...proofs[5], slot }));
@@ -362,6 +367,39 @@ test("integer age, slot and geometry boundaries are enforced", () => {
     { action: "minimize", after: "minimized", route: "caption-top-drag" },
   ])
     assert.equal(accepts({ ...proofs[2], ...patch }), null);
+});
+
+test("close proof accepts a confirmed hidden window for mouse or key", () => {
+  const base = {
+    kind: "close",
+    route: "close-button",
+    inputAgeMs: 80,
+    monitor,
+  };
+  for (const [origin, route] of [
+    ["mouse", "close-button"],
+    ["mouse", "accessibility-close-button"],
+    ["key", "alt-f4"],
+  ]) {
+    const parsed = accepts({ ...base, route, hidden: true }, origin);
+    assert.ok(parsed);
+    assert.deepEqual(
+      classifyGesture(parsed).map(({ operation }) => operation),
+      ["W11"],
+    );
+    assert.equal(
+      accepts({ ...base, route, hidden: true, destroyed: true }, origin),
+      null,
+    );
+    assert.equal(accepts({ ...base, route, hidden: false }, origin), null);
+    assert.ok(
+      accepts({ ...base, route, hidden: true, inputAgeMs: 15000 }, origin),
+    );
+    assert.equal(
+      accepts({ ...base, route, hidden: true, inputAgeMs: 15001 }, origin),
+      null,
+    );
+  }
 });
 
 test("raw JSON duplicate keys reject at every level including escaped names", async () => {

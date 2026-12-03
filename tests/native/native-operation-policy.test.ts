@@ -80,6 +80,7 @@ async function acceptIndependentInputSample(
 async function verifyIndependentInputPersistence(
   t: TestContext,
   samples: NativeOperationSample[],
+  parallelCloseSamples: string[],
 ) {
   assert.ok(samples.length >= 15);
   const root = await mkdtemp(join(tmpdir(), "coach-independent-inputs-"));
@@ -113,10 +114,33 @@ async function verifyIndependentInputPersistence(
       count[sample.origin]++;
     }
   }
+  await acceptParallelCloses(coach, parallelCloseSamples);
+  expected.W11.mouse += 1;
+  expected.W11.key += 2;
   assert.deepEqual(
     (await repository.load("2026-11-15")).counts["2026-11-15"],
     expected,
   );
+}
+
+async function acceptParallelCloses(coach: DurableCoach, lines: string[]) {
+  assert.equal(lines.length, 3);
+  const candidates = lines.map((line) => {
+    const candidate = candidateV2(parseObserverMessage(line));
+    assert.ok(candidate);
+    assert.deepEqual(
+      classifyGesture(candidate).map((value) => value.operation),
+      ["W11"],
+    );
+    return candidate;
+  });
+  assert.deepEqual(
+    candidates.map((value) => value.transaction),
+    [3, 2, 1],
+  );
+  coach.begin(1);
+  for (const candidate of candidates) await coach.accept(candidate);
+  await coach.accept({ ...candidates[2], sequence: 4 });
 }
 
 test(
@@ -375,6 +399,7 @@ test(
         await verifyIndependentInputPersistence(
           t,
           report.independentInputSamples,
+          report.parallelCloseSamples,
         );
       },
     );

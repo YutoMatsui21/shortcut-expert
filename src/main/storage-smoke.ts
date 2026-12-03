@@ -523,16 +523,24 @@ async function verifyCloseRecords(
       transaction: id,
       date: today,
       origin: origin === "mouse" ? "mouse" : "key",
-      route: origin === "mouse" ? "close-button" : "alt-f4",
+      route: "independent-results",
       injected: false,
       conflicted: false,
       evidence: {
-        kind: "window-close",
-        profile: "window-close-v1",
+        kind: "independent-results",
+        profile: "independent-results-v1",
         targetMatched: true,
-        destroyed: true,
-        inputAgeMs: 200,
-        monitor: sample.evidence.result.monitor!,
+        released: true,
+        final: true,
+        results: [
+          {
+            kind: "close",
+            route: origin === "mouse" ? "close-button" : "alt-f4",
+            destroyed: true,
+            inputAgeMs: 200,
+            monitor: sample.evidence.result.monitor!,
+          },
+        ],
       },
     };
     await observer.inject(value);

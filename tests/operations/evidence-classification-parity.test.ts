@@ -39,11 +39,18 @@ function legacy(proof: IndependentProof): CandidateV2 {
       };
       break;
     case "close":
+      assert.equal(
+        proof.destroyed,
+        true,
+        "legacy close evidence requires destruction",
+      );
       evidence = {
-        ...proof,
         kind: "window-close",
         profile: "window-close-v1",
         targetMatched: true,
+        destroyed: true,
+        inputAgeMs: proof.inputAgeMs,
+        monitor: proof.monitor,
       };
       break;
     case "taskbar":

@@ -5,6 +5,8 @@ internal static class WindowCloseTests
     internal static List<object> Run(List<string> passed)
     {
         var samples = new List<object>();
+        CheckUnifiedDeadline(passed);
+        CheckMouseReleaseDeadline(passed);
         CheckCompletion(samples, passed);
         CheckMouseCancellation(passed);
         CheckKeyCancellation(passed);
@@ -12,6 +14,7 @@ internal static class WindowCloseTests
         CheckTargetChanges(passed);
         CheckHideAndDestroy(passed);
         CheckDeferredCompletion(passed);
+        CheckDeferredDeliveryGrace(passed);
         CheckDeferredCancellation(passed);
         CheckCaptionFallback(passed);
         CheckCustomCaption(passed);
@@ -22,6 +25,13 @@ internal static class WindowCloseTests
     private static readonly CloseWindow a = new(11, 7, 8, new(-1920, 0, 1920, 1080));
     private static readonly CloseWindow b = a with { Handle = 12 };
 
+    private enum CloseInput
+    {
+        NativeClick,
+        AccessibleClick,
+        AltF4,
+    }
+
     private static void Check(List<string> passed, string name, bool ok)
     {
         if (!ok)
@@ -29,12 +39,15 @@ internal static class WindowCloseTests
         passed.Add("close: " + name);
     }
 
-    private static WindowClosePolicy Begin(bool mouse, uint tick = 100)
+    private static WindowClosePolicy Begin(bool mouse, uint tick = 100) =>
+        Begin(mouse ? CloseInput.NativeClick : CloseInput.AltF4, tick);
+
+    private static WindowClosePolicy Begin(CloseInput route, uint tick = 100)
     {
         var policy = new WindowClosePolicy();
         policy.Neutral();
-        if (mouse)
-            policy.Mouse(new(WM_LBUTTONDOWN, new(a, true, true), new(tick, 100)));
+        if (route != CloseInput.AltF4)
+            policy.Mouse(new(WM_LBUTTONDOWN, Hit(route), new(tick, 100)));
         else
         {
             policy.Key(new(VK_LMENU, a, new(tick - 1, 99)) { Down = true, Injected = false });
@@ -43,8 +56,65 @@ internal static class WindowCloseTests
         return policy;
     }
 
-    private static void Release(WindowClosePolicy policy) =>
-        policy.Mouse(new(WM_LBUTTONUP, new(a, true, true), new(150, 150)));
+    private static WindowClosePolicy.ClickTarget Hit(CloseInput route) =>
+        new(a, true, true) { Accessibility = route == CloseInput.AccessibleClick };
+
+    private static void Release(
+        WindowClosePolicy policy,
+        CloseInput route = CloseInput.NativeClick
+    ) => policy.Mouse(new(WM_LBUTTONUP, Hit(route), new(150, 150)));
+
+    private static void CheckUnifiedDeadline(List<string> passed)
+    {
+        foreach (var route in Enum.GetValues<CloseInput>())
+        foreach (uint age in new[] { 14_999u, 15_000u, 15_001u })
+        {
+            CheckDeadline(passed, route, age, hidden: false);
+            CheckDeadline(passed, route, age, hidden: true);
+        }
+    }
+
+    private static void CheckDeadline(List<string> passed, CloseInput route, uint age, bool hidden)
+    {
+        var policy = Begin(route);
+        bool mouse = route != CloseInput.AltF4;
+        if (mouse)
+            Release(policy, route);
+        uint closeTick = (mouse ? 150u : 100u) + age;
+        var result = DeliverClose(policy, hidden, new(closeTick, closeTick + 120));
+        Check(
+            passed,
+            $"15s deadline {route} hidden={hidden} age={age}",
+            age <= 15_000 ? result?.Age == age : result is null
+        );
+    }
+
+    private static WindowClosePolicy.CloseCompletion? DeliverClose(
+        WindowClosePolicy policy,
+        bool hidden,
+        WindowClosePolicy.Timestamp time
+    )
+    {
+        if (!hidden)
+            return policy.Destroy(new(11, 8, false, time));
+        policy.Lifecycle(new(EVENT_OBJECT_HIDE, 11, time.Tick, 8));
+        return policy.Poll(new(true, true, time.At) { Visible = false });
+    }
+
+    private static void CheckMouseReleaseDeadline(List<string> passed)
+    {
+        foreach (uint release in new[] { 1100u, 1101u })
+        {
+            var policy = Begin(true);
+            policy.Mouse(new(WM_LBUTTONUP, Hit(CloseInput.NativeClick), new(release, release)));
+            var close = policy.Destroy(new(11, 8, false, new(release + 1, release + 1)));
+            Check(
+                passed,
+                $"mouse release at tick {release}",
+                (close is not null) == (release == 1100)
+            );
+        }
+    }
 
     private static void CheckCompletion(List<object> samples, List<string> passed)
     {
@@ -80,7 +150,7 @@ internal static class WindowCloseTests
         List<object> samples,
         List<string> passed,
         bool mouse,
-        CloseCompletion? result
+        WindowClosePolicy.CloseCompletion? result
     )
     {
         var messages = new List<object>();
@@ -89,7 +159,7 @@ internal static class WindowCloseTests
         protocol.Close(
             new(1, mouse ? 3000 : 3001, "2026-10-28"),
             result!.Origin,
-            new(true, true, result.Age, result.Monitor)
+            new(true, true, result.EvidenceAge, result.Monitor)
         );
         // Samples from independent protocols are joined after the earlier suites in TS.
         samples.Add(
@@ -106,7 +176,7 @@ internal static class WindowCloseTests
         protocol.Close(
             new(1, 2, "2026-10-28"),
             result.Origin,
-            new(true, true, result.Age, result.Monitor)
+            new(true, true, result.EvidenceAge, result.Monitor)
         );
         Check(passed, "stopped protocol cannot emit " + mouse, messages.Count == 1);
     }
@@ -147,7 +217,7 @@ internal static class WindowCloseTests
                         false,
                         new(
                             reason == "stale-tick" ? 99u
-                                : reason == "future-tick" ? 1101u
+                                : reason == "future-tick" ? 15_151u
                                 : 200u,
                             reason == "negative-age" ? 99 : 200
                         )
@@ -160,7 +230,7 @@ internal static class WindowCloseTests
 
     private static void ApplyMouseCancellation(string reason, ref WindowClosePolicy p)
     {
-        if (reason != "unreleased")
+        if (reason != "unreleased" && !reason.StartsWith("release-"))
             Release(p);
         if (reason is "restart" or "program")
         {
@@ -182,7 +252,7 @@ internal static class WindowCloseTests
                 p.Poll(new(true, false, 180));
                 break;
             case "timeout":
-                p.Poll(new(true, true, 1101));
+                p.Poll(new(true, true, 16_151));
                 break;
             case "mixed-key":
                 p.Key(new(0x41, a, new(160, 160)) { Down = true, Injected = false });
@@ -229,30 +299,16 @@ internal static class WindowCloseTests
 
     private static void CheckKeyCancellation(List<string> passed)
     {
-        foreach (string reason in new[] { "repeat", "ctrl", "shift", "injected", "held-at-start" })
+        foreach (string reason in new[] { "ctrl", "shift", "injected", "held-at-start" })
         {
             var p = reason == "held-at-start" ? new WindowClosePolicy() : Begin(false);
             ApplyKeyCancellation(reason, p);
-            Check(
-                passed,
-                "Alt+F4 " + reason,
-                p.Destroy(
-                    new(
-                        11,
-                        8,
-                        false,
-                        new(reason == "repeat" ? 1150u : 200u, reason == "repeat" ? 1150 : 200)
-                    )
-                )
-                    is null
-            );
+            Check(passed, "Alt+F4 " + reason, p.Destroy(new(11, 8, false, new(200, 200))) is null);
         }
     }
 
     private static void ApplyKeyCancellation(string reason, WindowClosePolicy p)
     {
-        if (reason == "repeat")
-            p.Key(new(VK_F4, a, new(1090, 1090)) { Down = true, Injected = false });
         if (reason == "ctrl")
             p.Key(new(VK_CONTROL, a, new(160, 160)) { Down = true, Injected = false });
         if (reason == "shift")
@@ -270,7 +326,7 @@ internal static class WindowCloseTests
             wrapped.Destroy(new(11, 8, false, new(5, 120))) is not null
         );
         var departure = Begin(false);
-        departure.Foreground(12, false, true);
+        departure.Foreground(new(12, false, true));
         Check(
             passed,
             "close activates B while A exists before destroy",
@@ -284,11 +340,11 @@ internal static class WindowCloseTests
         {
             var p = Begin(false);
             if (mode == "modal")
-                p.Foreground(12, true, true);
+                p.Foreground(new(12, true, true));
             if (mode == "disabled")
-                p.Foreground(12, false, false);
+                p.Foreground(new(12, false, false));
             if (mode == "recreated")
-                p.Lifecycle(EVENT_OBJECT_CREATE, 11, 160);
+                p.Lifecycle(new(EVENT_OBJECT_CREATE, 11, 160));
             Check(
                 passed,
                 mode + " cancellation is latched before destroy",
@@ -304,9 +360,9 @@ internal static class WindowCloseTests
             var p = Begin(mouse);
             if (mouse)
                 Release(p);
-            p.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
+            p.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 160));
             p.Poll(new(true, true, 170)); // Same hidden HWND/process/thread, before DESTROY.
-            p.Foreground(12, false, true);
+            p.Foreground(new(12, false, true));
             Check(
                 passed,
                 "observed normal close hide-before-destroy " + mouse,
@@ -314,21 +370,21 @@ internal static class WindowCloseTests
             );
         }
         var hideOnly = Begin(false);
-        hideOnly.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
+        hideOnly.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 160));
         hideOnly.Poll(new(true, true, 180));
         Check(
             passed,
             "hide-only cannot complete without DESTROY",
-            hideOnly.ConfirmGone(new(false, false, 190)) is null
+            hideOnly.Poll(new(false, false, 190)) is null
         );
-        hideOnly.Poll(new(true, true, 1101));
+        hideOnly.Poll(new(true, true, 16_101));
         Check(
             passed,
             "hide-only expires and cannot revive",
-            hideOnly.Destroy(new(11, 8, false, new(200, 1102))) is null
+            hideOnly.Destroy(new(11, 8, false, new(200, 16_102))) is null
         );
         var oldHide = Begin(false);
-        oldHide.Lifecycle(EVENT_OBJECT_HIDE, 11, 99);
+        oldHide.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 99));
         Check(
             passed,
             "stale hide cannot cancel new input",
@@ -351,8 +407,8 @@ internal static class WindowCloseTests
             var p = Begin(mouse);
             if (mouse)
                 Release(p);
-            p.Lifecycle(EVENT_OBJECT_HIDE, 11, 160);
-            p.Foreground(12, false, true);
+            p.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 160));
+            p.Foreground(new(12, false, true));
             Check(
                 passed,
                 "DESTROY while HWND still exists waits " + mouse,
@@ -361,17 +417,17 @@ internal static class WindowCloseTests
             Check(
                 passed,
                 "surviving HWND is not a close " + mouse,
-                p.ConfirmGone(new(true, true, 190)) is null
+                p.Poll(new(true, true, 190)) is null
             );
             Check(
                 passed,
                 "observed DESTROY plus eventual HWND disappearance " + mouse,
-                p.ConfirmGone(new(false, false, 200)) is not null
+                p.Poll(new(false, false, 200)) is not null
             );
             Check(
                 passed,
                 "confirmation emits once " + mouse,
-                p.ConfirmGone(new(false, false, 210)) is null
+                p.Poll(new(false, false, 210)) is null
             );
         }
     }
@@ -384,21 +440,38 @@ internal static class WindowCloseTests
             if (mode != "no-destroy")
                 p.Destroy(new(11, 8, true, new(180, 180)));
             if (mode == "create")
-                p.Lifecycle(EVENT_OBJECT_CREATE, 11, 190);
+                p.Lifecycle(new(EVENT_OBJECT_CREATE, 11, 190));
             if (mode == "stop")
                 p = new();
             Check(
                 passed,
                 "deferred confirmation rejects " + mode,
-                p.ConfirmGone(new(mode == "reuse", false, mode == "timeout" ? 1101 : 200)) is null
+                p.Poll(new(mode == "reuse", false, mode == "timeout" ? 16_101 : 200)) is null
             );
             if (mode == "reuse")
                 Check(
                     passed,
                     "reuse cancellation is latched",
-                    p.ConfirmGone(new(false, false, 210)) is null
+                    p.Poll(new(false, false, 210)) is null
                 );
         }
+    }
+
+    private static void CheckDeferredDeliveryGrace(List<string> passed)
+    {
+        var policy = Begin(false);
+        var destroy = new WindowClosePolicy.DestroyEvent(11, 8, true, new(15_100, 15_150));
+        Check(passed, "on-time DESTROY awaits disappearance", policy.Destroy(destroy) is null);
+        Check(
+            passed,
+            "a pending DESTROY can survive a visible poll during confirmation grace",
+            policy.Poll(new(true, true, 15_170) { Visible = true }) is null && policy.Target == a
+        );
+        Check(
+            passed,
+            "disappearance at the grace boundary uses the on-time event tick",
+            policy.Poll(new(false, false, 16_100))?.Age == 15_000
+        );
     }
 
     private static void CheckCaptionFallback(List<string> passed)
