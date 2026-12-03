@@ -8,8 +8,18 @@ internal static partial class Program
     {
         InactiveCloseScenarios();
         DelayedCloseActivationScenarios();
+        HiddenCloseActivationScenarios();
         IndependentCloseLifecycleScenarios();
         AccessibilityCloseScenarios();
+    }
+
+    private static void HiddenCloseActivationScenarios()
+    {
+        foreach (string mode in new[] { "destroyed", "deferred-destroy", "hidden-only", "reshown" })
+            Check(
+                $"inactive close with late activation after confirmed hide {mode}",
+                () => new CloseReplayFixture(true, mode).ReplayHiddenBeforeActivation()
+            );
     }
 
     private static void DelayedCloseActivationScenarios()
@@ -338,6 +348,39 @@ internal static partial class Program
             uint tick = mode == "activation-after-destroy" ? 201u : 105u;
             uint process = mode == "slow-delivery" ? target.Process : 0;
             detector.ObserveActivation(new(11, target.Thread, process, new(tick, at)));
+        }
+
+        internal void ReplayHiddenBeforeActivation()
+        {
+            var hit = new WindowClosePolicy.ClickTarget(target, true, false);
+            detector.Mouse(new(WM_LBUTTONDOWN, hit, new(100, at)) { SwitchEligible = true });
+            at = 150;
+            detector.Mouse(new(WM_LBUTTONUP, hit, new(150, at)));
+            at = 210;
+            detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 200, target.Thread));
+            detector.Poll(11, new(true, true, at) { Visible = false });
+            Equal(0, messages.Count);
+
+            bool destroyed = mode is "destroyed" or "deferred-destroy";
+            if (destroyed)
+                detector.Destroy(new(11, target.Thread, mode == "deferred-destroy", new(220, 730)));
+            if (mode == "reshown")
+                detector.Lifecycle(new(EVENT_OBJECT_SHOW, 11, 230, target.Thread));
+            var activation =
+                mode == "reshown"
+                    ? new WindowCloseDetector.ActivationEvent(
+                        11,
+                        target.Thread,
+                        target.Process,
+                        new(235, 751)
+                    )
+                    : new WindowCloseDetector.ActivationEvent(11, target.Thread, 0, new(105, 751));
+            detector.ObserveActivation(activation);
+            if (destroyed)
+                detector.Poll(11, new(false, false, 760));
+            at = 1620;
+            detector.Poll(11, new(!destroyed, !destroyed, at));
+            AssertInactiveClickOutput(destroyed ? ["W01", "W11"] : ["W11"], hidden: true);
         }
 
         private void AssertInactiveClickOutput(string[] expected, bool hidden)

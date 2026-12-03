@@ -47,11 +47,19 @@ internal sealed class WindowCloseDetector(
     // if the clicked window subsequently disappears.
     private sealed class ClickActivation(CloseWindow target, WindowClosePolicy.MouseInput press)
     {
+        private enum HiddenDestruction
+        {
+            None,
+            Notified,
+            Confirmed,
+        }
+
         private const int ActivationDeadlineMs = 500;
         private bool dragged;
         private bool observing = true;
         private int? foregroundAge;
         private int? foregroundAgeWithoutProcess;
+        private HiddenDestruction hiddenDestruction;
         internal long? ReleasedAt { get; private set; }
 
         private bool OutsidePress(Point point) => press.DragThreshold.Exceeded(press.Point, point);
@@ -78,14 +86,17 @@ internal sealed class WindowCloseDetector(
         {
             if (!IsMatchingCallback(notice))
                 return;
-            int age = unchecked((int)(notice.Time.Tick - press.Time.Tick));
+            int age = SourceAge(notice.Time);
             if (age is < 0 or > ActivationDeadlineMs)
                 return;
             if (notice.Process == target.Process)
-                foregroundAge ??= age;
+                foregroundAge = Math.Min(foregroundAge ?? age, age);
             else if (notice.Process == 0)
-                foregroundAgeWithoutProcess ??= age;
+                foregroundAgeWithoutProcess = Math.Min(foregroundAgeWithoutProcess ?? age, age);
         }
+
+        private int SourceAge(WindowClosePolicy.Timestamp time) =>
+            unchecked((int)(time.Tick - press.Time.Tick));
 
         private bool IsMatchingCallback(ActivationEvent notice) =>
             observing
@@ -107,13 +118,45 @@ internal sealed class WindowCloseDetector(
 
         private int? ConfirmedAge(CloseCompletion? close)
         {
-            if (foregroundAge is { } observed)
-                return observed;
             // The PID can be unavailable if dispatch lags behind destruction.
-            // Use the same HWND/thread and a source tick preceding verified destruction.
-            if (close is not { Hidden: false } || foregroundAgeWithoutProcess is not { } pending)
-                return null;
-            return pending <= close.EvidenceAge ? pending : null;
+            // Reuse the verified destruction of the same HWND/thread as identity evidence.
+            if (PrecedesClose(foregroundAge, close))
+                return foregroundAge;
+            return DestructionVerified(close) && PrecedesClose(foregroundAgeWithoutProcess, close)
+                ? foregroundAgeWithoutProcess
+                : null;
+        }
+
+        private static bool PrecedesClose(int? age, CloseCompletion? close) =>
+            age.HasValue && (close is null || age <= close.EvidenceAge);
+
+        private bool DestructionVerified(CloseCompletion? close) =>
+            close is { Hidden: false } || hiddenDestruction == HiddenDestruction.Confirmed;
+
+        internal void ObserveDestroyAfterHide(
+            WindowClosePolicy.DestroyEvent notice,
+            CloseCompletion hidden
+        )
+        {
+            if (hiddenDestruction == HiddenDestruction.Confirmed)
+                return;
+            if (notice.Thread != target.Thread || !WithinCallbackDeadline(notice.Time.At))
+                return;
+            if (SourceAge(notice.Time) < hidden.EvidenceAge)
+                return;
+            hiddenDestruction = notice.WindowExists
+                ? HiddenDestruction.Notified
+                : HiddenDestruction.Confirmed;
+        }
+
+        internal void ObservePresence(WindowClosePolicy.Presence presence)
+        {
+            if (hiddenDestruction != HiddenDestruction.Notified)
+                return;
+            if (presence.Replaced)
+                hiddenDestruction = HiddenDestruction.None;
+            else if (!presence.Exists && WithinCallbackDeadline(presence.At))
+                hiddenDestruction = HiddenDestruction.Confirmed;
         }
 
         internal void StopObserving() => observing = false;
@@ -382,6 +425,12 @@ internal sealed class WindowCloseDetector(
     {
         if (Find(observed.Window) is not { } transaction)
             return;
+        if (transaction.Close is { Hidden: true } hidden)
+        {
+            transaction.Activation?.ObserveDestroyAfterHide(observed, hidden);
+            Finish(transaction, null, observed.Time.At);
+            return;
+        }
         var completed = transaction.Policy.Destroy(observed, diagnostic);
         Finish(transaction, completed, observed.Time.At);
     }
@@ -396,6 +445,7 @@ internal sealed class WindowCloseDetector(
     {
         if (Find(window) is not { } transaction)
             return;
+        transaction.Activation?.ObservePresence(presence);
         var tracked = transaction.Policy;
         bool trackedClose = tracked.Target is not null;
         var completed = tracked.DestroyPending
