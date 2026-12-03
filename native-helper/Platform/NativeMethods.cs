@@ -7,6 +7,7 @@ internal static class NativeMethods
         WH_KEYBOARD_LL = 13;
     internal const int SM_REMOTESESSION = 0x1000;
     internal const uint GA_ROOT = 2;
+    internal const uint GA_ROOTOWNER = 3;
     internal const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000,
         TOKEN_QUERY = 0x8;
     internal const int TokenElevation = 20;

@@ -50,6 +50,9 @@ internal static partial class Program
     private static partial void FixtureOtherBorderless(int enabled);
 
     [LibraryImport(Library)]
+    private static partial void FixtureOtherOwner(nint owner);
+
+    [LibraryImport(Library)]
     private static partial void FixtureTitleButtons(int enabled);
 
     [LibraryImport(Library)]
@@ -394,6 +397,7 @@ internal static partial class Program
             AssertCloseAfterKeyInputOnWindow(Root);
             AssertCloseAfterKeyInputOnWindow(Other);
             AssertCloseAfterKeyInputOnWindow(Other, borderless: true);
+            AssertOwnedDialogCancelsPendingClose();
             AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
@@ -424,14 +428,9 @@ internal static partial class Program
     {
         var candidates = new List<object>();
         using var observer = new Observer(candidates.Add);
-        FixtureState(SW_SHOWNORMAL, 0);
-        FixtureTargets(Root, Root, Root);
-        FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
-        observer.Start(1);
         try
         {
-            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
-            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
+            StartStandardClose(observer);
             FixtureOtherBorderless(borderless ? 1 : 0);
             FixtureTargets(recipient, recipient, recipient);
             Equal(Forwarded, FixtureKey(0, WM_KEYDOWN, 0x41, 0));
@@ -444,6 +443,39 @@ internal static partial class Program
             FixtureOtherBorderless(0);
             FixtureRootDestroyed(0);
         }
+    }
+
+    private static void AssertOwnedDialogCancelsPendingClose()
+    {
+        var candidates = new List<object>();
+        using var observer = new Observer(candidates.Add);
+        try
+        {
+            StartStandardClose(observer);
+            // The confirmation dialog receives the click without taking foreground.
+            FixtureOtherOwner(Root);
+            FixtureTargets(Root, Other, Other);
+            Equal(Forwarded, FixtureMouse(0, WM_LBUTTONDOWN, 0));
+            Equal(Forwarded, FixtureMouse(0, WM_LBUTTONUP, 0));
+            FixtureRootDestroyed(1);
+            FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
+            Equal(0, candidates.Count);
+        }
+        finally
+        {
+            FixtureOtherOwner(0);
+            FixtureRootDestroyed(0);
+        }
+    }
+
+    private static void StartStandardClose(Observer observer)
+    {
+        FixtureState(SW_SHOWNORMAL, 0);
+        FixtureTargets(Root, Root, Root);
+        FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
+        observer.Start(1);
+        Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
+        Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
     }
 
     private static void AssertInactiveCaptionCancellation()

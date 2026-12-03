@@ -380,8 +380,15 @@ internal sealed class WindowCloseObserver(
         policy.Interrupt(VerifiedInputTarget(recipient, click.Hit));
     }
 
-    private nint VerifiedInputTarget(nint recipient, CloseWindow? click = null) =>
-        click?.Handle == recipient || IsVerifiedRecipient(recipient) ? recipient : 0;
+    private static nint VerifiedInputTarget(nint recipient, CloseWindow? click = null)
+    {
+        if (click?.Handle == recipient)
+            return recipient;
+        if (!IsVerifiedRecipient(recipient))
+            return 0;
+        nint rootOwner = GetAncestor(recipient, GA_ROOTOWNER);
+        return rootOwner == recipient || IsVerifiedRecipient(rootOwner) ? rootOwner : 0;
+    }
 
     private static bool IsVerifiedRecipient(nint window)
     {

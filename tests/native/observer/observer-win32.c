@@ -37,6 +37,7 @@ static int snap_style;
 static int root_destroyed;
 static int root_hidden;
 static int other_borderless;
+static Handle other_owner;
 static int title_buttons = 1;
 static Point cursor = { 10, 10 };
 static int cursor_reads;
@@ -85,6 +86,7 @@ EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
 EXPORT void FixtureRootDestroyed(int destroyed) { root_destroyed = destroyed; }
 EXPORT void FixtureRootHidden(int hidden) { root_hidden = hidden; }
 EXPORT void FixtureOtherBorderless(int enabled) { other_borderless = enabled; }
+EXPORT void FixtureOtherOwner(Handle owner) { other_owner = owner; }
 EXPORT void FixtureTitleButtons(int enabled) { title_buttons = enabled; }
 
 EXPORT Handle FixtureKey(int code, Handle message, unsigned key, unsigned flags) {
@@ -129,6 +131,7 @@ EXPORT Handle SetWinEventHook(unsigned min, unsigned max, Handle module, EventHo
 }
 
 EXPORT Handle GetAncestor(Handle window, unsigned flags) {
+    if (flags == 3 && window == other && other_owner) return other_owner;
     return window == child ? (child_reparents == 2 ? other : root) : window;
 }
 
@@ -140,7 +143,9 @@ EXPORT int GetGUIThreadInfo(unsigned thread, GuiThreadInfo *info) {
 }
 EXPORT Handle GetDesktopWindow(void) { return 1; }
 EXPORT Handle GetShellWindow(void) { return 2; }
-EXPORT Handle GetWindow(Handle window, unsigned command) { return 0; }
+EXPORT Handle GetWindow(Handle window, unsigned command) {
+    return window == other && command == 4 ? other_owner : 0;
+}
 EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) { return 2; }
 EXPORT Handle WindowFromPoint(Point point) { return logical; }
 EXPORT Handle WindowFromPhysicalPoint(Point point) { return physical; }
