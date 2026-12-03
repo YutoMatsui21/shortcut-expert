@@ -64,8 +64,9 @@ internal sealed class WindowClosePolicy
 
     private HashSet<uint> held = new();
     private bool ready,
-        closeKeyHeld,
+        closeF4Held,
         accessibility;
+    private uint? closeAltHeld;
     private uint? hiddenTick;
     private uint? destroyTick;
     private CloseRoute route;
@@ -93,7 +94,8 @@ internal sealed class WindowClosePolicy
         {
             ready = true;
             held.Clear();
-            closeKeyHeld = false;
+            closeF4Held = false;
+            closeAltHeld = null;
         }
     }
 
@@ -104,10 +106,12 @@ internal sealed class WindowClosePolicy
         {
             ready = true,
             held = held,
-            closeKeyHeld = closeKeyHeld,
+            closeF4Held = closeF4Held,
+            closeAltHeld = closeAltHeld,
         };
         held = new();
-        closeKeyHeld = false;
+        closeF4Held = false;
+        closeAltHeld = null;
         return next;
     }
 
@@ -196,8 +200,6 @@ internal sealed class WindowClosePolicy
             return false;
         }
         input = TrackKey(input);
-        if (input is { IsF4: true, Down: false })
-            closeKeyHeld = false;
         if (IsCloseKeyRepeat(input))
             return true;
         if (!ready)
@@ -210,7 +212,8 @@ internal sealed class WindowClosePolicy
         if (CanStartKey(input))
         {
             Begin(input.Foreground!, CloseRoute.Key, input.Time);
-            closeKeyHeld = true;
+            closeF4Held = true;
+            closeAltHeld = held.Single(key => key != VK_F4);
         }
         else
             Cancel();
@@ -218,13 +221,17 @@ internal sealed class WindowClosePolicy
     }
 
     private bool IsCloseKeyRepeat(KeyInput input) =>
-        closeKeyHeld && input.Repeat && (input.IsF4 || input.IsAlt);
+        input.Repeat && (input.Key == closeAltHeld || input.IsF4 && closeF4Held);
 
     private KeyInput TrackKey(KeyInput input)
     {
         if (input.Down)
             return input with { Repeat = !held.Add(input.Key) };
         held.Remove(input.Key);
+        if (input.IsF4)
+            closeF4Held = false;
+        if (input.Key == closeAltHeld)
+            closeAltHeld = null;
         return input with { Repeat = false };
     }
 
@@ -301,13 +308,12 @@ internal sealed class WindowClosePolicy
             return false;
         if (inputTime is not { } input)
             return Within(presence.At - started.At, MouseReleaseDeadlineMs);
-        // Keep accepting on-time events during delivery grace if the target
-        // is already hidden, gone, or its visibility is unavailable.
+        // A matched DESTROY can precede the disappearance of a still-visible HWND.
         return Within(presence.At - input.At, PresenceDeadline(presence));
     }
 
-    private static int PresenceDeadline(Presence presence) =>
-        presence.Visible == true ? CloseDeadlineMs : DeliveryDeadlineMs;
+    private int PresenceDeadline(Presence presence) =>
+        presence.Visible == true && destroyTick is null ? CloseDeadlineMs : DeliveryDeadlineMs;
 
     internal void Foreground(ForegroundChange change)
     {

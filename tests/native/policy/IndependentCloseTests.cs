@@ -153,6 +153,7 @@ internal static partial class Program
                 "same-target",
                 "other-target",
                 "unknown",
+                "injected-release",
                 "shown",
                 "polled-visible",
                 "hard-deadline",
@@ -522,6 +523,9 @@ internal static partial class Program
                 case "unknown":
                     detector.Key(new(0x41, null, new(600, at)) { Down = true }, InterruptingWindow);
                     break;
+                case "injected-release":
+                    detector.Key(new(VK_F4, null, new(600, at)) { Injected = true });
+                    break;
                 case "stop":
                 case "reset":
                     StopOrReset();
@@ -587,8 +591,8 @@ internal static partial class Program
                 new(VK_F4, window, new((uint)++at, at)) { Down = true },
                 () => target.Handle
             );
-            detector.Key(new(VK_LMENU, null, new((uint)++at, at)) { Down = true }, () => 0);
             detector.Key(new(VK_F4, null, new((uint)++at, at)));
+            detector.Key(new(VK_LMENU, null, new((uint)++at, at)) { Down = true }, () => 0);
             detector.Key(new(VK_LMENU, null, new((uint)++at, at)));
         }
 

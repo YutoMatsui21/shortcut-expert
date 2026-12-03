@@ -47,6 +47,9 @@ internal static partial class Program
     private static partial void FixtureRootHidden(int hidden);
 
     [LibraryImport(Library)]
+    private static partial void FixtureOtherBorderless(int enabled);
+
+    [LibraryImport(Library)]
     private static partial void FixtureTitleButtons(int enabled);
 
     [LibraryImport(Library)]
@@ -390,6 +393,7 @@ internal static partial class Program
             AssertInactiveCloseCompound(accessibility: false);
             AssertCloseAfterKeyInputOnWindow(Root);
             AssertCloseAfterKeyInputOnWindow(Other);
+            AssertCloseAfterKeyInputOnWindow(Other, borderless: true);
             AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
@@ -416,7 +420,7 @@ internal static partial class Program
         }
     }
 
-    private static void AssertCloseAfterKeyInputOnWindow(nint recipient)
+    private static void AssertCloseAfterKeyInputOnWindow(nint recipient, bool borderless = false)
     {
         var candidates = new List<object>();
         using var observer = new Observer(candidates.Add);
@@ -428,6 +432,7 @@ internal static partial class Program
         {
             Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
             Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
+            FixtureOtherBorderless(borderless ? 1 : 0);
             FixtureTargets(recipient, recipient, recipient);
             Equal(Forwarded, FixtureKey(0, WM_KEYDOWN, 0x41, 0));
             FixtureRootDestroyed(1);
@@ -436,6 +441,7 @@ internal static partial class Program
         }
         finally
         {
+            FixtureOtherBorderless(0);
             FixtureRootDestroyed(0);
         }
     }

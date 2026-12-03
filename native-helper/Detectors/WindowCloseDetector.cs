@@ -333,20 +333,23 @@ internal sealed class WindowCloseDetector(
     {
         if (generation == 0 || policy.Key(observed))
             return false;
-        if (observed.Down)
+        if (observed.Down || observed.Injected)
             EndPreviousActivation(observed.Time.At);
         if (QueueKeyClose())
             return true;
-        if (observed.Down)
-            InterruptKeyRecipient(recipient);
+        InterruptCompetingKey(observed, recipient);
         if (policy.Target is null)
             CancelActive();
         return false;
     }
 
-    private void InterruptKeyRecipient(Func<nint>? recipient)
+    private void InterruptCompetingKey(WindowClosePolicy.KeyInput input, Func<nint>? recipient)
     {
-        if (HasWaiting)
+        if (!HasWaiting)
+            return;
+        if (input.Injected)
+            Interrupt(0);
+        else if (input.Down)
             Interrupt(recipient?.Invoke() ?? 0);
     }
 

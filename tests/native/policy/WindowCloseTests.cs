@@ -14,6 +14,7 @@ internal static class WindowCloseTests
         CheckTargetChanges(passed);
         CheckHideAndDestroy(passed);
         CheckDeferredCompletion(passed);
+        CheckDeferredDeliveryGrace(passed);
         CheckDeferredCancellation(passed);
         CheckCaptionFallback(passed);
         CheckCustomCaption(passed);
@@ -454,6 +455,23 @@ internal static class WindowCloseTests
                     p.Poll(new(false, false, 210)) is null
                 );
         }
+    }
+
+    private static void CheckDeferredDeliveryGrace(List<string> passed)
+    {
+        var policy = Begin(false);
+        var destroy = new WindowClosePolicy.DestroyEvent(11, 8, true, new(15_100, 15_150));
+        Check(passed, "on-time DESTROY awaits disappearance", policy.Destroy(destroy) is null);
+        Check(
+            passed,
+            "a pending DESTROY can survive a visible poll during confirmation grace",
+            policy.Poll(new(true, true, 15_170) { Visible = true }) is null && policy.Target == a
+        );
+        Check(
+            passed,
+            "disappearance at the grace boundary uses the on-time event tick",
+            policy.Poll(new(false, false, 16_100))?.Age == 15_000
+        );
     }
 
     private static void CheckCaptionFallback(List<string> passed)

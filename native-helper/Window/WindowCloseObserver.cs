@@ -381,7 +381,15 @@ internal sealed class WindowCloseObserver(
     }
 
     private nint VerifiedInputTarget(nint recipient, CloseWindow? click = null) =>
-        click?.Handle == recipient || Read(recipient, report: false) is not null ? recipient : 0;
+        click?.Handle == recipient || IsVerifiedRecipient(recipient) ? recipient : 0;
+
+    private static bool IsVerifiedRecipient(nint window)
+    {
+        if (!IsOrdinaryRoot(window) || !IsWindow(window))
+            return false;
+        uint thread = GetWindowThreadProcessId(window, out uint process);
+        return thread != 0 && IsEligibleProcess(process) && IsEligibleClass(window);
+    }
 
     private static bool ReadInputQueue(out GuiThreadInfo gui)
     {

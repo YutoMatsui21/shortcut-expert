@@ -36,6 +36,7 @@ static int thread_lookup_fails;
 static int snap_style;
 static int root_destroyed;
 static int root_hidden;
+static int other_borderless;
 static int title_buttons = 1;
 static Point cursor = { 10, 10 };
 static int cursor_reads;
@@ -83,6 +84,7 @@ EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
 
 EXPORT void FixtureRootDestroyed(int destroyed) { root_destroyed = destroyed; }
 EXPORT void FixtureRootHidden(int hidden) { root_hidden = hidden; }
+EXPORT void FixtureOtherBorderless(int enabled) { other_borderless = enabled; }
 EXPORT void FixtureTitleButtons(int enabled) { title_buttons = enabled; }
 
 EXPORT Handle FixtureKey(int code, Handle message, unsigned key, unsigned flags) {
@@ -168,6 +170,7 @@ EXPORT unsigned GetWindowThreadProcessId(Handle window, unsigned *pid) {
 }
 
 EXPORT Handle GetWindowLongPtrW(Handle window, int index) {
+    if (window == other && other_borderless) return 0;
     return index == -16 ? 0x00c00000 | (snap_style ? 0x00050000 : 0) : 0;
 }
 
