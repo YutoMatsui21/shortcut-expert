@@ -45,21 +45,17 @@ internal static class DesktopSupervisor
         }
         finally
         {
-            StopBeforeRestoration(commands, desktop, completed);
+            StopBeforeRestoration(commands, desktop);
             restored = Restore(original, settings.Desktop, cursor);
             Write(restored ? "restored" : "restore-unconfirmed");
         }
         return CompletionCode(completed, restored && automation.Success);
     }
 
-    private static void StopBeforeRestoration(
-        DriverCommands commands,
-        FixtureDesktop desktop,
-        bool completed
-    )
+    private static void StopBeforeRestoration(DriverCommands commands, FixtureDesktop desktop)
     {
         commands.Stop();
-        if (!completed && !desktop.WaitForExit())
+        if (!desktop.WaitForExit())
             Write("input-release-unconfirmed");
     }
 
@@ -77,7 +73,7 @@ internal static class DesktopSupervisor
             Write(desktop.AttachmentFailure, desktop.WindowsError);
             return false;
         }
-        if (!commands.WaitForPermission() || commands.Disconnected)
+        if (!commands.WaitForPermission())
         {
             Write("interrupted");
             return false;
