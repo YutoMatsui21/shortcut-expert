@@ -10,11 +10,12 @@
 
 ## 調査・実行資源
 
-- Issueの目的と依存を確認し、関連する仕様節・型・関数・呼び出し元・差分だけ調べる。過去の調査は根拠とrevisionを確認して再利用し、事実と仮説を区別する。
+- Issueの目的と依存を確認し、差分と`rg -n`で絞った仕様節・関数・呼び出し元を読む。同じrevisionの読込結果は再利用し、出力が切れた場合は必要な行だけ取り直す。過去の調査は根拠とrevisionを照合し、事実と仮説を区別する。
 - 現行仕様・実装の検索では`docs/archive/`を原則対象外とし、過去の判断理由・実測・対象外機能を再調査するときだけ必要な履歴資料を参照する。
 - 原因が自明でない不具合・実入力失敗は、観測事実と仮説を分け、失敗した層を切り分けてから修正する。同じ症状に新しい証拠なく修正を重ねない。手順はテスト設計Skillに従う。
 - 調査方針の決定・変更、重要なファイルの調査、時間のかかる処理など、重要なツール呼び出しの前には「何を知る・確かめるために、何をするか」を1文で説明する。
 - 軽微・定型的な呼び出しの説明は省略し、同じ目的の連続操作はまとめて説明する。説明のために不要な作業分割やツール呼び出しを増やさない。
+- 短い検索・差分・状態確認は結果まで1回の呼び出しで取得する。ビルド・レビュー・CI監視など長い処理は待機機能を使い、終了時に次へ進む。
 - 原則は単一Agent。独立した調査が複数あり、起動・統合コストを上回る時間短縮が見込める場合のみ組み込み`explorer`等へ委譲する。短い作業・逐次依存する作業は分割しない。
 - 並列調査は最大2件。対象・期待出力を限定し、結論・根拠（ファイル/箇所）・未確認事項だけ返す。重複調査や生ログの受け渡しを避ける。不要になった調査は終了する。
 - 同じファイルの編集、共有Windows環境・生成物・状態に依存する試験は並列化しない。速度のために必要な検証範囲を削らない。
@@ -29,7 +30,7 @@
 
 - 参照先が分からないとき：[ドキュメント索引](docs/index.md)。既知の資料があれば直接参照し、索引や全資料を毎回読み込まない。
 - 企画・価値判断：[プロダクトの目的](docs/product.md)。機能・操作条件：[要件書](docs/ui-requirements.md)、[操作別技術設計](docs/operations/README.md)。責務変更・リファクタ：[設計](docs/design.md#architecture)。
-- 実行・完了手順：[開発ガイド](docs/development.md#development-workflow)、[開発ツール](docs/development-tools.md)、[package.json](package.json)・[global.json](global.json)。
+- 実行・完了手順：[開発ガイド](docs/development.md#development-workflow)、[開発ツール](docs/development-tools.md)、[package.json](package.json)・[global.json](global.json)。管理されたWindows環境では初回から `node scripts/dev/with-workspace-git.mjs git ...` を使う。[他のGit利用ツールの実行方法](docs/development-tools.md#windows-workspace-git)も同様。
 - 機能実装・振る舞い変更・バグ修正・リファクタ・テスト追加・CI変更：実装前に進め方と検証範囲を[テスト設計Skill](.agents/skills/test-shortcut-coach/SKILL.md)で判断する。Issue・PR・merge・ラベル操作：[GitHub操作Skill](.agents/skills/github-workflow/SKILL.md)。
 - レビュー：[追加レビュー規則](docs/code-review.md)。専用レビュアーが参照先を自動で読んだと仮定せず、必要な観点を指示する。
 - 仕様・依存・動作を変えたら関連する正本とテストを更新する。文書変更時は[更新範囲と確認事項](docs/index.md#documentation-updates)を参照する。完了時は変更・検証・未確認事項を簡潔に報告する。

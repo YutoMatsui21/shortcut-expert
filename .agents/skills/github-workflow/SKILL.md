@@ -16,6 +16,7 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 **判定・制約**
 
 - CLIの利用可否は`gh --version`・`gh auth status`で確認する。
+- 管理されたWindows環境では、Gitを内部で起動する`gh`、CodeScene、専用レビュアーにも[リポジトリ限定のGit設定](../../../docs/development-tools.md#windows-workspace-git)を初回から渡す。
 - 情報取得では`--json`・`--jq`を使い、必要な項目だけを取得する。
 - 検索結果0件やコマンド失敗だけでCLIが利用不能とは判断しない。原因を確認する。
 - 認証・権限は実行環境ごとに確認する。
