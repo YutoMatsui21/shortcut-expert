@@ -397,7 +397,8 @@ internal static partial class Program
             AssertCloseAfterKeyInputOnWindow(Root);
             AssertCloseAfterKeyInputOnWindow(Other);
             AssertCloseAfterKeyInputOnWindow(Other, borderless: true);
-            AssertOwnedDialogCancelsPendingClose();
+            AssertCloseAfterOwnedDialogClick(Root);
+            AssertCloseAfterOwnedDialogClick(900);
             AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
@@ -445,7 +446,7 @@ internal static partial class Program
         }
     }
 
-    private static void AssertOwnedDialogCancelsPendingClose()
+    private static void AssertCloseAfterOwnedDialogClick(nint owner)
     {
         var candidates = new List<object>();
         using var observer = new Observer(candidates.Add);
@@ -453,13 +454,13 @@ internal static partial class Program
         {
             StartStandardClose(observer);
             // The confirmation dialog receives the click without taking foreground.
-            FixtureOtherOwner(Root);
+            FixtureOtherOwner(owner);
             FixtureTargets(Root, Other, Other);
             Equal(Forwarded, FixtureMouse(0, WM_LBUTTONDOWN, 0));
             Equal(Forwarded, FixtureMouse(0, WM_LBUTTONUP, 0));
             FixtureRootDestroyed(1);
             FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
-            Equal(0, candidates.Count);
+            Equal(owner == Root ? 0 : 1, candidates.Count);
         }
         finally
         {

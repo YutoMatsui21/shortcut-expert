@@ -21,7 +21,7 @@
 - DESTROY callback時点ではHWNDがまだ有効なケースがあるため、**有界に保留し50msごとに消滅確認**を行う。process／threadが変わった再利用や期限切れは取消。
 - 閉鎖結果の期限は全経路で**15秒**。起点は、マウスでは閉じるボタン上での解放、キーではAlt+F4が成立した時点。マウスの押下から解放までは別に1000ms以内とする。非表示・破棄の発生時刻はWindowsのイベント時刻で判定する。期限内に発生したイベントの配送と対象の照合には最大1000msの猶予を設ける。
 - 全経路で対象ウィンドウごとに閉鎖を待つ。別ウィンドウへの入力を確認できれば待機を続け、同じ対象への再操作、入力先が確定しない操作、再表示、確認ダイアログで取り消す。成立したAlt+F4のキー解放とオートリピートは同じ入力として扱う。マウスの対象照合にはポインター位置とキャプチャを、キーの対象照合にはフォーカスを利用する。[GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo) · [GUITHREADINFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-guithreadinfo)
-- フォーカスを奪わない確認ダイアログへの入力も、親と所有者をたどって特定したウィンドウへの再操作として扱う。[GetAncestor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getancestor)
+- 確認ダイアログが前面にならなくても、入力先の親と所有者をたどって特定したウィンドウが閉鎖待ちであれば、そのウィンドウへの再操作として扱う。[GetAncestor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getancestor)
 - 対象の再利用、世代変更、画面構成変更、停止では該当する保留を取り消す。
 - 最初に確認できた非表示または破棄で一度だけ記録する。非表示で記録済みの対象が後から破棄されても追加計上しない。閉鎖後のforeground変更だけをW01へ計上しない。
 

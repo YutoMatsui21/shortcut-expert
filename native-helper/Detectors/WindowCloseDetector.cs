@@ -204,6 +204,8 @@ internal sealed class WindowCloseDetector(
     internal bool Ready => policy.Ready;
     internal bool HasWaiting => waiting.Count != 0;
 
+    internal bool IsWaitingFor(nint window) => waiting.ContainsKey(window);
+
     internal bool OwnsMousePress(uint tick) => policy.OwnsMousePress(tick);
 
     internal bool HasAccessiblePress(CloseWindow window) => policy.HasAccessiblePress(window);

@@ -131,7 +131,7 @@ EXPORT Handle SetWinEventHook(unsigned min, unsigned max, Handle module, EventHo
 }
 
 EXPORT Handle GetAncestor(Handle window, unsigned flags) {
-    if (flags == 3 && window == other && other_owner) return other_owner;
+    if (flags == 3 && window == other) return other_owner ? other_owner : other;
     return window == child ? (child_reparents == 2 ? other : root) : window;
 }
 
