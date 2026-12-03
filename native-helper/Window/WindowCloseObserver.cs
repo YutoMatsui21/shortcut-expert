@@ -387,7 +387,9 @@ internal sealed class WindowCloseObserver(
         if (!IsVerifiedRecipient(recipient))
             return 0;
         nint rootOwner = GetAncestor(recipient, GA_ROOTOWNER);
-        return policy.IsWaitingFor(rootOwner) ? rootOwner : recipient;
+        return policy.IsWaitingFor(rootOwner) && !IsWindowEnabled(rootOwner)
+            ? rootOwner
+            : recipient;
     }
 
     private static bool IsVerifiedRecipient(nint window)

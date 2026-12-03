@@ -36,6 +36,7 @@ static int thread_lookup_fails;
 static int snap_style;
 static int root_destroyed;
 static int root_hidden;
+static int root_disabled;
 static int other_borderless;
 static Handle other_owner;
 static int title_buttons = 1;
@@ -85,6 +86,7 @@ EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
 
 EXPORT void FixtureRootDestroyed(int destroyed) { root_destroyed = destroyed; }
 EXPORT void FixtureRootHidden(int hidden) { root_hidden = hidden; }
+EXPORT void FixtureRootDisabled(int disabled) { root_disabled = disabled; }
 EXPORT void FixtureOtherBorderless(int enabled) { other_borderless = enabled; }
 EXPORT void FixtureOtherOwner(Handle owner) { other_owner = owner; }
 EXPORT void FixtureTitleButtons(int enabled) { title_buttons = enabled; }
@@ -155,7 +157,9 @@ EXPORT int IsWindowVisible(Handle window) {
 EXPORT int IsWindow(Handle window) {
     return window == child || (window == root && !root_destroyed) || window == other;
 }
-EXPORT int IsWindowEnabled(Handle window) { return IsWindow(window); }
+EXPORT int IsWindowEnabled(Handle window) {
+    return window == root && root_disabled ? 0 : IsWindow(window);
+}
 EXPORT int IsIconic(Handle window) { return show == 2; }
 EXPORT int IsZoomed(Handle window) { return show == 3; }
 EXPORT uint32_t GetDpiForWindow(Handle window) { return 96; }

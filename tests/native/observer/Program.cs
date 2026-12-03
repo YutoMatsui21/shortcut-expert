@@ -47,6 +47,9 @@ internal static partial class Program
     private static partial void FixtureRootHidden(int hidden);
 
     [LibraryImport(Library)]
+    private static partial void FixtureRootDisabled(int disabled);
+
+    [LibraryImport(Library)]
     private static partial void FixtureOtherBorderless(int enabled);
 
     [LibraryImport(Library)]
@@ -397,8 +400,9 @@ internal static partial class Program
             AssertCloseAfterKeyInputOnWindow(Root);
             AssertCloseAfterKeyInputOnWindow(Other);
             AssertCloseAfterKeyInputOnWindow(Other, borderless: true);
-            AssertCloseAfterOwnedDialogClick(Root);
-            AssertCloseAfterOwnedDialogClick(900);
+            AssertCloseAfterOwnedWindowClick(Root, ownerDisabled: false);
+            AssertCloseAfterOwnedWindowClick(Root, ownerDisabled: true);
+            AssertCloseAfterOwnedWindowClick(900, ownerDisabled: false);
             AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
@@ -446,25 +450,27 @@ internal static partial class Program
         }
     }
 
-    private static void AssertCloseAfterOwnedDialogClick(nint owner)
+    private static void AssertCloseAfterOwnedWindowClick(nint owner, bool ownerDisabled)
     {
         var candidates = new List<object>();
         using var observer = new Observer(candidates.Add);
         try
         {
             StartStandardClose(observer);
-            // The confirmation dialog receives the click without taking foreground.
+            // The owned window receives the click without taking foreground.
             FixtureOtherOwner(owner);
+            FixtureRootDisabled(ownerDisabled ? 1 : 0);
             FixtureTargets(Root, Other, Other);
             Equal(Forwarded, FixtureMouse(0, WM_LBUTTONDOWN, 0));
             Equal(Forwarded, FixtureMouse(0, WM_LBUTTONUP, 0));
             FixtureRootDestroyed(1);
             FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
-            Equal(owner == Root ? 0 : 1, candidates.Count);
+            Equal(ownerDisabled ? 0 : 1, candidates.Count);
         }
         finally
         {
             FixtureOtherOwner(0);
+            FixtureRootDisabled(0);
             FixtureRootDestroyed(0);
         }
     }
