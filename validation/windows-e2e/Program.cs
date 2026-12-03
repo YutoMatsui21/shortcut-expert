@@ -12,6 +12,8 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--restore", var desktop])
+            return ValidDesktopName(desktop) ? DesktopRecovery.RestoreAfterExit(desktop) : 2;
         if (CheckEnvironment() is { } unavailable)
         {
             Write(unavailable);
@@ -41,14 +43,16 @@ internal static class Program
         if (!Path.IsPathFullyQualified(executable))
             return null;
         string name = Environment.GetEnvironmentVariable("COACH_E2E_DESKTOP") ?? "";
-        if (!name.StartsWith(DesktopPrefix, StringComparison.Ordinal))
-            return null;
-        if (!Guid.TryParseExact(name[DesktopPrefix.Length..], "N", out _))
+        if (!ValidDesktopName(name))
             return null;
         string? tag = Environment.GetEnvironmentVariable("COACH_E2E_INPUT_TAG");
         nuint.TryParse(tag, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out nuint marker);
         return marker == 0 ? null : new(name, marker, executable);
     }
+
+    private static bool ValidDesktopName(string name) =>
+        name.StartsWith(DesktopPrefix, StringComparison.Ordinal)
+        && Guid.TryParseExact(name[DesktopPrefix.Length..], "N", out _);
 
     private static string? CheckEnvironment()
     {

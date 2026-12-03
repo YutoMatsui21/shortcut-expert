@@ -46,7 +46,7 @@ internal static class DesktopSupervisor
         finally
         {
             StopBeforeRestoration(commands, desktop);
-            restored = Restore(original, settings.Desktop, cursor);
+            restored = commands.RestoreWhenIdle(() => Restore(original, settings.Desktop, cursor));
             Write(restored ? "restored" : "restore-unconfirmed");
         }
         return CompletionCode(completed, restored && automation.Success);
@@ -103,7 +103,7 @@ internal static class DesktopSupervisor
         return false;
     }
 
-    private static bool Restore(nint original, string fixtureDesktop, Point? cursor)
+    internal static bool Restore(nint original, string fixtureDesktop, Point? cursor)
     {
         string current = InputDesktopName();
         if (current != fixtureDesktop)

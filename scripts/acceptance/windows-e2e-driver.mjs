@@ -1,6 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
 
 export class ValidationFailure extends Error {
   constructor(reason, status = "failed", windowsError) {
@@ -56,9 +59,13 @@ export class DesktopDriver {
   #switched = false;
   #restored = false;
   #releaseUnconfirmed = false;
+  #driver;
+  #desktop;
 
   constructor(driver, executable, env, signal) {
     this.#signal = signal;
+    this.#driver = driver;
+    this.#desktop = env.COACH_E2E_DESKTOP;
     this.#child = spawn(driver, ["--isolated-consented", executable], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
@@ -122,6 +129,7 @@ export class DesktopDriver {
   async close() {
     this.#child.stdin.end();
     const code = await this.#exit;
+    if (this.#switched && !this.#restored) await this.#restoreAfterExit();
     const restoreUnconfirmed = this.#switched && !this.#restored;
     return {
       code,
@@ -133,6 +141,20 @@ export class DesktopDriver {
           ? "input-release-unconfirmed"
           : undefined,
     };
+  }
+
+  async #restoreAfterExit() {
+    // The input producer has exited, so no suspended send can resume after this switch.
+    this.#releaseUnconfirmed = true;
+    try {
+      await exec(this.#driver, ["--restore", this.#desktop], {
+        windowsHide: true,
+        timeout: 5000,
+      });
+      this.#restored = true;
+    } catch {
+      this.#restored = false;
+    }
   }
 
   ensureRunning() {

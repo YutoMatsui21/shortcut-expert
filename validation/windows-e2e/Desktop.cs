@@ -31,6 +31,9 @@ internal static partial class E2EWin32
     [DllImport("user32.dll")]
     internal static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    internal static extern nint OpenDesktopW(string name, uint flags, bool inherit, uint access);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     internal static extern nint CreateDesktopW(
         string name,

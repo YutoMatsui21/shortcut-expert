@@ -91,7 +91,10 @@ internal sealed class Target : Form
         return QueueCursor(point, settings);
     }
 
-    private string QueueCursor(Point point, DriverSettings settings)
+    private string QueueCursor(Point point, DriverSettings settings) =>
+        commands.SendWhileRunning(() => SendCursor(point, settings));
+
+    private static string SendCursor(Point point, DriverSettings settings)
     {
         int x = Normalize(point.X, GetSystemMetrics(76), GetSystemMetrics(78));
         int y = Normalize(point.Y, GetSystemMetrics(77), GetSystemMetrics(79));
@@ -99,8 +102,6 @@ internal sealed class Target : Form
             return "cursor-position-unavailable";
         if (InputDesktopName() != settings.Desktop)
             return "desktop-changed";
-        if (commands.Disconnected)
-            return "interrupted";
         return Send([Input.Motion(new(x, y), settings.Marker)]) == 1
             ? "cursor-positioned"
             : "cursor-position-unavailable";
@@ -237,12 +238,13 @@ internal sealed class Target : Form
         return IsWindowVisible(window) && !IsIconic(window) ? null : "fixture-not-visible";
     }
 
-    private string SendBatch(Input[] inputs, string desktop)
+    private string SendBatch(Input[] inputs, string desktop) =>
+        commands.SendWhileRunning(() => InsertBatch(inputs, desktop));
+
+    private static string InsertBatch(Input[] inputs, string desktop)
     {
         if (InputDesktopName() != desktop)
             return "desktop-changed";
-        if (commands.Disconnected)
-            return "interrupted";
         uint sent = Send(inputs);
         if (sent == inputs.Length)
             return "injected";
