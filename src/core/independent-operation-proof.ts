@@ -70,18 +70,9 @@ function placementProof(value: ObjectValue, origin: Origin): boolean {
   );
 }
 function closeProof(value: ObjectValue): boolean {
-  const hidden = value.hidden === true;
-  const ageLimit =
-    value.route === "accessibility-close-button"
-      ? hidden
-        ? 5000
-        : 60000
-      : value.route === "alt-f4" && !hidden
-        ? 2000
-        : 1000;
   return (
-    (hidden || value.destroyed === true) &&
-    integer(value.inputAgeMs, ageLimit) &&
+    (value.hidden === true || value.destroyed === true) &&
+    integer(value.inputAgeMs, 15000) &&
     nullableBounds(value.monitor)
   );
 }

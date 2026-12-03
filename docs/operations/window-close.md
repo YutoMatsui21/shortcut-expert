@@ -19,9 +19,8 @@
 
 - 入力前のHWND／process／thread・monitorとnative tickを**一時的に**照合する。入力後に同じウィンドウの`EVENT_OBJECT_HIDE`と`IsWindowVisible`による非表示、または`EVENT_OBJECT_DESTROY`とHWNDの消滅を確認して成立とする。WinEventは`OBJID_WINDOW`／`CHILDID_SELF`に限定し、HIDEの発生時刻はマウス解放またはAlt+F4成立以降とする。
 - DESTROY callback時点ではHWNDがまだ有効なケースがあるため、**有界に保留し50msごとに消滅確認**を行う。process／threadが変わった再利用や期限切れは取消。
-- 標準の閉じるボタンとAlt+F4は、通常、入力から**1000ms以内**の非表示または破棄を照合する。対象が消滅済みなら、期限内に発生した破棄通知の配送をさらに最大1000ms待つ。Alt+F4では1秒以内の`EVENT_OBJECT_HIDE`を受け、非表示をまだ確定できない場合に限り、最大2秒まで破棄を照合する。ボタン解放の期限は全経路で1000ms。
-- 押下・解放の両方をUI Automationで確認した経路は、**押下から5秒以内**の破棄または解放後の`EVENT_OBJECT_HIDE`を待つ。5秒以内に破棄が始まった場合は通知の配送・ハンドル消滅を最大1秒待つ。5秒以内のHIDEを受け、非表示をまだ確定できない場合に限り、**押下から最大60秒**まで同じウィンドウの破棄を照合する。
-- UI Automationで確認したクリックは対象ウィンドウごとに破棄を待つ。別ウィンドウへの入力を確認できれば待機を続け、同じ対象への再操作、入力先が確定しない操作、再表示、確認ダイアログで取り消す。マウスの対象照合にはポインター位置とキャプチャを、キーの対象照合にはフォーカスを利用する。[GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo) · [GUITHREADINFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-guithreadinfo)
+- 閉鎖結果の期限は全経路で**15秒**。起点は、マウスでは閉じるボタン上での解放、キーではAlt+F4が成立した時点。マウスの押下から解放までは別に1000ms以内とする。非表示・破棄の発生時刻はWindowsのイベント時刻で判定する。期限内に発生したイベントの配送と対象の照合には最大1000msの猶予を設ける。
+- 全経路で対象ウィンドウごとに閉鎖を待つ。別ウィンドウへの入力を確認できれば待機を続け、同じ対象への再操作、入力先が確定しない操作、再表示、確認ダイアログで取り消す。成立したAlt+F4のキー解放とオートリピートは同じ入力として扱う。マウスの対象照合にはポインター位置とキャプチャを、キーの対象照合にはフォーカスを利用する。[GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo) · [GUITHREADINFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-guithreadinfo)
 - 対象の再利用、世代変更、画面構成変更、停止では該当する保留を取り消す。
 - 最初に確認できた非表示または破棄で一度だけ記録する。非表示で記録済みの対象が後から破棄されても追加計上しない。閉鎖後のforeground変更だけをW01へ計上しない。
 
@@ -29,13 +28,15 @@
 
 背後の閉じるボタンのクリックでは、W01の直接クリックの開始条件とドラッグ判定を使う。同一対象への物理解放は押下から1000ms以内、前面化の発生はWindowsのイベント時刻で押下から500ms以内を条件とし、前面化通知の配送は押下から1500ms以内まで受け付ける。非表示または破棄を確認した場合は、その最初の事象より後に発生した前面化を除外する。通知時点でPIDを取得できない場合は、同じHWNDとスレッドの破棄を照合する。非表示の後の破棄はW01の対象照合に使い、W11の件数は1件のままとする。W01とW11の証拠を独立に採用し、両方あれば同じ取引で送る。閉鎖後に別のウィンドウが前面に出たことは切替の証拠に使わない。
 
+同じクリックでW11が待機中の場合、確認済みのW01はW11の確定・取消・期限切れまで保持する。閉じるボタン以外のW01には[切替の判定期限](window-switch.md)を適用する。
+
 共通`GestureManager`に入力由来・解放／Alt+F4成立時刻・世代内の寿命を保持し、`ResultComposer`からv2の`independent-results`内の`close` Proofを一度だけ送る。同一対象照合・`destroyed`・有界な`inputAgeMs`・入力前monitorを渡す。閉鎖に伴うforegroundは共通Gestureの入力由来で識別し、W01へ流用しない。旧`window-close/window-close-v1`の読み取り・fixture互換は維持する。HWND／PID／thread／tick、生入力・ウィンドウ名は渡さず、既存の日別集計を使う。Mainの厳格parse→Core採用→SQLite保存後通知と3学習状態を共用する。旧window型の読み取り互換は残すが、新helperの閉鎖経路はv2専用。
 
-結果は`hidden: true`または`destroyed: true`のどちらか一方を送る。UI Automationの経路は`accessibility-close-button`で識別し、非表示は受信側が5000ms、破棄は60000msまで許容する。別々のウィンドウを閉じた場合、入力順と結果の確定順が異なっていてもそれぞれ1件ずつ保存する。
+結果は`hidden: true`または`destroyed: true`のどちらか一方を送る。UI Automationの経路は`accessibility-close-button`で識別する。受信側は全経路で、入力成立から結果イベントまでの`inputAgeMs`を15000ms以下に制限する。別々のウィンドウを閉じた場合、入力順と結果の確定順が異なっていてもそれぞれ1件ずつ保存する。
 
 ## 4. テスト・実測の限界
 
-- `tests/native/policy/IndependentCloseTests.cs`：独立Detector・共通Gesture・Composerからの単一候補、Stop/Reset・同一世代の旧lease・遅延確定、別ウィンドウの並行待ちと逆順の破棄、再操作・再表示・期限超過による取消をfixtureで確認。
+- `tests/native/policy/IndependentCloseTests.cs` は、マウスとAlt+F4の並行待ち、逆順での確定、キー解放・リピート、対象ごとの取消、Stop/Reset、旧lease、W01との複合記録をfixtureで確認する。
 - `tests/native/policy/WindowCloseTests.cs`：入力・破棄・取消・hide・別対象・遅延／HWND再利用・repeat・世代停止。`tests/operations/window-close-detection.test.ts`／`tests/native/native-operation-policy.test.ts`でv2検証・Core／SQLiteへ接続。
 - `tests/integration/candidate-to-page-model-data-flow.test.ts`と隔離smoke：3学習状態、ページモデル、通知adapter、停止・保存失敗／ACK喪失の非重複と復旧。
 - **実機検証入口**：本人の明示同意後、`validation/window-close/`の手動パネルでARMからFINISHまで（自動キー送出なし）。8ケースの結果・途中の見逃し原因・同じbuildかどうかの区別は[検証記録](https://github.com/YutoMatsui21/shortcut-expert/issues/39)に保存。

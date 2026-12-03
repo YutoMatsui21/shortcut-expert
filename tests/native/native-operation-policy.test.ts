@@ -115,7 +115,8 @@ async function verifyIndependentInputPersistence(
     }
   }
   await acceptParallelCloses(coach, parallelCloseSamples);
-  expected.W11.mouse += 2;
+  expected.W11.mouse += 1;
+  expected.W11.key += 2;
   assert.deepEqual(
     (await repository.load("2026-11-15")).counts["2026-11-15"],
     expected,
@@ -123,7 +124,7 @@ async function verifyIndependentInputPersistence(
 }
 
 async function acceptParallelCloses(coach: DurableCoach, lines: string[]) {
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   const candidates = lines.map((line) => {
     const candidate = candidateV2(parseObserverMessage(line));
     assert.ok(candidate);
@@ -135,11 +136,11 @@ async function acceptParallelCloses(coach: DurableCoach, lines: string[]) {
   });
   assert.deepEqual(
     candidates.map((value) => value.transaction),
-    [2, 1],
+    [3, 2, 1],
   );
   coach.begin(1);
   for (const candidate of candidates) await coach.accept(candidate);
-  await coach.accept({ ...candidates[1], sequence: 3 });
+  await coach.accept({ ...candidates[2], sequence: 4 });
 }
 
 test(

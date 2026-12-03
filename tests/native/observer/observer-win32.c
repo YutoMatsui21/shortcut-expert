@@ -13,6 +13,11 @@ typedef struct { unsigned size; Rect monitor, work; unsigned flags; } MonitorInf
 typedef struct { unsigned size; Rect bar; unsigned state[6]; Rect bounds[6]; } TitleInfo;
 typedef struct { Point point; unsigned data, flags, time; uintptr_t extra; } MouseData;
 typedef struct { unsigned key, scan, flags, time; uintptr_t extra; } KeyData;
+typedef struct {
+    unsigned size, flags;
+    Handle active, focus, capture, menu_owner, move_size, caret;
+    Rect caret_bounds;
+} GuiThreadInfo;
 typedef Handle (*InputHook)(int, Handle, void *);
 typedef void (*EventHook)(Handle, unsigned, Handle, int, int, unsigned, unsigned);
 typedef int (*WindowCallback)(Handle, Handle);
@@ -126,6 +131,11 @@ EXPORT Handle GetAncestor(Handle window, unsigned flags) {
 }
 
 EXPORT Handle GetForegroundWindow(void) { return foreground; }
+EXPORT int GetGUIThreadInfo(unsigned thread, GuiThreadInfo *info) {
+    info->active = foreground;
+    info->focus = foreground;
+    return 1;
+}
 EXPORT Handle GetDesktopWindow(void) { return 1; }
 EXPORT Handle GetShellWindow(void) { return 2; }
 EXPORT Handle GetWindow(Handle window, unsigned command) { return 0; }

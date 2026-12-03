@@ -433,13 +433,10 @@ internal sealed class WindowCloseObserver(
         if (generation == 0)
             return;
         buttons.Invalidate();
-        if (policy.HasWaiting && input.Down)
-            policy.Interrupt(KeyRecipient(input));
-        var previous = policy.Target;
         bool f4Pressed = input is { Key: VK_F4, Down: true };
         if (f4Pressed)
             ReportF4();
-        policy.Key(
+        bool started = policy.Key(
             new(
                 input.Key,
                 f4Pressed ? Read(GetForegroundWindow()) : null,
@@ -448,9 +445,10 @@ internal sealed class WindowCloseObserver(
             {
                 Down = input.Down,
                 Injected = KeyInjected(input),
-            }
+            },
+            policy.HasWaiting && input.Down ? () => KeyRecipient(input) : null
         );
-        if (previous is null && policy.Target is not null)
+        if (started)
             diagnostic?.Invoke(CloseReason.PendingKey);
     }
 

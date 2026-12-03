@@ -5,7 +5,6 @@ using Point = NativeMethods.Point;
 // W11 keeps physical press validation separate from target lifecycles after release.
 internal sealed class WindowCloseDetector(
     DetectionSession session,
-    GestureManager gestures,
     CandidateSink sink,
     Func<long> now,
     Func<string>? date = null,
@@ -212,8 +211,7 @@ internal sealed class WindowCloseDetector(
     internal bool TracksActivation(nint window) => Find(window)?.Activation is not null;
 
     internal bool IsCloseInput(long at) =>
-        gestures.IsCloseInput(at)
-        || active?.Gestures.IsCloseInput(at) == true
+        active?.Gestures.IsCloseInput(at) == true
         || recentReleased?.Gestures.IsCloseInput(at) == true;
 
     internal IEnumerable<CloseWindow> Targets()
@@ -228,7 +226,6 @@ internal sealed class WindowCloseDetector(
     {
         Stop();
         generation = epoch;
-        gestures.Reset(epoch);
     }
 
     internal void Stop()
@@ -236,7 +233,6 @@ internal sealed class WindowCloseDetector(
         Cancel();
         generation = 0;
         policy = new();
-        gestures.Reset(0);
     }
 
     internal void Cancel()
@@ -258,7 +254,6 @@ internal sealed class WindowCloseDetector(
     {
         active?.Cancel();
         active = null;
-        gestures.Reset(generation);
     }
 
     // Zero denotes an input whose recipient cannot be established.
@@ -294,9 +289,6 @@ internal sealed class WindowCloseDetector(
             return false;
         EndPreviousActivation(observed.Time.At);
         var current = active;
-        if (current is null)
-            gestures.Reset(generation);
-        var before = policy.ReleasedAt;
         current?.Activation?.Release(observed);
         policy.Mouse(observed);
         if (current is null)
@@ -304,7 +296,7 @@ internal sealed class WindowCloseDetector(
             BeginMouse(observed);
             return false;
         }
-        return UpdateMouse(current, before, observed.Time.At);
+        return UpdateMouse(current, observed.Time.At);
     }
 
     private void BeginMouse(WindowClosePolicy.MouseInput observed)
@@ -318,44 +310,52 @@ internal sealed class WindowCloseDetector(
         active = Begin(target, "mouse", observed.Time.At, activation);
     }
 
-    private bool UpdateMouse(Transaction current, long? before, long at)
+    private bool UpdateMouse(Transaction current, long at)
     {
         var closeRelease = policy.ReleasedAt;
-        if (before is null && (closeRelease ?? current.Activation?.ReleasedAt) is { } released)
-        {
-            current.Gestures.AwaitResult(current.Input.Gesture, released);
-            if (policy.ReleasedAccessible || current.Activation is not null)
-                WaitForResult(current);
-        }
+        if ((closeRelease ?? current.Activation?.ReleasedAt) is { } released)
+            WaitForResult(current, released);
         Finish(current, null, at);
-        return before is null && closeRelease.HasValue;
+        return closeRelease.HasValue;
     }
 
-    private void WaitForResult(Transaction transaction)
+    private void WaitForResult(Transaction transaction, long released)
     {
         Interrupt(transaction.Target.Handle);
+        transaction.Gestures.AwaitResult(transaction.Input.Gesture, released);
         waiting.Add(transaction.Target.Handle, transaction);
         recentReleased = transaction;
         active = null;
-        policy = new();
-        policy.Neutral();
+        policy = policy.ContinueInput();
     }
 
-    internal void Key(WindowClosePolicy.KeyInput observed)
+    internal bool Key(WindowClosePolicy.KeyInput observed, Func<nint>? recipient = null)
     {
-        if (generation == 0)
-            return;
+        if (generation == 0 || policy.Key(observed))
+            return false;
         if (observed.Down)
-        {
             EndPreviousActivation(observed.Time.At);
-            if (active is null)
-                gestures.Reset(generation);
-        }
-        policy.Key(observed);
-        if (policy.Target is { } target)
-            active ??= Begin(target, "key", observed.Time.At);
-        else if (active is not null)
+        if (QueueKeyClose())
+            return true;
+        if (observed.Down)
+            InterruptKeyRecipient(recipient);
+        if (policy.Target is null)
             CancelActive();
+        return false;
+    }
+
+    private void InterruptKeyRecipient(Func<nint>? recipient)
+    {
+        if (HasWaiting)
+            Interrupt(recipient?.Invoke() ?? 0);
+    }
+
+    private bool QueueKeyClose()
+    {
+        if (policy.ReleasedAt is not { } started || policy.Target is not { } target)
+            return false;
+        WaitForResult(Begin(target, "key", started), started);
+        return true;
     }
 
     private void EndPreviousActivation(long at)
@@ -378,10 +378,8 @@ internal sealed class WindowCloseDetector(
         ClickActivation? activation = null
     )
     {
-        bool independent = policy.AccessiblePress || activation is not null;
-        var owner = independent ? new GestureManager() : gestures;
-        if (independent)
-            owner.Reset(generation);
+        var owner = new GestureManager();
+        owner.Reset(generation);
         var identity = new WindowState(target.Process, "", 0, null, target.Monitor);
         var input = owner.Begin(
             new(target.Handle, new(at, identity)),
@@ -392,8 +390,6 @@ internal sealed class WindowCloseDetector(
                 session.Allocator(generation)()
             )
         );
-        if (policy.ReleasedAt is { } released)
-            owner.AwaitResult(input.Gesture, released);
         return new(target, policy, new(owner, input, session.Lease(generation)), activation);
     }
 
@@ -403,12 +399,6 @@ internal sealed class WindowCloseDetector(
             return;
         activation.Foreground(notice);
         Finish(transaction, null, notice.Time.At);
-    }
-
-    internal void Foreground(WindowClosePolicy.ForegroundChange change)
-    {
-        if (Target is { } current)
-            Foreground(current.Handle, change);
     }
 
     internal void Foreground(nint target, WindowClosePolicy.ForegroundChange change)
@@ -452,12 +442,6 @@ internal sealed class WindowCloseDetector(
         Finish(transaction, completed, observed.Time.At);
     }
 
-    internal void Poll(WindowClosePolicy.Presence presence)
-    {
-        if (Target is { } target)
-            Poll(target.Handle, presence);
-    }
-
     internal void Poll(nint window, WindowClosePolicy.Presence presence)
     {
         if (Find(window) is not { } transaction)
@@ -465,9 +449,7 @@ internal sealed class WindowCloseDetector(
         transaction.Activation?.ObservePresence(presence);
         var tracked = transaction.Policy;
         bool trackedClose = tracked.Target is not null;
-        var completed = tracked.DestroyPending
-            ? tracked.ConfirmGone(presence)
-            : tracked.Poll(presence);
+        var completed = tracked.Poll(presence);
         transaction.Activation?.ObserveClose(completed);
         Finish(transaction, completed, presence.At);
         if (trackedClose && CloseWasCanceled(tracked, completed))

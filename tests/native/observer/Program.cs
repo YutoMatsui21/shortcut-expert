@@ -388,6 +388,8 @@ internal static partial class Program
             FixtureProcess((uint)target.Id);
             AssertInactiveCaptionCancellation();
             AssertInactiveCloseCompound(accessibility: false);
+            AssertCloseAfterKeyInputOnWindow(Root);
+            AssertCloseAfterKeyInputOnWindow(Other);
             AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
@@ -411,6 +413,30 @@ internal static partial class Program
                 target.Kill();
                 throw new InvalidOperationException("The fixture target did not exit.");
             }
+        }
+    }
+
+    private static void AssertCloseAfterKeyInputOnWindow(nint recipient)
+    {
+        var candidates = new List<object>();
+        using var observer = new Observer(candidates.Add);
+        FixtureState(SW_SHOWNORMAL, 0);
+        FixtureTargets(Root, Root, Root);
+        FixtureHit(HTCLOSE, HTCLOSE, 0, 0);
+        observer.Start(1);
+        try
+        {
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONDOWN, 0, 780, 10));
+            Equal(Forwarded, FixtureMouseAt(0, WM_LBUTTONUP, 0, 780, 10));
+            FixtureTargets(recipient, recipient, recipient);
+            Equal(Forwarded, FixtureKey(0, WM_KEYDOWN, 0x41, 0));
+            FixtureRootDestroyed(1);
+            FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
+            Equal(recipient == Root ? 0 : 1, candidates.Count);
+        }
+        finally
+        {
+            FixtureRootDestroyed(0);
         }
     }
 

@@ -10,7 +10,8 @@ internal static partial class Program
         DelayedCloseActivationScenarios();
         HiddenCloseActivationScenarios();
         IndependentCloseLifecycleScenarios();
-        AccessibilityCloseScenarios();
+        CheckParallelCloses();
+        CheckWaitingCancellation();
     }
 
     private static void HiddenCloseActivationScenarios()
@@ -63,6 +64,7 @@ internal static partial class Program
             string mode in new[]
             {
                 "both",
+                "both-after-delayed-close",
                 "activation-delivered-late",
                 "activation-after-next-input",
                 "close-only",
@@ -130,24 +132,21 @@ internal static partial class Program
             );
     }
 
-    private static void AccessibilityCloseScenarios()
+    private static void CheckParallelCloses()
     {
-        foreach (string mode in new[] { "destroy", "late-callback", "expired", "hide", "mixed" })
-            Check(
-                $"accessibility close {mode}",
-                () => new CloseReplayFixture(true, mode).ReplayAccessible()
-            );
         Check(
-            "accessibility closes complete out of input order",
+            "standard click and two Alt+F4 closes complete out of input order",
             () => new CloseReplayFixture(true, "parallel").ReplayOverlappingCloses()
         );
-        foreach (
-            string mode in new[] { "destroy", "hide-only", "late-hide", "reshown", "wrong-thread" }
-        )
-            Check(
-                $"alt+f4 after hide {mode}",
-                () => new CloseReplayFixture(false, mode).ReplayKeyAfterHide()
-            );
+        Check(
+            "UIA press with a native close release uses the same wait",
+            () => new CloseReplayFixture(true, "mixed").ReplayMixedButton()
+        );
+    }
+
+    private static void CheckWaitingCancellation()
+    {
+        foreach (string route in new[] { "close-button", "accessibility-close-button", "alt-f4" })
         foreach (
             string mode in new[]
             {
@@ -156,8 +155,6 @@ internal static partial class Program
                 "unknown",
                 "shown",
                 "polled-visible",
-                "late-hide",
-                "wrong-hide-thread",
                 "hard-deadline",
                 "modal",
                 "reuse",
@@ -166,8 +163,8 @@ internal static partial class Program
             }
         )
             Check(
-                $"accessibility close interruption {mode}",
-                () => new CloseReplayFixture(true, mode).ReplayInterruption()
+                $"close interruption {route}/{mode}",
+                () => new CloseReplayFixture(route != "alt-f4", mode).ReplayInterruption(route)
             );
     }
 
@@ -176,7 +173,6 @@ internal static partial class Program
         private readonly bool mouse;
         private readonly string mode;
         private readonly DetectionSession session = new();
-        private readonly GestureManager gestures = new();
         private readonly List<object> messages = new();
         private readonly CloseWindow target = new(11, 7, 8, new(0, 0, 1920, 1080));
         private readonly WindowCloseDetector detector;
@@ -193,7 +189,7 @@ internal static partial class Program
             session.Start(1);
             var sink = new CandidateSink(messages.Add);
             sink.Start(1, 2);
-            detector = new(session, gestures, sink, () => at, () => "2026-11-15");
+            detector = new(session, sink, () => at, () => "2026-11-15");
             detector.Start(1);
             detector.Neutral(true);
         }
@@ -204,11 +200,9 @@ internal static partial class Program
                 PressCloseButton();
             else
                 PressAltF4();
-            Equal(true, gestures.IsCloseInput(160));
-            Equal(false, gestures.IsCloseInput(1101));
-            Equal(false, gestures.IsCloseInput(99));
-            if (!mouse || mode != "unreleased")
-                Equal(mouse ? 150L : 100L, gestures.Current!.ReleasedAt!.Value);
+            Equal(true, detector.IsCloseInput(160));
+            Equal(false, detector.IsCloseInput(1101));
+            Equal(false, detector.IsCloseInput(99));
         }
 
         private void PressCloseButton()
@@ -223,7 +217,7 @@ internal static partial class Program
         internal void ReplayHidden(bool accessible)
         {
             if (accessible)
-                ClickAccessible(target);
+                ClickClose(target, accessible: true);
             else
                 Press();
             at = 180;
@@ -244,7 +238,7 @@ internal static partial class Program
             at = 230;
             detector.Destroy(new(11, 8, false, new(230, at)));
             Equal(1, messages.Count);
-            AssertProof(85, hidden: true);
+            AssertProof(mouse ? 35 : 85, hidden: true);
         }
 
         internal void ReplayInactiveClick()
@@ -265,7 +259,7 @@ internal static partial class Program
             );
             ReplayInactiveWindowHide();
             ReplayDeferredActivation();
-            at = 1620;
+            at = Math.Max(at, mode is "switch-only" or "no-result" ? 16_200 : 1620);
             detector.Poll(11, new(true, true, at) { Visible = true });
             AssertInactiveClickOutput();
         }
@@ -298,8 +292,8 @@ internal static partial class Program
         {
             if (mode is not ("switch-only" or "release-outside-button" or "no-result"))
             {
-                at = 160;
-                detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 159, target.Thread));
+                at = mode == "both-after-delayed-close" ? 10_000 : 160;
+                detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, (uint)at - 1, target.Thread));
                 detector.Poll(11, new(true, true, at) { Visible = false });
             }
         }
@@ -326,7 +320,11 @@ internal static partial class Program
         {
             string[] expected = mode switch
             {
-                "both" or "activation-delivered-late" => ["W01", "W11"],
+                "both" or "both-after-delayed-close" or "activation-delivered-late" =>
+                [
+                    "W01",
+                    "W11",
+                ],
                 "switch-only" or "release-outside-button" => ["W01"],
                 "no-result" => [],
                 _ => ["W11"],
@@ -448,7 +446,7 @@ internal static partial class Program
             Equal(1, messages.Count);
         }
 
-        internal void ReplayAccessible()
+        internal void ReplayMixedButton()
         {
             var hit = new WindowClosePolicy.ClickTarget(target, true, true)
             {
@@ -456,133 +454,85 @@ internal static partial class Program
             };
             detector.Mouse(new(WM_LBUTTONDOWN, hit, new(100, at)));
             at = 150;
-            detector.Mouse(
-                new(WM_LBUTTONUP, hit with { Accessibility = mode != "mixed" }, new(150, at))
-            );
-            if (mode is "hide" or "mixed")
-                detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 493));
-            detector.Foreground(11, new(12, false, true));
-            at = 1400;
-            detector.Poll(11, new(true, true, at));
-            Equal(0, messages.Count);
-            DeliverAccessibleDestroy();
-            AssertAccessibleOutput();
-        }
-
-        private void DeliverAccessibleDestroy()
-        {
-            if (mode == "late-callback")
-            {
-                at = 5200;
-                detector.Poll(11, new(false, false, at));
-            }
-            var (callbackAt, nativeTick) = AccessibleDestroyTiming();
-            at = callbackAt;
-            if (mode != "hide")
-                detector.Destroy(new(11, 8, mode != "late-callback", new(nativeTick, at)));
-            if (mode != "late-callback")
-                Equal(0, messages.Count);
-            at += 20;
-            detector.Poll(11, new(false, false, at));
-        }
-
-        private (long Receipt, uint Source) AccessibleDestroyTiming() =>
-            mode switch
-            {
-                "late-callback" => (5300, 5099u),
-                "expired" => (5130, 5101u),
-                _ => (3000, 2980u),
-            };
-
-        private void AssertAccessibleOutput()
-        {
-            if (mode is "destroy" or "late-callback")
-            {
-                AssertProof(
-                    mode == "destroy" ? 2880 : 4999,
-                    IndependentCloseRoute.AccessibilityCloseButton
-                );
-            }
-            else
-            {
-                at = 60101;
-                detector.Poll(11, new(mode == "hide", true, at));
-                Equal(false, detector.Tracks(11));
-                Equal(0, messages.Count);
-            }
+            detector.Mouse(new(WM_LBUTTONUP, hit with { Accessibility = false }, new(150, at)));
+            at = 15_150;
+            detector.Destroy(new(11, 8, false, new((uint)at, at)));
+            AssertProof(15_000, IndependentCloseRoute.CloseButton);
         }
 
         internal void ReplayOverlappingCloses()
         {
-            ClickAccessible(target);
-            detector.Lifecycle(new(EVENT_OBJECT_HIDE, target.Handle, 270));
+            ClickClose(target, accessible: false);
             at = 400;
             var other = target with { Handle = 12 };
-            ClickAccessible(other);
-            at = 3290;
-            detector.Destroy(new(other.Handle, other.Thread, false, new(3290, at)));
-            Equal(1, messages.Count);
-            at = 59100;
-            detector.Destroy(new(target.Handle, target.Thread, false, new(59100, at)));
-            Equal(2, messages.Count);
+            PressAltF4(other);
+            RepeatCloseKeys(other);
+            var third = target with { Handle = 13 };
+            at = 600;
+            PressAltF4(third);
+            at = 13_000;
+            foreach (var window in new[] { third, other, target })
+                detector.Destroy(new(window.Handle, window.Thread, false, new((uint)at, at)));
+            Equal(3, messages.Count);
 
-            var first = (CandidateEnvelope)messages[0];
-            var second = (CandidateEnvelope)messages[1];
-            Equal(2, first.transaction);
-            Equal(1, second.transaction);
-            Equal(1, first.sequence);
-            Equal(2, second.sequence);
+            var envelopes = messages.Cast<CandidateEnvelope>().ToArray();
+            for (int index = 0; index < envelopes.Length; index++)
+            {
+                Equal(3 - index, envelopes[index].transaction);
+                Equal(index + 1, envelopes[index].sequence);
+            }
             parallelCloseSamples = messages
                 .Select(value => System.Text.Json.JsonSerializer.Serialize(value))
                 .ToArray();
         }
 
-        private void ClickAccessible(CloseWindow window)
+        private void ClickClose(CloseWindow window, bool accessible)
         {
             var hit = new WindowClosePolicy.ClickTarget(window, true, true)
             {
-                Accessibility = true,
+                Accessibility = accessible,
             };
             detector.Mouse(new(WM_LBUTTONDOWN, hit, new((uint)at, at)));
             at += 50;
             detector.Mouse(new(WM_LBUTTONUP, hit, new((uint)at, at)));
         }
 
-        internal void ReplayInterruption()
+        internal void ReplayInterruption(string route)
         {
-            ClickAccessible(target);
-            uint hide = mode == "late-hide" ? 5101u : 500u;
-            detector.Lifecycle(
-                new(EVENT_OBJECT_HIDE, 11, hide, mode == "wrong-hide-thread" ? 9u : 8u)
-            );
+            if (mouse)
+                ClickClose(target, route == "accessibility-close-button");
+            else
+                PressAltF4();
+            detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 500, 8));
             at = 600;
-            InterruptAccessibleClose();
-            at = mode == "hard-deadline" ? 60101 : 12100;
-            detector.Destroy(new(11, 8, false, new((uint)at, at)));
+            InterruptWaitingClose();
+            at = 15_300;
+            uint tick = mode == "hard-deadline" ? 15_200u : 15_000u;
+            detector.Destroy(new(11, 8, false, new(tick, at)));
             Equal(mode == "other-target" ? 1 : 0, messages.Count);
             Equal(false, detector.Tracks(11));
         }
 
-        private void InterruptAccessibleClose()
+        private void InterruptWaitingClose()
         {
             switch (mode)
             {
                 case "same-target":
                 case "other-target":
                 case "unknown":
-                    detector.Interrupt(InterruptingWindow());
+                    detector.Key(new(0x41, null, new(600, at)) { Down = true }, InterruptingWindow);
                     break;
                 case "stop":
                 case "reset":
                     StopOrReset();
                     break;
                 default:
-                    ObserveAccessibleWindowChange();
+                    ObserveWaitingWindowChange();
                     break;
             }
         }
 
-        private void ObserveAccessibleWindowChange()
+        private void ObserveWaitingWindowChange()
         {
             switch (mode)
             {
@@ -590,7 +540,7 @@ internal static partial class Program
                     detector.Lifecycle(new(EVENT_OBJECT_SHOW, 11, 601, 8));
                     break;
                 case "polled-visible":
-                    detector.Poll(11, new(true, true, 5101) { Visible = true });
+                    detector.Poll(11, new(true, true, 15_250) { Visible = true });
                     break;
                 case "modal":
                     detector.Foreground(11, new(12, true, false));
@@ -617,33 +567,29 @@ internal static partial class Program
                 detector.Start(1);
         }
 
-        private void PressAltF4()
+        private void PressAltF4() => PressAltF4(target);
+
+        private void PressAltF4(CloseWindow window)
         {
-            detector.Key(new(VK_LMENU, target, new(99, 99)) { Down = true, Injected = false });
-            detector.Key(new(VK_F4, target, new(100, at)) { Down = true, Injected = false });
+            detector.Key(
+                new(VK_LMENU, window, new((uint)at - 1, at - 1)) { Down = true },
+                () => window.Handle
+            );
+            detector.Key(
+                new(VK_F4, window, new((uint)at, at)) { Down = true },
+                () => window.Handle
+            );
         }
 
-        internal void ReplayKeyAfterHide()
+        private void RepeatCloseKeys(CloseWindow window)
         {
-            PressAltF4();
-            uint hideTick = mode == "late-hide" ? 1101u : 459u;
-            detector.Lifecycle(
-                new(EVENT_OBJECT_HIDE, target.Handle, hideTick, mode == "wrong-thread" ? 9u : 8u)
+            detector.Key(
+                new(VK_F4, window, new((uint)++at, at)) { Down = true },
+                () => target.Handle
             );
-            if (mode == "reshown")
-                detector.Lifecycle(new(EVENT_OBJECT_SHOW, target.Handle, 600, 8));
-            at = 1110;
-            detector.Poll(new(true, true, at));
-            at = 1227;
-            if (mode != "hide-only")
-                detector.Destroy(new(target.Handle, target.Thread, true, new(1194, at)));
-            Equal(0, messages.Count);
-            at = mode == "hide-only" ? 2101 : 1230;
-            detector.Poll(new(mode == "hide-only", true, at));
-            Equal(false, detector.Tracks(target.Handle));
-            Equal(mode == "destroy" ? 1 : 0, messages.Count);
-            if (mode == "destroy")
-                AssertProof(1130, IndependentCloseRoute.AltF4);
+            detector.Key(new(VK_LMENU, null, new((uint)++at, at)) { Down = true }, () => 0);
+            detector.Key(new(VK_F4, null, new((uint)++at, at)));
+            detector.Key(new(VK_LMENU, null, new((uint)++at, at)));
         }
 
         internal void Interrupt()
@@ -651,7 +597,7 @@ internal static partial class Program
             InterruptBeforeClose();
             if (mouse || ReportsHideForKey())
                 detector.Lifecycle(new(EVENT_OBJECT_HIDE, 11, 175));
-            detector.Foreground(new(12, false, true));
+            detector.Foreground(11, new(12, false, true));
         }
 
         private void InterruptBeforeClose()
@@ -670,7 +616,7 @@ internal static partial class Program
                     session.Start(1);
                     break;
                 case "modal":
-                    detector.Foreground(new(12, true, true));
+                    detector.Foreground(11, new(12, true, true));
                     break;
                 case "injected":
                     detector.Key(new(0x41, null, new(170, 170)) { Down = true, Injected = true });
@@ -695,7 +641,7 @@ internal static partial class Program
 
         private void DeliverDestroy()
         {
-            at = mode == "timeout" ? 2101 : 200;
+            at = mode == "timeout" ? 16_200 : 200;
             detector.Destroy(
                 new(mode == "foreign" ? 12 : 11, 8, mode.StartsWith("deferred"), new(200, at))
             );
@@ -704,11 +650,11 @@ internal static partial class Program
         private void DeliverLateDestroy()
         {
             bool alive = mode == "delayed-callback-alive";
-            at = 1101;
+            at = 15_350;
             if (!alive)
-                detector.Poll(new(false, false, at));
-            at = 1200;
-            uint tick = mode == "delayed-callback-late-tick" ? 1101u : 200u;
+                detector.Poll(11, new(false, false, at));
+            at = 15_400;
+            uint tick = mode == "delayed-callback-late-tick" ? 15_200u : 200u;
             detector.Destroy(new(11, 8, alive, new(tick, at)));
         }
 
@@ -718,8 +664,8 @@ internal static partial class Program
                 return;
             if (mode == "deferred-stop")
                 detector.Stop();
-            at = mode == "deferred-timeout" ? 1101 : 210;
-            detector.Poll(new(mode == "deferred-reuse", false, at));
+            at = mode == "deferred-timeout" ? 16_200 : 210;
+            detector.Poll(11, new(mode == "deferred-reuse", false, at));
         }
 
         internal void AssertOutput()
@@ -727,11 +673,8 @@ internal static partial class Program
             Equal(Accepted ? 1 : 0, messages.Count);
             if (Accepted)
                 AssertProof();
-            at =
-                Accepted ? 220
-                : mouse ? 1101
-                : 2101;
-            detector.Poll(new(true, true, at));
+            at = Accepted ? 220 : 16_200;
+            detector.Poll(11, new(true, true, at));
             detector.Destroy(new(11, 8, false, new(220, at)));
             Equal(Accepted ? 1 : 0, messages.Count);
         }
@@ -750,7 +693,7 @@ internal static partial class Program
             Equal(!hidden, proof.destroyed);
             Equal(hidden, proof.hidden);
             if (expectedAge is not null || mode == "delayed-callback")
-                Equal(expectedAge ?? 100L, proof.inputAgeMs);
+                Equal(expectedAge ?? (mouse ? 50L : 100L), proof.inputAgeMs);
             if (expectedRoute is { } route)
                 Equal(route, proof.route);
             independentMouseSamples.Add(

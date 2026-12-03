@@ -307,9 +307,9 @@ function assertInputAgeBoundaries() {
     [2, "mouse", "mouse-state-fallback", 500, 0],
     [3, "mouse", "caption-edge-drag", 1000, 0],
     [3, "key", "win-held-arrows", 15000, 0],
-    [4, "mouse", "close-button", 1000, 0],
-    [4, "mouse", "accessibility-close-button", 60000, 0],
-    [4, "key", "alt-f4", 2000, 0],
+    [4, "mouse", "close-button", 15000, 0],
+    [4, "mouse", "accessibility-close-button", 15000, 0],
+    [4, "key", "alt-f4", 15000, 0],
   ] as const) {
     const proof = {
       ...proofs[index],
@@ -392,8 +392,14 @@ test("close proof accepts a confirmed hidden window for mouse or key", () => {
       null,
     );
     assert.equal(accepts({ ...base, route, hidden: false }, origin), null);
+    assert.ok(
+      accepts({ ...base, route, hidden: true, inputAgeMs: 15000 }, origin),
+    );
+    assert.equal(
+      accepts({ ...base, route, hidden: true, inputAgeMs: 15001 }, origin),
+      null,
+    );
   }
-  assert.equal(accepts({ ...base, hidden: true, inputAgeMs: 1001 }), null);
 });
 
 test("raw JSON duplicate keys reject at every level including escaped names", async () => {
