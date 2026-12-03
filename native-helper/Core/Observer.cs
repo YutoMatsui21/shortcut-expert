@@ -469,6 +469,22 @@ internal sealed class Observer : IDisposable
     private bool ObserveMouse(nint message, nint data)
     {
         var mouse = Marshal.PtrToStructure<MouseData>(data);
+#if WINDOWS_E2E
+        if (
+            !E2EInput.TryAdmit(
+                mouse.Extra,
+                ref mouse.Flags,
+                LLMHF_INJECTED,
+                LLMHF_LOWER_IL_INJECTED
+            )
+        )
+        {
+            // Cursor positioning on the private desktop is outside the test gesture.
+            if (message != 0x200)
+                CancelInput();
+            return false;
+        }
+#endif
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
         {
@@ -481,7 +497,7 @@ internal sealed class Observer : IDisposable
             probeRelease && GetPhysicalCursorPos(out Point entry) ? entry : null;
         DispatchRawMouse(message, mouse);
         if (message == WM_LBUTTONDOWN)
-            return ObserveMousePress(Marshal.PtrToStructure<MouseData>(data), pressForeground);
+            return ObserveMousePress(mouse, pressForeground);
         CompleteMouseMessage(message, mouse, probeRelease, physicalBefore);
         return false;
     }
@@ -697,6 +713,13 @@ internal sealed class Observer : IDisposable
     private bool ObserveKey(nint message, nint data)
     {
         var key = Marshal.PtrToStructure<KeyData>(data);
+#if WINDOWS_E2E
+        if (!E2EInput.TryAdmit(key.Extra, ref key.Flags, LLKHF_INJECTED, LLKHF_LOWER_IL_INJECTED))
+        {
+            CancelInput();
+            return false;
+        }
+#endif
         CancelCaption();
         tracker.CancelMouseState();
         bool down = message is WM_KEYDOWN or WM_SYSKEYDOWN;

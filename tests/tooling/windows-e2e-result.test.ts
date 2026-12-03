@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { readPersistedCounts } from "../../scripts/acceptance/windows-e2e-product.mjs";
+import {
+  compareTrial,
+  persistedCountsMatch,
+} from "../../scripts/acceptance/windows-e2e-result.mjs";
+
+const maximize = {
+  os: { matched: true, automationWindow: true },
+  events: { mouseCount: 2, keyCount: 0, locations: 1, closes: 0 },
+};
+const detected = {
+  valid: true,
+  caseId: "P03m",
+  counts: { "2026-12-03": { W03: { mouse: 1, key: 0 } } },
+  recordsPassed: true,
+  notificationRequests: 1,
+  notificationRequestPassed: true,
+  candidates: 1,
+  classified: { W03: 1 },
+};
+const excluded = {
+  ...detected,
+  counts: {},
+  recordsPassed: false,
+  notificationRequests: 0,
+  notificationRequestPassed: false,
+  candidates: 0,
+  classified: {},
+};
+
+void test("automated windows E2E checks the OS outcome, detection and production exclusion", () => {
+  assert.equal(compareTrial("maximize", maximize, detected, false), null);
+  assert.equal(compareTrial("maximize", maximize, excluded, true), null);
+  assert.equal(
+    compareTrial("maximize", maximize, detected, true),
+    "unexpected-detection",
+  );
+  assert.equal(
+    compareTrial("maximize", maximize, { ...detected, candidates: 2 }, false),
+    "detection-mismatch",
+  );
+  assert.equal(
+    compareTrial("maximize", maximize, { ...detected, valid: false }, false),
+    "invalid-product-trial",
+  );
+  assert.equal(
+    compareTrial(
+      "maximize",
+      { ...maximize, events: { ...maximize.events, locations: 0 } },
+      detected,
+      false,
+    ),
+    "os-evidence-mismatch",
+  );
+});
+
+void test("automated windows E2E checks all operation totals in the isolated database", () => {
+  const rows = [
+    { operation: "W03", mouse: 1, key: 0 },
+    { operation: "W11", mouse: 0, key: 1 },
+  ];
+  assert.equal(persistedCountsMatch(rows, false), true);
+  assert.equal(
+    persistedCountsMatch(
+      [...rows, { operation: "W12", mouse: 1, key: 0 }],
+      false,
+    ),
+    false,
+  );
+  assert.equal(persistedCountsMatch(rows, true), false);
+  assert.equal(persistedCountsMatch([], true), true);
+});
+
+void test("automated windows E2E sums durable counts from the isolated records-v1 database", () => {
+  const data = mkdtempSync(join(tmpdir(), "windows-e2e-reader-"));
+  try {
+    const records = join(data, "records-v1");
+    mkdirSync(records);
+    const db = new DatabaseSync(join(records, "records.sqlite"));
+    try {
+      db.exec(
+        "CREATE TABLE counts (day TEXT, operation TEXT, mouse INTEGER, key INTEGER);" +
+          "INSERT INTO counts VALUES ('2026-12-03','W03',1,0),('2026-12-04','W03',1,1);",
+      );
+    } finally {
+      db.close();
+    }
+    const totals = readPersistedCounts(data);
+    assert.equal(totals.length, 1);
+    assert.equal(totals[0].operation, "W03");
+    assert.equal(totals[0].mouse, 2);
+    assert.equal(totals[0].key, 1);
+  } finally {
+    rmSync(data, { recursive: true, force: true });
+  }
+});

@@ -111,10 +111,11 @@ export class ValidationRuntime {
       this.noticeResults.push(result);
   }
   get createNotification() {
-    return this.mode.fixture && !this.mode.osAcceptance
+    const capture = this.mode.fixture && !this.mode.osAcceptance;
+    return capture || this.mode.isolatedAutomation
       ? () => {
           const events = new EventEmitter();
-          this.noticeEvents.push(events);
+          if (capture) this.noticeEvents.push(events);
           return Object.assign(events, {
             show: () => {
               events.emit("show");
@@ -195,7 +196,10 @@ export class ValidationRuntime {
                     );
                 },
               }),
-            true,
+            {
+              countdown: !this.mode.isolatedAutomation,
+              numberedStatus: this.mode.isolatedAutomation,
+            },
           )
         : runNaturalInputAcceptance(
             app.getPath("userData"),

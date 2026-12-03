@@ -2,6 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startupMode } from "../../../src/main/startup-mode.ts";
 
+void test("isolated automation suppresses desktop UI only in final validation", () => {
+  const automation = "--isolated-automation";
+  const natural = "--final-natural-acceptance";
+  const run = startupMode([natural, automation]);
+  assert.equal(run.isolatedAutomation, true);
+  assert.equal(run.validation, true);
+  assert.equal(run.background, true);
+  assert.equal(run.systemNotifications, false);
+  assert.equal(run.showTray, false);
+  assert.equal(startupMode([automation]).systemNotifications, true);
+  assert.equal(startupMode([natural]).systemNotifications, true);
+  assert.equal(
+    startupMode([natural, automation, "--coach-smoke"]).isolatedAutomation,
+    false,
+  );
+});
+
 test("sign-in startup is an explicit background route; fixture and manual entries remain separate", () => {
   assert.equal(startupMode([]).background, false);
   assert.equal(startupMode(["--login-startup"]).background, true);
