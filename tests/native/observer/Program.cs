@@ -47,13 +47,10 @@ internal static partial class Program
     private static partial void FixtureRootHidden(int hidden);
 
     [LibraryImport(Library)]
-    private static partial void FixtureRootDisabled(int disabled);
-
-    [LibraryImport(Library)]
     private static partial void FixtureOtherBorderless(int enabled);
 
     [LibraryImport(Library)]
-    private static partial void FixtureOtherOwner(nint owner);
+    private static partial void FixtureOwnedWindow(OwnedWindowScenario scenario);
 
     [LibraryImport(Library)]
     private static partial void FixtureTitleButtons(int enabled);
@@ -400,9 +397,9 @@ internal static partial class Program
             AssertCloseAfterKeyInputOnWindow(Root);
             AssertCloseAfterKeyInputOnWindow(Other);
             AssertCloseAfterKeyInputOnWindow(Other, borderless: true);
-            AssertCloseAfterOwnedWindowClick(Root, ownerDisabled: false);
-            AssertCloseAfterOwnedWindowClick(Root, ownerDisabled: true);
-            AssertCloseAfterOwnedWindowClick(900, ownerDisabled: false);
+            AssertCloseAfterOwnedWindowClick(OwnedWindowScenario.ToolPalette);
+            AssertCloseAfterOwnedWindowClick(OwnedWindowScenario.ConfirmationDialog);
+            AssertCloseAfterOwnedWindowClick(OwnedWindowScenario.UnavailableOwner);
             AssertInactiveCloseCompound(accessibility: false, dragged: true);
             AssertInactiveCloseCompound(accessibility: true);
             AssertInactiveCloseCompound(
@@ -450,7 +447,15 @@ internal static partial class Program
         }
     }
 
-    private static void AssertCloseAfterOwnedWindowClick(nint owner, bool ownerDisabled)
+    private enum OwnedWindowScenario
+    {
+        None,
+        ToolPalette,
+        ConfirmationDialog,
+        UnavailableOwner,
+    }
+
+    private static void AssertCloseAfterOwnedWindowClick(OwnedWindowScenario scenario)
     {
         var candidates = new List<object>();
         using var observer = new Observer(candidates.Add);
@@ -458,19 +463,17 @@ internal static partial class Program
         {
             StartStandardClose(observer);
             // The owned window receives the click without taking foreground.
-            FixtureOtherOwner(owner);
-            FixtureRootDisabled(ownerDisabled ? 1 : 0);
+            FixtureOwnedWindow(scenario);
             FixtureTargets(Root, Other, Other);
             Equal(Forwarded, FixtureMouse(0, WM_LBUTTONDOWN, 0));
             Equal(Forwarded, FixtureMouse(0, WM_LBUTTONUP, 0));
             FixtureRootDestroyed(1);
             FixtureEvent(EVENT_OBJECT_DESTROY, Root, WindowObject, Self);
-            Equal(ownerDisabled ? 0 : 1, candidates.Count);
+            Equal(scenario == OwnedWindowScenario.ConfirmationDialog ? 0 : 1, candidates.Count);
         }
         finally
         {
-            FixtureOtherOwner(0);
-            FixtureRootDisabled(0);
+            FixtureOwnedWindow(OwnedWindowScenario.None);
             FixtureRootDestroyed(0);
         }
     }

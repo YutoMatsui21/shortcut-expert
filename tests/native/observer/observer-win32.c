@@ -25,6 +25,7 @@ typedef int (*MonitorCallback)(Handle, Handle, Rect *, Handle);
 
 enum { root = 101, child = 102, other = 103, next_hook = 73 };
 enum { hit_test = 0x84, title_info = 0x33f, client_hit = 1, caption_hit = 2 };
+enum { no_owned_window, tool_palette, confirmation_dialog, unavailable_owner };
 
 static Handle foreground = root, logical = root, physical = root;
 // Casting this ID to a managed int gives -1, which never selects a real process.
@@ -86,9 +87,12 @@ EXPORT Handle FixtureMouse(int code, Handle message, unsigned flags) {
 
 EXPORT void FixtureRootDestroyed(int destroyed) { root_destroyed = destroyed; }
 EXPORT void FixtureRootHidden(int hidden) { root_hidden = hidden; }
-EXPORT void FixtureRootDisabled(int disabled) { root_disabled = disabled; }
 EXPORT void FixtureOtherBorderless(int enabled) { other_borderless = enabled; }
-EXPORT void FixtureOtherOwner(Handle owner) { other_owner = owner; }
+EXPORT void FixtureOwnedWindow(int scenario) {
+    root_disabled = scenario == confirmation_dialog;
+    other_owner = scenario == unavailable_owner ? 900 : root;
+    if (scenario == no_owned_window) other_owner = 0;
+}
 EXPORT void FixtureTitleButtons(int enabled) { title_buttons = enabled; }
 
 EXPORT Handle FixtureKey(int code, Handle message, unsigned key, unsigned flags) {
