@@ -59,8 +59,11 @@ void test(
     try {
       assert.equal((await acknowledgment(dir, 0)).state, "IDLE");
       assert.equal((await send(1, "arm")).state, "ARMED");
-      assert.equal((await send(2, "end")).state, "CLOSED");
+      await writeFile(join(dir, "control-2.json"), "{");
+      assert.equal((await acknowledgment(dir, 2)).error, true);
       assert.equal((await acknowledgment(dir, 1)).state, "ARMED");
+      assert.equal((await send(3, "arm")).state, "ARMED");
+      assert.equal((await send(4, "end")).state, "CLOSED");
       await quit.promise;
     } finally {
       control.dispose();

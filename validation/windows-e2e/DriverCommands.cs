@@ -4,7 +4,8 @@ using System.IO;
 internal sealed class DriverCommands
 {
     private readonly BlockingCollection<string> commands = new(16);
-    internal bool Disconnected => commands.IsAddingCompleted;
+    private volatile bool stopping;
+    internal bool Disconnected => stopping || commands.IsAddingCompleted;
 
     internal DriverCommands() => new Thread(Read) { IsBackground = true }.Start();
 
@@ -15,6 +16,8 @@ internal sealed class DriverCommands
     }
 
     internal bool TryRead(out string? command) => commands.TryTake(out command);
+
+    internal void Stop() => stopping = true;
 
     private void Read()
     {

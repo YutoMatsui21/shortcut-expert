@@ -65,6 +65,8 @@ internal sealed class FixtureDesktop : IDisposable
         return worker.Join(TimeSpan.FromSeconds(42));
     }
 
+    internal bool WaitForExit() => worker.Join(1000);
+
     public void Dispose()
     {
         start.Set();

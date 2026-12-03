@@ -37,7 +37,7 @@ internal static class DesktopSupervisor
         using var desktop = new FixtureDesktop(settings.Desktop, automation.Run);
         if (!Activate(desktop, commands))
             return 2;
-        bool completed;
+        bool completed = false;
         bool restored;
         try
         {
@@ -45,10 +45,22 @@ internal static class DesktopSupervisor
         }
         finally
         {
+            StopBeforeRestoration(commands, desktop, completed);
             restored = Restore(original, settings.Desktop, cursor);
             Write(restored ? "restored" : "restore-unconfirmed");
         }
         return CompletionCode(completed, restored && automation.Success);
+    }
+
+    private static void StopBeforeRestoration(
+        DriverCommands commands,
+        FixtureDesktop desktop,
+        bool completed
+    )
+    {
+        commands.Stop();
+        if (!completed && !desktop.WaitForExit())
+            Write("input-release-unconfirmed");
     }
 
     private static int CompletionCode(bool completed, bool success)

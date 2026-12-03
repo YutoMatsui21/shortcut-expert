@@ -66,7 +66,9 @@ export function runTrialControl(
   let deadline: NodeJS.Timeout | undefined;
   let trialRetry: NodeJS.Timeout | undefined,
     shutdownRetry: NodeJS.Timeout | undefined;
+  let lastPublished = -1;
   const status = async (error?: unknown) => {
+    if (numberedStatus && lastPublished === sequence) return;
     const filename = numberedStatus ? `status-${sequence}.json` : "status.json";
     const text = JSON.stringify({
       sequence,
@@ -81,6 +83,7 @@ export function runTrialControl(
     });
     await writeFile(join(directory, "status.tmp"), text);
     await rename(join(directory, "status.tmp"), join(directory, filename));
+    lastPublished = sequence;
   };
   const settle = async (completed: boolean, confirmation?: unknown) => {
     clearTimeout(deadline);
@@ -94,14 +97,17 @@ export function runTrialControl(
   const timer = setInterval(async () => {
     if (busy || expired) return;
     busy = true;
+    const nextSequence = sequence + 1;
     try {
       const filename = numberedStatus
-        ? `control-${sequence + 1}.json`
+        ? `control-${nextSequence}.json`
         : "control.json";
       const raw = await readControlFile(directory, filename);
       if (raw === undefined) return;
       if (raw.length > 2048) throw new Error("invalid-control");
       const request = JSON.parse(raw);
+      if (numberedStatus && request.sequence !== nextSequence)
+        throw new Error("invalid-control");
       if (
         !Number.isSafeInteger(request.sequence) ||
         request.sequence <= sequence
@@ -110,8 +116,9 @@ export function runTrialControl(
       sequence = request.sequence;
       await dispatch(request);
     } catch (error) {
+      if (numberedStatus) sequence = nextSequence;
       await deps.stop();
-      await trials.finish(false);
+      await settle(false);
       await status(error ?? "unknown");
     } finally {
       busy = false;
