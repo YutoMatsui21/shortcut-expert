@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { developmentEnvironment } from "../dev/dev-environment.mjs";
-import { winAppTaskbarSlot } from "./windows-e2e-build.mjs";
+import {
+  observerTaskbarSlot,
+  winAppTaskbarSlot,
+} from "./windows-e2e-build.mjs";
 import {
   DesktopDriver,
   ValidationFailure,
@@ -66,12 +69,14 @@ function requireProductStatus(
   throw new ValidationFailure("app-control-rejected");
 }
 
+const unavailableTargets = new Set([
+  "monitor-layout-unavailable",
+  "taskbar-fixture-unavailable",
+]);
+
 async function prepareTarget(driver, action, signal) {
   const created = await driver.ask(action);
-  if (
-    created.state === "monitor-layout-unavailable" ||
-    created.state === "taskbar-fixture-unavailable"
-  )
+  if (unavailableTargets.has(created.state))
     return { unavailable: created.state };
   if (created.state !== "target-created") throw driverFailure(created.state);
   await until(
@@ -96,25 +101,28 @@ const confirmation = {
 
 const resultWait = { close: 16_100, taskbar: 2900 };
 
-async function prepareTrial({ driver, signal, winapp }, action) {
+async function matchingTaskbarSlot({ winapp, observer, signal }, target) {
+  const [cli, native] = await Promise.all([
+    winAppTaskbarSlot(winapp, target, signal),
+    observerTaskbarSlot(observer, target, signal),
+  ]);
+  return cli === native ? cli : 0;
+}
+
+async function prepareTrial(session, action) {
+  const { driver, signal } = session;
   const target = await prepareTarget(driver, action, signal);
   if (!target.taskbar) return { ...target, slot: 1 };
-  const slot = await winAppTaskbarSlot(winapp, target.taskbar, signal);
+  const slot = await matchingTaskbarSlot(session, target.taskbar);
   return slot
     ? { ...target, slot }
     : { unavailable: "taskbar-slot-unconfirmed" };
 }
 
-async function captureTrial(
-  { driver, control, signal, winapp },
-  action,
-  progress,
-) {
+async function captureTrial(session, action, progress) {
+  const { driver, control, signal } = session;
   progress.stage = "prepare";
-  const { unavailable, taskbar, slot } = await prepareTrial(
-    { driver, signal, winapp },
-    action,
-  );
+  const { unavailable, taskbar, slot } = await prepareTrial(session, action);
   if (unavailable) return { action, unavailable };
   progress.stage = "arm";
   await control.send(
@@ -135,7 +143,7 @@ async function captureTrial(
   // The close policy resamples neutral key state on its 50ms timer.
   await delay(250, undefined, { signal });
   progress.stage = "input";
-  if (taskbar && (await winAppTaskbarSlot(winapp, taskbar, signal)) !== slot)
+  if (taskbar && (await matchingTaskbarSlot(session, taskbar)) !== slot)
     throw new ValidationFailure("taskbar-slot-changed");
   await driver.expect("injected", taskbar ? `act-${slot}` : "act");
   // The close policy accepts up to 15s for the result and 1s for event delivery.
@@ -213,6 +221,7 @@ async function executeTrials(session, report, normalBuild, extended) {
       "snap-right",
       "quarter-left",
       "move-right",
+      "move-unaligned",
       "taskbar",
     );
   for (const action of actions) {
@@ -230,7 +239,7 @@ async function executeTrials(session, report, normalBuild, extended) {
 }
 
 export async function runBuild(config, { normalBuild, data, report }) {
-  const { winapp, signal, extended } = config;
+  const { signal, extended } = config;
   await mkdir(data);
   signal.throwIfAborted();
   const driver = new DesktopDriver(config, isolatedEnvironment(data));
@@ -238,7 +247,7 @@ export async function runBuild(config, { normalBuild, data, report }) {
   let failure;
   try {
     await executeTrials(
-      { driver, control, signal, winapp },
+      { ...config, driver, control },
       report,
       normalBuild,
       extended,

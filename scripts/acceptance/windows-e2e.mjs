@@ -49,7 +49,14 @@ async function runPackage(
   report.build = identity;
   await rm(helper, { recursive: true });
   await cp(testHelper, helper, { recursive: true });
-  const desktop = { driverPath, app, winapp, signal, extended };
+  const desktop = {
+    driverPath,
+    app,
+    winapp,
+    observer: join(helper, "WindowObserver.exe"),
+    signal,
+    extended,
+  };
   report.test = { trials: [] };
   const testReason = await runBuild(desktop, {
     normalBuild: false,

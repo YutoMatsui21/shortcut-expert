@@ -22,6 +22,7 @@ internal sealed class Automation(
         ["snap-right"] = FixtureAction.SnapRight,
         ["quarter-left"] = FixtureAction.QuarterLeft,
         ["move-right"] = FixtureAction.MoveRight,
+        ["move-unaligned"] = FixtureAction.MoveUnaligned,
         ["taskbar"] = FixtureAction.Taskbar,
     };
 
@@ -30,6 +31,7 @@ internal sealed class Automation(
     private FixtureAction action;
     private nint window;
     private WinAppInvocation? input;
+    private bool inputTerminated = true;
     private bool acted,
         success,
         taskbarIdentity;
@@ -66,8 +68,9 @@ internal sealed class Automation(
 
     private void Cleanup(Observations observations, ForegroundSnapshot desktop)
     {
-        input?.Dispose();
-        bool released = observations.RecoverRelease() && Neutral();
+        if (input is not null)
+            inputTerminated = input.Stop();
+        bool released = inputTerminated && Released(observations);
         if (!released)
             Write("input-release-unconfirmed");
         bool restore = released && observations.Interruption is null;
@@ -77,6 +80,9 @@ internal sealed class Automation(
         alternate?.Dispose();
         Write("cleanup", new { foregroundRestored = desktop.IsForeground });
     }
+
+    private static bool Released(Observations observations) =>
+        observations.RecoverRelease() && InputDesktopName() == "Default" && Neutral();
 
     private void Pump(Observations observations)
     {
@@ -121,8 +127,14 @@ internal sealed class Automation(
             input!.Cancel(stop);
         if (input!.Poll() is not { } result)
             return;
-        input.Dispose();
+        inputTerminated = input.Stop();
         input = null;
+        if (!inputTerminated)
+        {
+            Write("winapp-shutdown-unconfirmed");
+            context.ExitThread();
+            return;
+        }
         Write(result.State, result.ExitCode);
         if (result.State != "injected")
             context.ExitThread();
@@ -230,7 +242,7 @@ internal sealed class Automation(
                 return false;
             }
         }
-        if (requested == FixtureAction.MoveRight && !fixture.PositionForMonitorMove())
+        if (!fixture.SetupMonitor())
         {
             Write("monitor-layout-unavailable");
             return false;
@@ -259,10 +271,7 @@ internal sealed class Automation(
     private void StartInput(Observations observations, int slot)
     {
         acted = true;
-        if (
-            action == FixtureAction.Switch
-            && !ForegroundSnapshot.SwitchPair(window, AlternateHandle)
-        )
+        if (!SwitchPrepared())
         {
             Write("switch-fixture-order-unconfirmed");
             return;
@@ -281,10 +290,13 @@ internal sealed class Automation(
         input = new(scope, observations);
         if (input.Start(winapp, window, gesture!))
             return;
-        input.Dispose();
+        inputTerminated = input.Stop();
         input = null;
         Write("winapp-start-failed");
     }
+
+    private bool SwitchPrepared() =>
+        action != FixtureAction.Switch || ForegroundSnapshot.SwitchPair(window, AlternateHandle);
 
     private static bool HorizontalTaskbar(nint bar)
     {

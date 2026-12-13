@@ -12,16 +12,21 @@ internal enum FixtureAction
     SnapRight,
     QuarterLeft,
     MoveRight,
+    MoveUnaligned,
     Taskbar,
 }
 
-internal sealed record FixtureGesture(
-    string Arguments,
-    int[] Events,
-    Point? Start = null,
-    bool Drag = false
+internal sealed class FixtureGesture(
+    string arguments,
+    int[] events,
+    Point? start = null,
+    bool drag = false
 )
 {
+    internal string Arguments { get; } = arguments;
+    internal int[] Events { get; } = events;
+    internal Point? Start { get; } = start;
+    internal bool Drag { get; } = drag;
     private static readonly Dictionary<FixtureAction, (string Chord, int[] Keys)> shortcuts = new()
     {
         [FixtureAction.Close] = ("alt+f4", [0x12, 0x73]),
@@ -30,6 +35,7 @@ internal sealed record FixtureGesture(
         [FixtureAction.SnapLeft] = ("win+left", [0x5b, 0x25]),
         [FixtureAction.SnapRight] = ("win+right", [0x5b, 0x27]),
         [FixtureAction.MoveRight] = ("win+shift+right", [0x5b, 0x10, 0x27]),
+        [FixtureAction.MoveUnaligned] = ("win+shift+right", [0x5b, 0x10, 0x27]),
     };
 
     internal static FixtureGesture? Keyboard(FixtureAction action, int slot)

@@ -100,20 +100,22 @@ internal sealed class DesktopProcess : IDisposable
     internal bool Exited => process != 0 && WaitForSingleObject(process, 0) == 0;
     internal uint? ExitCode => Exited && GetExitCodeProcess(process, out uint code) ? code : null;
 
-    public void Dispose()
+    internal bool Stop()
     {
         if (job != 0)
         {
             CloseHandle(job);
             job = 0;
         }
-        if (process != 0)
-        {
-            WaitForSingleObject(process, 1500);
-            CloseHandle(process);
-            process = 0;
-        }
+        if (process == 0)
+            return true;
+        bool exited = WaitForSingleObject(process, 1500) == 0;
+        CloseHandle(process);
+        process = 0;
+        return exited;
     }
+
+    public void Dispose() => Stop();
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits

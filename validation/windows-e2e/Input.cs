@@ -13,6 +13,8 @@ internal static partial class E2EWin32
             Right,
             Bottom;
 
+        internal readonly bool HasArea => Right > Left && Bottom > Top;
+
         internal readonly bool IsNear(Rect expected, int tolerance) =>
             Math.Abs(Left - expected.Left) <= tolerance
             && Math.Abs(Top - expected.Top) <= tolerance

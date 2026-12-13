@@ -56,11 +56,11 @@ internal sealed class Target : Form
     {
         uint calling = GetCurrentThreadId();
         uint foreground = GetWindowThreadProcessId(GetForegroundWindow(), out _);
-        if (
-            foreground == 0
-            || foreground == calling
-            || !AttachThreadInput(calling, foreground, true)
-        )
+        if (foreground == 0)
+            return;
+        if (foreground == calling)
+            return;
+        if (!AttachThreadInput(calling, foreground, true))
             return;
         try
         {
@@ -72,14 +72,23 @@ internal sealed class Target : Form
         }
     }
 
-    internal bool PositionForMonitorMove()
+    internal bool SetupMonitor() =>
+        action switch
+        {
+            FixtureAction.MoveRight => PositionForMonitorMove(aligned: true),
+            FixtureAction.MoveUnaligned => PositionForMonitorMove(aligned: false),
+            _ => true,
+        };
+
+    private bool PositionForMonitorMove(bool aligned)
     {
-        var monitors = Screen.AllScreens.OrderBy(screen => screen.Bounds.Left).ToArray();
-        if (
-            monitors.Length != 2
-            || monitors[0].Bounds.Right != monitors[1].Bounds.Left
-            || monitors[0].Bounds.Top != monitors[1].Bounds.Top
-        )
+        var monitors = Screen
+            .AllScreens.OrderBy(screen => screen.Bounds.Left)
+            .ThenBy(screen => screen.Bounds.Top)
+            .ToArray();
+        if (monitors.Length != 2)
+            return false;
+        if (HorizontallyAligned(monitors[0], monitors[1]) != aligned)
             return false;
         var left = monitors[0].WorkingArea;
         if (left.Width < Width || left.Height < Height)
@@ -89,6 +98,9 @@ internal sealed class Target : Form
         destinationMonitor = monitors[1].DeviceName;
         return true;
     }
+
+    private static bool HorizontallyAligned(Screen left, Screen right) =>
+        left.Bounds.Right == right.Bounds.Left && left.Bounds.Top == right.Bounds.Top;
 
     internal string? Plan(int slot, out FixtureGesture? gesture)
     {
@@ -168,11 +180,7 @@ internal sealed class Target : Form
         };
         ReadTitleBar(window, 0x33f, 0, ref title);
         Rect button = title.Bounds[3];
-        if (
-            (title.State[3] & 0x18001) == 0
-            && button.Right > button.Left
-            && button.Bottom > button.Top
-        )
+        if ((title.State[3] & 0x18001) == 0 && button.HasArea)
             return new(
                 button.Left + (button.Right - button.Left) / 2,
                 button.Top + (button.Bottom - button.Top) / 2
@@ -204,7 +212,7 @@ internal sealed class Target : Form
             FixtureAction.Close => !IsWindowVisible(window),
             FixtureAction.Maximize => IsZoomed(window),
             FixtureAction.Switch or FixtureAction.Taskbar => GetForegroundWindow() == alternate,
-            FixtureAction.MoveRight => IsWindowVisible(window)
+            FixtureAction.MoveRight or FixtureAction.MoveUnaligned => IsWindowVisible(window)
                 && Screen.FromHandle(window).DeviceName == destinationMonitor,
             _ => MatchesLayout(window),
         };

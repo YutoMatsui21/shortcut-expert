@@ -121,7 +121,7 @@ internal static class E2EInput
         if (Admit(ref flags, release))
             return false;
         pressed.Add(release.Token);
-        if (Admit(ref flags, release with { Extra = 42 }))
+        if (Admit(ref flags, new Input(42, release.Token, injected, true)))
             return false;
         uint lowerIntegrity = flags | 2;
         if (Admit(ref lowerIntegrity, release))
@@ -129,9 +129,13 @@ internal static class E2EInput
         return Admit(ref flags, release) && flags == 0x80 && pressed.Count == 0;
     }
 
-    private readonly record struct Input(nuint Extra, uint Token, uint Injected, bool Release)
+    private readonly struct Input(nuint extra, uint token, uint injected, bool release)
     {
-        internal bool IsUnmarked(uint flags) => Extra == 0 && (flags & (Injected | 2)) == Injected;
+        internal uint Token { get; } = token;
+        internal uint Injected { get; } = injected;
+        internal bool Release { get; } = release;
+
+        internal bool IsUnmarked(uint flags) => extra == 0 && (flags & (Injected | 2)) == Injected;
     }
 
     [DllImport("user32.dll")]

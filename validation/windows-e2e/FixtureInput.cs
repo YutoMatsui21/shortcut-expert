@@ -6,6 +6,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 {
     private int observed;
     private bool injecting = true;
+    private bool stopping;
     private bool leftPressed,
         physicalButton;
     private bool mouse => gesture.Start is not null;
@@ -14,7 +15,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal bool Complete => observed == gesture.Events.Length;
     internal string? Interruption { get; private set; }
 
-    internal void StopNewPresses() => Interruption ??= "input-interrupted";
+    internal void StopNewPresses() => stopping = true;
 
     internal void Stop() => injecting = false;
 
@@ -25,24 +26,37 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return ObserveMotion(input.Point, unmarked);
         if (!unmarked)
             return ObserveOtherMouse(input);
+        return ObserveButton(message, input.Point);
+    }
+
+    private bool ObserveButton(int message, Point position)
+    {
         if (message == 0x202)
             leftPressed = false;
         bool release = message is 0x202 or 0x205;
-        bool capture = mouse && Next(message) && (release || PointerHitsFixture(input.Point));
+        bool capture = MatchesButton(message, position, release);
         bool blocked = Observe(capture, release);
-        if (capture && !blocked && message == 0x201)
+        if (blocked)
+            return true;
+        if (capture && message == 0x201)
             leftPressed = true;
-        return blocked;
+        return false;
     }
+
+    private bool MatchesButton(int message, Point position, bool release) =>
+        mouse && Next(message) && (release || PointerHitsFixture(position));
 
     private bool ObserveMotion(Point points, bool unmarked)
     {
         // SetCursorPos can generate an unflagged move to the requested start point.
-        if (injecting && (AtStart(points) || (gesture.Drag && unmarked)))
+        if (injecting && ExpectedMotion(points, unmarked))
             return false;
         Interruption ??= "unexpected-pointer-motion";
         return false;
     }
+
+    private bool ExpectedMotion(Point position, bool unmarked) =>
+        AtStart(position) || (gesture.Drag && unmarked);
 
     private bool ObserveOtherMouse(MouseData input)
     {
@@ -86,22 +100,29 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool Observe(bool matches, bool release)
     {
-        if (injecting && matches && (release || CanPress()))
+        if (MatchesActiveInput(matches, release))
         {
             observed++;
             return false;
         }
+        if (stopping && injecting)
+            return !release;
         Interruption ??= "unexpected-injected-input";
         return injecting && !release;
     }
 
-    private bool CanPress() => Interruption is null && GetForegroundWindow() == target;
+    private bool MatchesActiveInput(bool matches, bool release) =>
+        injecting && matches && (release || CanPress());
+
+    private bool CanPress() => !stopping && Interruption is null && GetForegroundWindow() == target;
 
     internal bool RecoverRelease()
     {
+        if (InputDesktopName() != "Default")
+            return false;
         if (!leftPressed || GetAsyncKeyState(1) >= 0)
             return true;
-        if (physicalButton || InputDesktopName() != "Default")
+        if (physicalButton)
             return false;
         if (!ReleaseLeftButton())
             return false;
@@ -112,6 +133,6 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             Application.DoEvents();
             Thread.Sleep(5);
         }
-        return GetAsyncKeyState(1) >= 0;
+        return InputDesktopName() == "Default" && GetAsyncKeyState(1) >= 0;
     }
 }

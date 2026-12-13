@@ -1,5 +1,4 @@
 internal sealed class WinAppInvocation(EventWaitHandle scope, Observations observations)
-    : IDisposable
 {
     private readonly DesktopProcess child = new();
     private readonly long deadline = Environment.TickCount64 + 4000;
@@ -22,9 +21,13 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
     internal (string State, uint? ExitCode)? Poll()
     {
         long now = Environment.TickCount64;
-        var code = child.ExitCode;
-        if (code is null)
+        if (child.ExitCode is not { } code)
             return now < deadline ? null : (cancellation ?? "winapp-timeout", null);
+        return CompleteExit(code, now);
+    }
+
+    private (string State, uint? ExitCode)? CompleteExit(uint code, long now)
+    {
         if (cancellation is not null)
             return (cancellation, code);
         if (code != 0)
@@ -36,10 +39,13 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
         return now - exitObservedAt.Value < 150 ? null : ("winapp-input-incomplete", code);
     }
 
-    public void Dispose()
+    internal bool Stop()
     {
         scope.Reset();
+        observations.StopNewPresses();
+        if (!child.Stop())
+            return false;
         observations.StopInput();
-        child.Dispose();
+        return true;
     }
 }

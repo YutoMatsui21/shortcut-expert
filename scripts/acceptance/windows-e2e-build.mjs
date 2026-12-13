@@ -116,6 +116,34 @@ export async function winAppTaskbarSlot(
   }
 }
 
+export async function observerTaskbarSlot(
+  executable,
+  { taskbar, appId },
+  signal,
+) {
+  try {
+    const request = exec(
+      executable,
+      ["--taskbar-worker", String(process.pid)],
+      {
+        windowsHide: true,
+        timeout: 4000,
+        signal,
+      },
+    );
+    request.child.stdin.on("error", () => {});
+    request.child.stdin.end("snapshot\n");
+    const { stdout } = await request;
+    const { Root, Items, Error: error } = JSON.parse(stdout);
+    if (error || Root !== taskbar) return 0;
+    const id = `appid:${appId.toLowerCase()}`;
+    return Items.findIndex(({ Id }) => Id.toLowerCase() === id) + 1;
+  } catch {
+    signal.throwIfAborted();
+    return 0;
+  }
+}
+
 export async function preflight(driver, signal) {
   const result = await exitCode(driver, ["--check"], signal);
   if (result.code === 0) return;
@@ -162,6 +190,14 @@ export async function preparePackage(packageDir, work, signal) {
   await cp(packageDir, copy, { recursive: true });
   const actualWork = await realpath(work);
   await verifyPackagePath(actualWork, "app/resources/native-helper");
+  await verifyPackagePath(
+    actualWork,
+    "app/resources/native-helper/WindowObserver.exe",
+  );
+  await verifyPackagePath(
+    actualWork,
+    "app/resources/native-helper/WindowObserver.dll",
+  );
   await verifyPackagePath(actualWork, "app/resources/app.asar");
   await verifyPackagePath(actualWork, "app/Shortcut Expert.exe");
   const appContent = await readFile(join(copy, "resources/app.asar"));

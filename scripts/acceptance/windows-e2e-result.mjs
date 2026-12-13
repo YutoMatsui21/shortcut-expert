@@ -29,6 +29,13 @@ export const cases = {
     hooks: [0, 6],
     event: "locations",
   },
+  "move-unaligned": {
+    caseId: "P02k-unknown-right",
+    operation: "W02",
+    origin: "key",
+    hooks: [0, 6],
+    event: "locations",
+  },
   restore: {
     caseId: "P04k",
     operation: "W04",
@@ -80,21 +87,28 @@ export function fixtureTaskbarSlot(elements, appId) {
 
 function taskbarButtons(elements) {
   if (!Array.isArray(elements)) return null;
-  const slots = [];
-  const pending = [...elements];
-  for (const element of pending) {
-    if (element.hasMoreChildren) return null;
-    pending.push(...(element.children ?? []));
-    const id = element.automationId?.toLowerCase() ?? "";
-    if (id.includes("overflow") && element.isOffscreen === false) return null;
-    const slot = readTaskbarButton(element, id);
-    if (slot === false) return null;
-    if (slot) slots.push(slot);
-  }
-  return slots;
+  const nodes = expandTree(elements);
+  if (nodes.some(incompleteTaskbarNode)) return null;
+  const slots = nodes.map(readTaskbarButton).filter((slot) => slot !== null);
+  return slots.includes(false) ? null : slots;
 }
 
-function readTaskbarButton(element, id) {
+function expandTree(elements) {
+  const pending = [...elements];
+  for (const element of pending) pending.push(...(element.children ?? []));
+  return pending;
+}
+
+function incompleteTaskbarNode(element) {
+  if (element.hasMoreChildren) return true;
+  return (
+    element.isOffscreen === false &&
+    element.automationId?.toLowerCase().includes("overflow")
+  );
+}
+
+function readTaskbarButton(element) {
+  const id = element.automationId?.toLowerCase() ?? "";
   const app = id.startsWith("appid:");
   const button =
     element.className?.toLowerCase().includes("tasklistbutton") ?? false;
