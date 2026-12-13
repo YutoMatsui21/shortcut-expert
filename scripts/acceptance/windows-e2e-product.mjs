@@ -94,16 +94,28 @@ const confirmation = {
   equivalence: "not-tested",
 };
 
+const resultWait = { close: 16_100, taskbar: 2900 };
+
+async function prepareTrial({ driver, signal, winapp }, action) {
+  const target = await prepareTarget(driver, action, signal);
+  if (!target.taskbar) return { ...target, slot: 1 };
+  const slot = await winAppTaskbarSlot(winapp, target.taskbar, signal);
+  return slot
+    ? { ...target, slot }
+    : { unavailable: "taskbar-slot-unconfirmed" };
+}
+
 async function captureTrial(
   { driver, control, signal, winapp },
   action,
   progress,
 ) {
   progress.stage = "prepare";
-  const { unavailable, taskbar } = await prepareTarget(driver, action, signal);
+  const { unavailable, taskbar, slot } = await prepareTrial(
+    { driver, signal, winapp },
+    action,
+  );
   if (unavailable) return { action, unavailable };
-  const slot = taskbar ? await winAppTaskbarSlot(winapp, taskbar, signal) : 1;
-  if (!slot) return { action, unavailable: "taskbar-slot-unconfirmed" };
   progress.stage = "arm";
   await control.send(
     "arm",
@@ -128,11 +140,7 @@ async function captureTrial(
   await driver.expect("injected", taskbar ? `act-${slot}` : "act");
   // The close policy accepts up to 15s for the result and 1s for event delivery.
   progress.stage = "observe";
-  await delay(
-    action === "close" ? 16_100 : action === "taskbar" ? 2900 : 1750,
-    undefined,
-    { signal },
-  );
+  await delay(resultWait[action] ?? 1750, undefined, { signal });
   const os = await driver.expect("measured", "measure");
   progress.os = os;
   progress.stage = "finish";
@@ -221,19 +229,11 @@ async function executeTrials(session, report, normalBuild, extended) {
   await stopProduct(session);
 }
 
-export async function runBuild(
-  { driverPath, app, winapp, signal, extended },
-  { normalBuild, data, report },
-) {
+export async function runBuild(config, { normalBuild, data, report }) {
+  const { winapp, signal, extended } = config;
   await mkdir(data);
   signal.throwIfAborted();
-  const driver = new DesktopDriver(
-    driverPath,
-    app,
-    winapp,
-    isolatedEnvironment(data),
-    signal,
-  );
+  const driver = new DesktopDriver(config, isolatedEnvironment(data));
   const control = productControl(data, driver, signal);
   let failure;
   try {

@@ -470,15 +470,7 @@ internal sealed class Observer : IDisposable
     {
         var mouse = Marshal.PtrToStructure<MouseData>(data);
 #if WINDOWS_E2E
-        if (
-            !E2EInput.TryAdmit(
-                mouse.Extra,
-                ref mouse.Flags,
-                LLMHF_INJECTED,
-                LLMHF_LOWER_IL_INJECTED,
-                message is 0x202 or 0x205
-            )
-        )
+        if (!E2EInput.TryAdmit(ref mouse, message))
         {
             if (message != 0x200)
                 CancelInput();
@@ -714,15 +706,7 @@ internal sealed class Observer : IDisposable
     {
         var key = Marshal.PtrToStructure<KeyData>(data);
 #if WINDOWS_E2E
-        if (
-            !E2EInput.TryAdmit(
-                key.Extra,
-                ref key.Flags,
-                LLKHF_INJECTED,
-                LLKHF_LOWER_IL_INJECTED,
-                (key.Flags & 0x80) != 0
-            )
-        )
+        if (!E2EInput.TryAdmit(ref key))
         {
             CancelInput();
             return false;

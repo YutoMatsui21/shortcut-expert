@@ -27,6 +27,10 @@ void test("taskbar input requires a unique visible fixture slot in a fully order
     2,
   );
   assert.equal(
+    fixtureTaskbarSlot([fixture, { hasMoreChildren: true }], "fixture"),
+    0,
+  );
+  assert.equal(
     fixtureTaskbarSlot([fixture, item("fixture", 100)], "fixture"),
     0,
   );

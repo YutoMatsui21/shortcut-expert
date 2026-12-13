@@ -20,11 +20,16 @@ internal static class Program
             Write("ready");
             return 0;
         }
-        if (
-            args is not ["--run-consented", var executable, var winapp]
-            || !Path.IsPathFullyQualified(executable)
-            || !Path.IsPathFullyQualified(winapp)
-        )
+        return args is ["--run-consented", var executable, var winapp]
+            ? RunConsented(executable, winapp)
+            : 2;
+    }
+
+    private static int RunConsented(string executable, string winapp)
+    {
+        if (!Path.IsPathFullyQualified(executable))
+            return 2;
+        if (!Path.IsPathFullyQualified(winapp))
             return 2;
         string nonce = Guid.NewGuid().ToString("N");
         string appId = $"local.shortcut-expert-e2e.{nonce}";
@@ -43,7 +48,9 @@ internal static class Program
             Environment.ProcessId.ToString()
         );
         var commands = new DriverCommands();
-        if (!commands.WaitForPermission() || !Neutral())
+        if (!commands.WaitForPermission())
+            return 2;
+        if (!Neutral())
         {
             Write("input-not-neutral-or-interrupted");
             return 2;

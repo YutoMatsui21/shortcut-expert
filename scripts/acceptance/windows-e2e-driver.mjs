@@ -46,9 +46,9 @@ export class DesktopDriver {
   #signal;
   #cleanup;
   #releaseUnconfirmed = false;
-  constructor(driver, executable, winapp, env, signal) {
+  constructor({ driverPath, app, winapp, signal }, env) {
     this.#signal = signal;
-    this.#child = spawn(driver, ["--run-consented", executable, winapp], {
+    this.#child = spawn(driverPath, ["--run-consented", app, winapp], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
       env,
@@ -107,7 +107,12 @@ export class DesktopDriver {
 
   async close() {
     this.#child.stdin.end();
-    const code = await this.#exit;
+    const code = await this.#awaitExit(7000);
+    if (code === undefined) {
+      this.#child.kill();
+      await this.#awaitExit(3000);
+      return { releaseUnconfirmed: true, reason: "driver-shutdown-timeout" };
+    }
     return {
       code,
       foregroundRestored: this.#cleanup?.foregroundRestored,
@@ -116,6 +121,18 @@ export class DesktopDriver {
         ? "input-release-unconfirmed"
         : undefined,
     };
+  }
+
+  async #awaitExit(timeout) {
+    const cancel = new AbortController();
+    try {
+      return await Promise.race([
+        this.#exit,
+        delay(timeout, undefined, { signal: cancel.signal }),
+      ]);
+    } finally {
+      cancel.abort();
+    }
   }
 
   ensureRunning() {

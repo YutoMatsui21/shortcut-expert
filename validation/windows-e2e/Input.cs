@@ -12,6 +12,12 @@ internal static partial class E2EWin32
             Top,
             Right,
             Bottom;
+
+        internal readonly bool IsNear(Rect expected, int tolerance) =>
+            Math.Abs(Left - expected.Left) <= tolerance
+            && Math.Abs(Top - expected.Top) <= tolerance
+            && Math.Abs(Right - expected.Right) <= tolerance
+            && Math.Abs(Bottom - expected.Bottom) <= tolerance;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -99,6 +105,9 @@ internal static partial class E2EWin32
     [DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
 
+    [DllImport("user32.dll")]
+    internal static extern nint GetWindow(nint window, uint relationship);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     internal static extern nint FindWindowW(string className, string? title);
 
@@ -159,4 +168,21 @@ internal static partial class E2EWin32
         .ToArray();
 
     internal static bool Neutral() => neutralKeys.All(key => GetAsyncKeyState(key) >= 0);
+
+    // Emergency release for an observed test drag after WinApp CLI has stopped. x64 INPUT layout.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct MouseReleaseInput
+    {
+        [FieldOffset(20)]
+        internal uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint count, ref MouseReleaseInput input, int size);
+
+    internal static bool ReleaseLeftButton()
+    {
+        var input = new MouseReleaseInput { Flags = 4 };
+        return SendInput(1, ref input, Marshal.SizeOf<MouseReleaseInput>()) == 1;
+    }
 }

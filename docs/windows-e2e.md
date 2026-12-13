@@ -38,6 +38,8 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 テスト版は専用ビルド、`Default` デスクトップ、隔離データの指定、ドライバーが作る実行ごとのイベントを要求する。イベントは WinApp CLI のコマンド実行時だけ有効で、同じ権限からのマーカーなし疑似入力を試験ウィンドウの前面化と合わせて受け入れる。対象が閉じたり前面から外れたりする操作では、解放イベントまで照合する。ドライバーは期待するキーまたはボタンの列とクリック先を確認し、別の入力を観測した試行を中断する。マーカーなしの入力では送信元を識別できないため、同じ形の注入が同じ時間帯に重なった場合の出所は保証できない。
 
-終了コードは `0` が成功、`1` が失敗・中断、`2` が実行条件不足。`target-focus-timeout` なら前面化条件を確認する。`winapp-failed`、`os-evidence-mismatch`、`detection-mismatch` は順に CLI、Windows の状態、製品側の照合結果を確認する。`input-release-unconfirmed` が出たら入力状態を確認してから再試行する。レポートには生キー、座標、タイトル、入力時刻列を含めない。
+中断時は新たな押下とテスト版への受け入れを止め、CLI の終了を期限付きで待つ。CLI を終了した後も試験で押した左ボタンが残る場合は、試験と同じデスクトップで解放を試みる。入力状態を確認できなければ `input-release-unconfirmed` を報告する。試験ウィンドウが前面のままなら、開始前の前面ウィンドウとポインター位置への復帰を試みる。
+
+終了コードは `0` が成功、`1` が失敗・中断、`2` が実行条件不足。`target-focus-timeout` なら前面化条件を確認する。`winapp-failed`、`os-evidence-mismatch`、`detection-mismatch` は順に CLI、Windows の状態、製品側の照合結果を確認する。レポートには生キー、座標、タイトル、入力時刻列を含めない。
 
 物理入力の認識精度、インストーラー、通知の実表示は別の受入試験で確認する。 [WinApp CLI の UI 操作](https://github.com/microsoft/winappCli/blob/v0.8.0/docs/ui-automation.md) · [SendInput の仕様](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)

@@ -67,35 +67,50 @@ export const cases = {
 };
 
 export function fixtureTaskbarSlot(elements, appId) {
-  if (!Array.isArray(elements)) return 0;
-  const slots = [];
-  const ids = new Set();
-  const pending = [...elements];
-  for (const element of pending) {
-    if (Array.isArray(element.children)) pending.push(...element.children);
-    const id = element.automationId?.toLowerCase() ?? "";
-    const button = element.className?.toLowerCase().includes("tasklistbutton");
-    if (id.includes("overflow") && element.isOffscreen === false) return 0;
-    if (!button && !id.startsWith("appid:")) continue;
-    if (
-      !button ||
-      !id.startsWith("appid:") ||
-      ids.has(id) ||
-      element.isOffscreen !== false ||
-      element.isEnabled !== true ||
-      !Number.isFinite(element.x) ||
-      !(element.width > 0)
-    )
-      return 0;
-    ids.add(id);
-    slots.push({ id, x: element.x, end: element.x + element.width });
-  }
+  const slots = taskbarButtons(elements);
+  if (!slots) return 0;
+  if (new Set(slots.map(({ id }) => id)).size !== slots.length) return 0;
   slots.sort((a, b) => a.x - b.x);
   if (slots.some((item, index) => index > 0 && slots[index - 1].end > item.x))
     return 0;
   const slot =
     slots.findIndex(({ id }) => id.slice(6).trim() === appId.toLowerCase()) + 1;
   return slot <= 10 ? slot : 0;
+}
+
+function taskbarButtons(elements) {
+  if (!Array.isArray(elements)) return null;
+  const slots = [];
+  const pending = [...elements];
+  for (const element of pending) {
+    if (element.hasMoreChildren) return null;
+    pending.push(...(element.children ?? []));
+    const id = element.automationId?.toLowerCase() ?? "";
+    if (id.includes("overflow") && element.isOffscreen === false) return null;
+    const slot = readTaskbarButton(element, id);
+    if (slot === false) return null;
+    if (slot) slots.push(slot);
+  }
+  return slots;
+}
+
+function readTaskbarButton(element, id) {
+  const app = id.startsWith("appid:");
+  const button =
+    element.className?.toLowerCase().includes("tasklistbutton") ?? false;
+  if (app !== button) return false;
+  if (!app) return null;
+  if (!usableTaskbarButton(element)) return false;
+  return { id, x: element.x, end: element.x + element.width };
+}
+
+function usableTaskbarButton({ isOffscreen, isEnabled, x, width }) {
+  return (
+    isOffscreen === false &&
+    isEnabled === true &&
+    Number.isFinite(x) &&
+    width > 0
+  );
 }
 
 function operatingSystemMatches(sample, { os, events }) {

@@ -90,60 +90,41 @@ internal sealed class Target : Form
         return true;
     }
 
-    internal string? Plan(int slot, out string arguments, out Point? point)
+    internal string? Plan(int slot, out FixtureGesture? gesture)
     {
-        arguments = "";
-        point = null;
         nint window = Handle;
+        gesture = null;
         if (Issue(window) is { } issue)
             return issue;
         workArea = Screen.FromHandle(window).WorkingArea;
-        string? keys = action switch
-        {
-            FixtureAction.Close => "alt+f4",
-            FixtureAction.Switch => "alt+tab",
-            FixtureAction.Restore => "win+down",
-            FixtureAction.SnapLeft => "win+left",
-            FixtureAction.SnapRight => "win+right",
-            FixtureAction.MoveRight => "win+shift+right",
-            FixtureAction.Taskbar => $"win+{slot % 10}",
-            _ => null,
-        };
-        if (keys is not null)
-        {
-            arguments = $"send-keys {keys} --via send-input --allow-system-keys";
+        gesture = FixtureGesture.Keyboard(action, slot);
+        if (gesture is not null)
             return null;
-        }
-        if (action == FixtureAction.QuarterLeft)
-        {
-            if (CaptionPoint(window) is not { } caption)
-                return "caption-unavailable";
-            if (GetAncestor(WindowFromPhysicalPoint(caption), 2) != window)
-                return "target-hit-mismatch";
-            point = caption;
-            arguments =
-                $"drag \"{caption.X},{caption.Y}\" \"{workArea.Left + 1},{workArea.Top + 1}\" --hold-ms 80 --dwell-ms 450";
-            return null;
-        }
-        if (action == FixtureAction.Maximize)
-        {
-            if (MaximizePoint(window) is not { } maximize)
-                return "maximize-button-unavailable";
-            point = maximize;
-        }
-        else
-        {
-            var client = surface.PointToScreen(new System.Drawing.Point(120, 100));
-            point = new(client.X, client.Y);
-        }
-        if (GetAncestor(WindowFromPhysicalPoint(point.Value), 2) != window)
+        return PlanPointer(window, out gesture);
+    }
+
+    private string? PlanPointer(nint window, out FixtureGesture? gesture)
+    {
+        gesture = null;
+        if (PointerStart(window) is not { } start)
+            return "fixture-pointer-point-unavailable";
+        if (GetAncestor(WindowFromPhysicalPoint(start), 2) != window)
             return "target-hit-mismatch";
-        string option =
-            action == FixtureAction.Right ? " --right"
-            : action == FixtureAction.Double ? " --double"
-            : "";
-        arguments = $"click --at {point.Value.X},{point.Value.Y}{option}";
+        gesture =
+            action == FixtureAction.QuarterLeft
+                ? FixtureGesture.DragTo(start, new(workArea.Left + 1, workArea.Top + 1))
+                : FixtureGesture.Click(action, start);
         return null;
+    }
+
+    private Point? PointerStart(nint window)
+    {
+        if (action == FixtureAction.QuarterLeft)
+            return CaptionPoint(window);
+        if (action == FixtureAction.Maximize)
+            return MaximizePoint(window);
+        var client = surface.PointToScreen(new System.Drawing.Point(120, 100));
+        return new(client.X, client.Y);
     }
 
     private string? Issue(nint window)
@@ -209,49 +190,64 @@ internal sealed class Target : Form
         return null;
     }
 
-    internal object Result(nint window, FixtureAction action, nint alternate) =>
+    internal object Result(nint window, nint alternate) =>
         new
         {
             rightClicks,
             doubleClicks,
-            matched = action switch
-            {
-                FixtureAction.Close => !IsWindowVisible(window),
-                FixtureAction.Maximize => IsZoomed(window),
-                FixtureAction.Switch or FixtureAction.Taskbar => alternate != 0
-                    && GetForegroundWindow() == alternate,
-                FixtureAction.Restore => IsWindowVisible(window)
-                    && !IsZoomed(window)
-                    && !IsIconic(window),
-                FixtureAction.SnapLeft => Snapped(window, right: false, quarter: false),
-                FixtureAction.SnapRight => Snapped(window, right: true, quarter: false),
-                FixtureAction.QuarterLeft => Snapped(window, right: false, quarter: true),
-                FixtureAction.MoveRight => IsWindowVisible(window)
-                    && Screen.FromHandle(window).DeviceName == destinationMonitor,
-                FixtureAction.Right => rightClicks == 1
-                    && IsWindowVisible(window)
-                    && !IsZoomed(window)
-                    && !IsIconic(window),
-                FixtureAction.Double => doubleClicks == 1
-                    && IsWindowVisible(window)
-                    && !IsZoomed(window)
-                    && !IsIconic(window),
-                _ => false,
-            },
+            matched = Matches(window, alternate),
         };
 
-    private bool Snapped(nint window, bool right, bool quarter)
+    private bool Matches(nint window, nint alternate) =>
+        action switch
+        {
+            FixtureAction.Close => !IsWindowVisible(window),
+            FixtureAction.Maximize => IsZoomed(window),
+            FixtureAction.Switch or FixtureAction.Taskbar => GetForegroundWindow() == alternate,
+            FixtureAction.MoveRight => IsWindowVisible(window)
+                && Screen.FromHandle(window).DeviceName == destinationMonitor,
+            _ => MatchesLayout(window),
+        };
+
+    private bool MatchesLayout(nint window)
     {
-        if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, out var rect))
+        if (!Normal(window))
             return false;
+        return action switch
+        {
+            FixtureAction.Restore => true,
+            FixtureAction.Right => rightClicks == 1,
+            FixtureAction.Double => doubleClicks == 1,
+            _ => Snapped(window),
+        };
+    }
+
+    private static bool Normal(nint window) =>
+        IsWindowVisible(window) && !IsZoomed(window) && !IsIconic(window);
+
+    private bool Snapped(nint window)
+    {
+        if (!GetWindowRect(window, out var actual))
+            return false;
+        var expected = Arrangement();
         int tolerance = 16 * (int)GetDpiForWindow(window) / 96;
-        int expectedLeft = right ? workArea.Left + workArea.Width / 2 : workArea.Left;
-        int expectedRight = right ? workArea.Right : workArea.Left + workArea.Width / 2;
-        int expectedBottom = quarter ? workArea.Top + workArea.Height / 2 : workArea.Bottom;
-        return Math.Abs(rect.Left - expectedLeft) <= tolerance
-            && Math.Abs(rect.Right - expectedRight) <= tolerance
-            && Math.Abs(rect.Top - workArea.Top) <= tolerance
-            && Math.Abs(rect.Bottom - expectedBottom) <= tolerance;
+        return actual.IsNear(expected, tolerance);
+    }
+
+    private Rect Arrangement()
+    {
+        int split = workArea.Left + workArea.Width / 2;
+        bool right = action == FixtureAction.SnapRight;
+        return new()
+        {
+            Left = right ? split : workArea.Left,
+            Top = workArea.Top,
+            Right = right ? workArea.Right : split,
+            Bottom =
+                action == FixtureAction.QuarterLeft
+                    ? workArea.Top + workArea.Height / 2
+                    : workArea.Bottom,
+        };
     }
 
     private sealed class ClickSurface : Panel

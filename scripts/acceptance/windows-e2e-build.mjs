@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { cp, readFile, realpath } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { dotnet, dotnetEnvironment } from "../dev/dotnet.mjs";
 import { ValidationFailure, driverFailure } from "./windows-e2e-driver.mjs";
@@ -99,7 +99,7 @@ export async function winAppTaskbarSlot(
   try {
     const { stdout } = await exec(
       executable,
-      ["ui", "inspect", "-w", String(taskbar), "--json"],
+      ["ui", "inspect", "-w", String(taskbar), "--depth", "12", "--json"],
       {
         env: { ...process.env, WINAPP_CLI_TELEMETRY_OPTOUT: "1" },
         windowsHide: true,
@@ -160,6 +160,10 @@ async function helperHash(folder) {
 export async function preparePackage(packageDir, work, signal) {
   const copy = join(work, "app");
   await cp(packageDir, copy, { recursive: true });
+  const actualWork = await realpath(work);
+  await verifyPackagePath(actualWork, "app/resources/native-helper");
+  await verifyPackagePath(actualWork, "app/resources/app.asar");
+  await verifyPackagePath(actualWork, "app/Shortcut Expert.exe");
   const appContent = await readFile(join(copy, "resources/app.asar"));
   if (!appContent.includes(Buffer.from("--isolated-automation")))
     throw new ValidationFailure(
@@ -184,4 +188,10 @@ export async function preparePackage(packageDir, work, signal) {
     testHelper,
     identity,
   };
+}
+
+async function verifyPackagePath(work, path) {
+  const expected = join(work, path);
+  if (relative(expected, await realpath(expected)))
+    throw new ValidationFailure("linked-package-path", "unavailable");
 }

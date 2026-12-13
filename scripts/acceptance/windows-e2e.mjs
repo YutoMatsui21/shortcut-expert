@@ -40,9 +40,7 @@ function options([mode, option, path, cliOption, cliPath, ...rest]) {
 
 async function runPackage(
   driverPath,
-  packageDir,
-  winapp,
-  extended,
+  { packageDir, winapp, extended },
   work,
   report,
 ) {
@@ -87,7 +85,8 @@ function recordFailure(report, error) {
   }
 }
 
-async function run(report, work, { mode, packageDir, winapp, extended }) {
+async function run(report, work, config) {
+  const { mode, packageDir, winapp } = config;
   const driver = await build(work, "driver", signal);
   if (mode === "--compile-only") {
     await buildTestHelper(work, signal);
@@ -96,14 +95,7 @@ async function run(report, work, { mode, packageDir, winapp, extended }) {
   await preflight(driver.executable, signal);
   if (packageDir) {
     report.winappVersion = await winAppVersion(winapp, signal);
-    await runPackage(
-      driver.executable,
-      packageDir,
-      winapp,
-      extended,
-      work,
-      report,
-    );
+    await runPackage(driver.executable, config, work, report);
   }
 }
 

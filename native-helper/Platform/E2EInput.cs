@@ -6,8 +6,10 @@ using static NativeMethods;
 
 internal static class E2EInput
 {
+    private const string ScopePrefix = @"Local\ShortcutExpertE2E-";
     private static EventWaitHandle? scope;
     private static uint fixtureProcess;
+    private static readonly HashSet<uint> pressed = [];
 
     internal static int? ValidateMode(string mode) =>
         mode switch
@@ -18,32 +20,34 @@ internal static class E2EInput
             _ => null,
         };
 
-    private static bool Initialize()
+    private static bool Initialize() => OnDefaultDesktop() && HasIsolatedData() && OpenScope();
+
+    private static bool HasIsolatedData() =>
+        Environment.GetEnvironmentVariable("COACH_TEST_DATA_DIR") is { } data
+        && Path.IsPathFullyQualified(data);
+
+    private static bool OpenScope()
     {
-        string? name = Environment.GetEnvironmentVariable("COACH_E2E_SCOPE");
-        string? data = Environment.GetEnvironmentVariable("COACH_TEST_DATA_DIR");
-        const string prefix = @"Local\ShortcutExpertE2E-";
-        if (
-            name is null
-            || !name.StartsWith(prefix, StringComparison.Ordinal)
-            || !Guid.TryParseExact(name[prefix.Length..], "N", out _)
-            || data is null
-            || !Path.IsPathFullyQualified(data)
-            || !uint.TryParse(
-                Environment.GetEnvironmentVariable("COACH_E2E_FIXTURE_PID"),
-                out fixtureProcess
-            )
-            || fixtureProcess == 0
-        )
+        string name = Environment.GetEnvironmentVariable("COACH_E2E_SCOPE") ?? "";
+        if (!name.StartsWith(ScopePrefix, StringComparison.Ordinal))
             return false;
+        if (!Guid.TryParseExact(name[ScopePrefix.Length..], "N", out _))
+            return false;
+        uint.TryParse(
+            Environment.GetEnvironmentVariable("COACH_E2E_FIXTURE_PID"),
+            out fixtureProcess
+        );
+        return fixtureProcess != 0 && EventWaitHandle.TryOpenExisting(name, out scope);
+    }
+
+    private static bool OnDefaultDesktop()
+    {
         nint input = OpenInputDesktop(0, false, 1);
         if (input == 0)
             return false;
         try
         {
-            return HasName(input, "Default")
-                && HasName(GetThreadDesktop(GetCurrentThreadId()), "Default")
-                && EventWaitHandle.TryOpenExisting(name, out scope);
+            return IsDefault(input) && IsDefault(GetThreadDesktop(GetCurrentThreadId()));
         }
         finally
         {
@@ -51,64 +55,83 @@ internal static class E2EInput
         }
     }
 
-    private static bool HasName(nint handle, string expected)
+    private static bool IsDefault(nint handle)
     {
         var name = new StringBuilder(128);
         return GetUserObjectInformationW(handle, 2, name, 256, out _)
-            && name.ToString() == expected;
+            && name.ToString() == "Default";
     }
 
-    internal static bool TryAdmit(
-        nuint extra,
-        ref uint flags,
-        uint injected,
-        uint lowerIntegrity,
-        bool release
-    )
+    internal static bool TryAdmit(ref MouseData input, nint message)
     {
-        GetWindowThreadProcessId(GetForegroundWindow(), out uint foreground);
-        // The window can lose foreground as the tested gesture finishes.
-        bool eligible = scope?.WaitOne(0) == true && (release || foreground == fixtureProcess);
-        return Admit(extra, ref flags, injected, lowerIntegrity, eligible);
+        uint button = message switch
+        {
+            0x201 or 0x202 => 1,
+            0x204 or 0x205 => 2,
+            _ => 0,
+        };
+        return TryAdmit(
+            ref input.Flags,
+            new(input.Extra, button, LLMHF_INJECTED, message is 0x202 or 0x205)
+        );
     }
 
-    private static bool Admit(
-        nuint extra,
-        ref uint flags,
-        uint injected,
-        uint lowerIntegrity,
-        bool eligible
-    )
+    internal static bool TryAdmit(ref KeyData input) =>
+        TryAdmit(
+            ref input.Flags,
+            new(input.Extra, 256 + input.Key, LLKHF_INJECTED, (input.Flags & 0x80) != 0)
+        );
+
+    private static bool TryAdmit(ref uint flags, Input input)
     {
-        if (!eligible || extra != 0 || (flags & (injected | lowerIntegrity)) != injected)
+        if (scope?.WaitOne(0) != true)
+        {
+            pressed.Clear();
             return false;
-        flags &= ~injected;
+        }
+        return Admit(ref flags, input);
+    }
+
+    private static bool Admit(ref uint flags, Input input)
+    {
+        if (!input.IsUnmarked(flags))
+            return false;
+        if (!Track(input))
+            return false;
+        flags &= ~input.Injected;
         return true;
     }
 
-    private static int SelfTest()
+    private static bool Track(Input input)
     {
-        return
-            TestFlags(LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED)
-            && TestFlags(LLKHF_INJECTED, LLKHF_LOWER_IL_INJECTED)
-            ? 0
-            : 1;
+        // The validated gesture may release after the fixture loses foreground.
+        if (input.Release)
+            return pressed.Remove(input.Token);
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint foreground);
+        return foreground == fixtureProcess && (input.Token == 0 || pressed.Add(input.Token));
     }
 
-    private static bool TestFlags(uint injected, uint lowerIntegrity)
+    private static int SelfTest() =>
+        TestAdmission(LLMHF_INJECTED) && TestAdmission(LLKHF_INJECTED) ? 0 : 1;
+
+    private static bool TestAdmission(uint injected)
     {
+        var release = new Input(0, 1, injected, true);
         uint flags = injected | 0x80;
-        if (Admit(0, ref flags, injected, lowerIntegrity, false) || flags != (injected | 0x80))
+        if (Admit(ref flags, release))
             return false;
-        if (Admit(42, ref flags, injected, lowerIntegrity, true) || flags != (injected | 0x80))
+        pressed.Add(release.Token);
+        if (Admit(ref flags, release with { Extra = 42 }))
             return false;
-        if (!Admit(0, ref flags, injected, lowerIntegrity, true) || flags != 0x80)
+        uint lowerIntegrity = flags | 2;
+        if (Admit(ref lowerIntegrity, release))
             return false;
-        flags = injected | lowerIntegrity;
-        if (Admit(0, ref flags, injected, lowerIntegrity, true))
-            return false;
-        flags = 0;
-        return !Admit(0, ref flags, injected, lowerIntegrity, true);
+        return Admit(ref flags, release) && flags == 0x80 && pressed.Count == 0;
+    }
+
+    private readonly record struct Input(nuint Extra, uint Token, uint Injected, bool Release)
+    {
+        internal bool IsUnmarked(uint flags) => Extra == 0 && (flags & (Injected | 2)) == Injected;
     }
 
     [DllImport("user32.dll")]
@@ -128,8 +151,8 @@ internal static class E2EInput
         nint handle,
         int index,
         StringBuilder name,
-        uint size,
-        out uint needed
+        int length,
+        out int needed
     );
 }
 #endif
