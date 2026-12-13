@@ -43,6 +43,7 @@ internal static partial class E2EWin32
             Flags,
             Time;
         public nuint Extra;
+        internal readonly bool UnmarkedInjection => Extra == 0 && (Flags & 3) == 1;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -53,6 +54,21 @@ internal static partial class E2EWin32
             Flags,
             Time;
         public nuint Extra;
+        internal readonly bool UnmarkedInjection => Extra == 0 && (Flags & 0x12) == 0x10;
+        internal readonly bool Released => (Flags & 0x80) != 0;
+        internal readonly int OrderedCode
+        {
+            get
+            {
+                int key = Key switch
+                {
+                    0xA4 or 0xA5 => 0x12,
+                    0xA0 or 0xA1 => 0x10,
+                    _ => (int)Key,
+                };
+                return Released ? -key : key;
+            }
+        }
     }
 
     internal delegate nint Hook(int code, nint message, nint data);

@@ -115,7 +115,7 @@ export class DesktopDriver {
     }
     return {
       code,
-      foregroundRestored: this.#cleanup?.foregroundRestored,
+      ...this.#cleanup,
       releaseUnconfirmed: this.#releaseUnconfirmed,
       reason: this.#releaseUnconfirmed
         ? "input-release-unconfirmed"

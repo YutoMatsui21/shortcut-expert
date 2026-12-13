@@ -11,6 +11,13 @@ internal sealed class Target : Form
         doubleClicks;
     private System.Drawing.Rectangle workArea;
     private string? destinationMonitor;
+    private Display[]? moveLayout;
+
+    private readonly record struct Display(
+        string Id,
+        System.Drawing.Rectangle Bounds,
+        System.Drawing.Rectangle WorkArea
+    );
 
     internal Target(FixtureAction action)
     {
@@ -82,24 +89,33 @@ internal sealed class Target : Form
 
     private bool PositionForMonitorMove(bool aligned)
     {
-        var monitors = Screen
-            .AllScreens.OrderBy(screen => screen.Bounds.Left)
-            .ThenBy(screen => screen.Bounds.Top)
-            .ToArray();
+        var monitors = ReadDisplays();
         if (monitors.Length != 2)
             return false;
         if (HorizontallyAligned(monitors[0], monitors[1]) != aligned)
             return false;
-        var left = monitors[0].WorkingArea;
+        var left = monitors[0].WorkArea;
         if (left.Width < Width || left.Height < Height)
             return false;
         StartPosition = FormStartPosition.Manual;
         Location = new(left.Left + (left.Width - Width) / 2, left.Top + (left.Height - Height) / 2);
-        destinationMonitor = monitors[1].DeviceName;
+        destinationMonitor = monitors[1].Id;
+        moveLayout = monitors;
         return true;
     }
 
-    private static bool HorizontallyAligned(Screen left, Screen right) =>
+    private static Display[] ReadDisplays() =>
+        Screen
+            .AllScreens.Select(screen => new Display(
+                screen.DeviceName,
+                screen.Bounds,
+                screen.WorkingArea
+            ))
+            .OrderBy(display => display.Bounds.Left)
+            .ThenBy(display => display.Bounds.Top)
+            .ToArray();
+
+    private static bool HorizontallyAligned(Display left, Display right) =>
         left.Bounds.Right == right.Bounds.Left && left.Bounds.Top == right.Bounds.Top;
 
     internal string? Plan(int slot, out FixtureGesture? gesture)
@@ -108,6 +124,8 @@ internal sealed class Target : Form
         gesture = null;
         if (Issue(window) is { } issue)
             return issue;
+        if (moveLayout is not null && !MonitorMatches(window, moveLayout[0].Id))
+            return "monitor-layout-changed";
         workArea = Screen.FromHandle(window).WorkingArea;
         gesture = FixtureGesture.Keyboard(action, slot);
         if (gesture is not null)
@@ -213,9 +231,13 @@ internal sealed class Target : Form
             FixtureAction.Maximize => IsZoomed(window),
             FixtureAction.Switch or FixtureAction.Taskbar => GetForegroundWindow() == alternate,
             FixtureAction.MoveRight or FixtureAction.MoveUnaligned => IsWindowVisible(window)
-                && Screen.FromHandle(window).DeviceName == destinationMonitor,
+                && MonitorMatches(window, destinationMonitor),
             _ => MatchesLayout(window),
         };
+
+    private bool MonitorMatches(nint window, string? expected) =>
+        Screen.FromHandle(window).DeviceName == expected
+        && ReadDisplays().SequenceEqual(moveLayout!);
 
     private bool MatchesLayout(nint window)
     {

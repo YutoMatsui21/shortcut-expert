@@ -32,11 +32,11 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
             return (cancellation, code);
         if (code != 0)
             return ("winapp-failed", code);
-        if (observations.InputComplete)
-            return ("injected", code);
-        // The last release may still be queued after the CLI exits.
+        // Keep the gate open while the last release traverses all hooks, not only the verifier.
         exitObservedAt ??= now;
-        return now - exitObservedAt.Value < 150 ? null : ("winapp-input-incomplete", code);
+        if (now - exitObservedAt.Value < 150)
+            return null;
+        return (observations.InputComplete ? "injected" : "winapp-input-incomplete", code);
     }
 
     internal bool Stop()

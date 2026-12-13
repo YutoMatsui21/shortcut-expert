@@ -2,6 +2,14 @@ using System.Windows.Forms;
 using static E2EWin32;
 using Point = E2EWin32.Point;
 
+internal enum MouseMessage
+{
+    Move = 0x200,
+    LeftDown = 0x201,
+    LeftUp = 0x202,
+    RightUp = 0x205,
+}
+
 internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 {
     private int observed;
@@ -19,44 +27,43 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     internal void Stop() => injecting = false;
 
-    internal bool BlockMouse(int message, MouseData input)
+    internal bool BlockMouse(MouseMessage message, MouseData input)
     {
-        var unmarked = IsUnmarked(input.Extra, input.Flags & 3, 1);
-        if (message == 0x200)
-            return ObserveMotion(input.Point, unmarked);
-        if (!unmarked)
+        if (message == MouseMessage.Move)
+            return ObserveMotion(input);
+        if (!input.UnmarkedInjection)
             return ObserveOtherMouse(input);
         return ObserveButton(message, input.Point);
     }
 
-    private bool ObserveButton(int message, Point position)
+    private bool ObserveButton(MouseMessage message, Point position)
     {
-        if (message == 0x202)
+        if (message == MouseMessage.LeftUp)
             leftPressed = false;
-        bool release = message is 0x202 or 0x205;
+        bool release = message is MouseMessage.LeftUp or MouseMessage.RightUp;
         bool capture = MatchesButton(message, position, release);
-        bool blocked = Observe(capture, release);
+        bool blocked = Observe(new(capture, release));
         if (blocked)
             return true;
-        if (capture && message == 0x201)
+        if (capture && message == MouseMessage.LeftDown)
             leftPressed = true;
         return false;
     }
 
-    private bool MatchesButton(int message, Point position, bool release) =>
-        mouse && Next(message) && (release || PointerHitsFixture(position));
+    private bool MatchesButton(MouseMessage message, Point position, bool release) =>
+        mouse && Next((int)message) && (release || PointerHitsFixture(position));
 
-    private bool ObserveMotion(Point points, bool unmarked)
+    private bool ObserveMotion(MouseData motion)
     {
         // SetCursorPos can generate an unflagged move to the requested start point.
-        if (injecting && ExpectedMotion(points, unmarked))
+        if (injecting && ExpectedMotion(motion))
             return false;
         Interruption ??= "unexpected-pointer-motion";
         return false;
     }
 
-    private bool ExpectedMotion(Point position, bool unmarked) =>
-        AtStart(position) || (gesture.Drag && unmarked);
+    private bool ExpectedMotion(MouseData motion) =>
+        AtStart(motion.Point) || (gesture.Drag && motion.UnmarkedInjection);
 
     private bool ObserveOtherMouse(MouseData input)
     {
@@ -75,44 +82,33 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     internal bool BlockKey(KeyData input)
     {
-        if (!IsUnmarked(input.Extra, input.Flags & 0x12, 0x10))
+        if (!input.UnmarkedInjection)
         {
             Interruption ??= "unexpected-key-input";
             return false;
         }
-        bool release = (input.Flags & 0x80) != 0;
-        int key = NormalizeKey(input.Key);
-        return Observe(!mouse && Next(release ? -key : key), release);
+        return Observe(new(!mouse && Next(input.OrderedCode), input.Released));
     }
-
-    private static int NormalizeKey(uint key) =>
-        key switch
-        {
-            0xA4 or 0xA5 => 0x12,
-            0xA0 or 0xA1 => 0x10,
-            _ => (int)key,
-        };
-
-    private static bool IsUnmarked(nuint extra, uint flags, uint injected) =>
-        extra == 0 && flags == injected;
 
     private bool Next(int value) => !Complete && gesture.Events[observed] == value;
 
-    private bool Observe(bool matches, bool release)
+    private bool Observe(InputEvidence evidence)
     {
-        if (MatchesActiveInput(matches, release))
+        if (MatchesActiveInput(evidence))
         {
             observed++;
             return false;
         }
-        if (stopping && injecting)
-            return !release;
+        if (stopping && injecting && evidence.Matches)
+            return !evidence.Release;
         Interruption ??= "unexpected-injected-input";
-        return injecting && !release;
+        return injecting && !evidence.Release;
     }
 
-    private bool MatchesActiveInput(bool matches, bool release) =>
-        injecting && matches && (release || CanPress());
+    private bool MatchesActiveInput(InputEvidence evidence) =>
+        injecting && evidence.Matches && (evidence.Release || CanPress());
+
+    private readonly record struct InputEvidence(bool Matches, bool Release);
 
     private bool CanPress() => !stopping && Interruption is null && GetForegroundWindow() == target;
 
@@ -126,6 +122,11 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return false;
         if (!ReleaseLeftButton())
             return false;
+        return WaitForRelease();
+    }
+
+    private static bool WaitForRelease()
+    {
         // Only on the emergency release path after the CLI has exited.
         var deadline = Environment.TickCount64 + 150;
         while (GetAsyncKeyState(1) < 0 && Environment.TickCount64 < deadline)

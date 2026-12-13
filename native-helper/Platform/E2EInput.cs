@@ -72,15 +72,35 @@ internal static class E2EInput
         };
         return TryAdmit(
             ref input.Flags,
-            new(input.Extra, button, LLMHF_INJECTED, message is 0x202 or 0x205)
+            new Input
+            {
+                Extra = input.Extra,
+                Token = button,
+                Injected = LLMHF_INJECTED,
+                Release = message is 0x202 or 0x205,
+            }
         );
     }
 
     internal static bool TryAdmit(ref KeyData input) =>
         TryAdmit(
             ref input.Flags,
-            new(input.Extra, 256 + input.Key, LLKHF_INJECTED, (input.Flags & 0x80) != 0)
+            new Input
+            {
+                Extra = input.Extra,
+                Token = 256 + ModifierKey(input.Key),
+                Injected = LLKHF_INJECTED,
+                Release = (input.Flags & 0x80) != 0,
+            }
         );
+
+    private static uint ModifierKey(uint key) =>
+        key switch
+        {
+            0xA4 or 0xA5 => 0x12,
+            0xA0 or 0xA1 => 0x10,
+            _ => key,
+        };
 
     private static bool TryAdmit(ref uint flags, Input input)
     {
@@ -116,12 +136,17 @@ internal static class E2EInput
 
     private static bool TestAdmission(uint injected)
     {
-        var release = new Input(0, 1, injected, true);
+        var release = new Input
+        {
+            Token = 1,
+            Injected = injected,
+            Release = true,
+        };
         uint flags = injected | 0x80;
         if (Admit(ref flags, release))
             return false;
         pressed.Add(release.Token);
-        if (Admit(ref flags, new Input(42, release.Token, injected, true)))
+        if (Admit(ref flags, release with { Extra = 42 }))
             return false;
         uint lowerIntegrity = flags | 2;
         if (Admit(ref lowerIntegrity, release))
@@ -129,13 +154,14 @@ internal static class E2EInput
         return Admit(ref flags, release) && flags == 0x80 && pressed.Count == 0;
     }
 
-    private readonly struct Input(nuint extra, uint token, uint injected, bool release)
+    private readonly struct Input
     {
-        internal uint Token { get; } = token;
-        internal uint Injected { get; } = injected;
-        internal bool Release { get; } = release;
+        internal nuint Extra { get; init; }
+        internal uint Token { get; init; }
+        internal uint Injected { get; init; }
+        internal bool Release { get; init; }
 
-        internal bool IsUnmarked(uint flags) => extra == 0 && (flags & (Injected | 2)) == Injected;
+        internal bool IsUnmarked(uint flags) => Extra == 0 && (flags & (Injected | 2)) == Injected;
     }
 
     [DllImport("user32.dll")]

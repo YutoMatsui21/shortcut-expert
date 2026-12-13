@@ -136,8 +136,11 @@ export async function observerTaskbarSlot(
     const { stdout } = await request;
     const { Root, Items, Error: error } = JSON.parse(stdout);
     if (error || Root !== taskbar) return 0;
-    const id = `appid:${appId.toLowerCase()}`;
-    return Items.findIndex(({ Id }) => Id.toLowerCase() === id) + 1;
+    return (
+      Items.findIndex(
+        ({ Id }) => Id.slice(6).trim().toLowerCase() === appId.toLowerCase(),
+      ) + 1
+    );
   } catch {
     signal.throwIfAborted();
     return 0;

@@ -84,7 +84,8 @@ internal sealed class Observations : IDisposable
     {
         if (
             code >= 0
-            && input?.BlockMouse((int)message, Marshal.PtrToStructure<MouseData>(data)) == true
+            && input?.BlockMouse((MouseMessage)message, Marshal.PtrToStructure<MouseData>(data))
+                == true
         )
             return 1;
         return CallNextHookEx(0, code, message, data);

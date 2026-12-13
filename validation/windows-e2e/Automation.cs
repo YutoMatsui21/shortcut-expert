@@ -78,7 +78,10 @@ internal sealed class Automation(
             desktop.Restore();
         target?.Dispose();
         alternate?.Dispose();
-        Write("cleanup", new { foregroundRestored = desktop.IsForeground });
+        Write(
+            "cleanup",
+            new { foregroundRestored = desktop.IsForeground, winAppTerminated = inputTerminated }
+        );
     }
 
     private static bool Released(Observations observations) =>
