@@ -99,7 +99,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             observed++;
             return false;
         }
-        if (stopping && injecting && evidence.Matches)
+        if (ExpectedDuringStop(evidence))
             return !evidence.Release;
         Interruption ??= "unexpected-injected-input";
         return injecting && !evidence.Release;
@@ -107,6 +107,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool MatchesActiveInput(InputEvidence evidence) =>
         injecting && evidence.Matches && (evidence.Release || CanPress());
+
+    private bool ExpectedDuringStop(InputEvidence evidence) =>
+        stopping && injecting && evidence.Matches;
 
     private readonly record struct InputEvidence(bool Matches, bool Release);
 
