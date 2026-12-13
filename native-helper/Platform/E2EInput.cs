@@ -88,18 +88,18 @@ internal static class E2EInput
             new Input
             {
                 Extra = input.Extra,
-                Token = 256 + ModifierKey(input.Key),
+                Token = 256 + ModifierKey(input),
                 Injected = LLKHF_INJECTED,
                 Release = (input.Flags & 0x80) != 0,
             }
         );
 
-    private static uint ModifierKey(uint key) =>
-        key switch
+    private static uint ModifierKey(KeyData input) =>
+        input.Key switch
         {
-            0xA4 or 0xA5 => 0x12,
-            0xA0 or 0xA1 => 0x10,
-            _ => key,
+            0x12 => (input.Flags & 1) != 0 ? 0xA5u : 0xA4u,
+            0x10 => input.Scan == 0x36 ? 0xA1u : 0xA0u,
+            _ => input.Key,
         };
 
     private static bool TryAdmit(ref uint flags, Input input)
@@ -132,7 +132,14 @@ internal static class E2EInput
     }
 
     private static int SelfTest() =>
-        TestAdmission(LLMHF_INJECTED) && TestAdmission(LLKHF_INJECTED) ? 0 : 1;
+        TestAdmission(LLMHF_INJECTED) && TestAdmission(LLKHF_INJECTED) && TestModifierIdentities()
+            ? 0
+            : 1;
+
+    private static bool TestModifierIdentities() =>
+        ModifierKey(new KeyData { Key = 0x12 }) == ModifierKey(new KeyData { Key = 0xA4 })
+        && ModifierKey(new KeyData { Key = 0xA4 }) != ModifierKey(new KeyData { Key = 0xA5 })
+        && ModifierKey(new KeyData { Key = 0xA0 }) != ModifierKey(new KeyData { Key = 0xA1 });
 
     private static bool TestAdmission(uint injected)
     {

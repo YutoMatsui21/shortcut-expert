@@ -13,6 +13,7 @@ internal enum MouseMessage
 internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 {
     private int observed;
+    private int stoppingIndex;
     private bool injecting = true;
     private bool stopping;
     private bool leftPressed,
@@ -23,7 +24,13 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal bool Complete => observed == gesture.Events.Length;
     internal string? Interruption { get; private set; }
 
-    internal void StopNewPresses() => stopping = true;
+    internal void StopNewPresses()
+    {
+        if (stopping)
+            return;
+        stopping = true;
+        stoppingIndex = observed;
+    }
 
     internal void Stop() => injecting = false;
 
@@ -90,7 +97,11 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return Observe(new(!mouse && Next(input.OrderedCode), input.Released));
     }
 
-    private bool Next(int value) => !Complete && gesture.Events[observed] == value;
+    private bool Next(int value)
+    {
+        int index = stopping ? stoppingIndex : observed;
+        return index < gesture.Events.Length && gesture.Events[index] == value;
+    }
 
     private bool Observe(InputEvidence evidence)
     {
@@ -100,7 +111,10 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return false;
         }
         if (ExpectedDuringStop(evidence))
+        {
+            stoppingIndex++;
             return !evidence.Release;
+        }
         Interruption ??= "unexpected-injected-input";
         return injecting && !evidence.Release;
     }
