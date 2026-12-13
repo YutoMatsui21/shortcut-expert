@@ -47,83 +47,6 @@ internal static partial class E2EWin32
         public nuint Extra;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Input
-    {
-        public uint Type;
-        public InputData Data;
-
-        internal static Input Mouse(uint flags, nuint marker) =>
-            new()
-            {
-                Data = new()
-                {
-                    Mouse = new() { Flags = flags, Extra = marker },
-                },
-            };
-
-        internal static Input Motion(Point point, nuint marker) =>
-            new()
-            {
-                Data = new()
-                {
-                    Mouse = new()
-                    {
-                        X = point.X,
-                        Y = point.Y,
-                        Flags = 0xe001,
-                        Extra = marker,
-                    },
-                },
-            };
-
-        internal static Input Key(ushort key, bool up, nuint marker) =>
-            new()
-            {
-                Type = 1,
-                Data = new()
-                {
-                    Key = new()
-                    {
-                        Key = key,
-                        Flags = up ? 2u : 0u,
-                        Extra = marker,
-                    },
-                },
-            };
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    internal struct InputData
-    {
-        [FieldOffset(0)]
-        public MouseInput Mouse;
-
-        [FieldOffset(0)]
-        public KeyInput Key;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct MouseInput
-    {
-        public int X,
-            Y;
-        public uint Data,
-            Flags,
-            Time;
-        public nuint Extra;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct KeyInput
-    {
-        public ushort Key,
-            Scan;
-        public uint Flags,
-            Time;
-        public nuint Extra;
-    }
-
     internal delegate nint Hook(int code, nint message, nint data);
     internal delegate void WinEvent(
         nint hook,
@@ -162,19 +85,10 @@ internal static partial class E2EWin32
     internal static extern nint GetModuleHandleW(string? name);
 
     [DllImport("user32.dll")]
-    private static extern uint SendInput(uint count, Input[] input, int size);
-
-    internal static uint Send(Input[] inputs) =>
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
-
-    [DllImport("user32.dll")]
     internal static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
     internal static extern bool GetCursorPos(out Point point);
-
-    [DllImport("user32.dll")]
-    internal static extern bool GetPhysicalCursorPos(out Point point);
 
     [DllImport("user32.dll")]
     internal static extern nint WindowFromPhysicalPoint(Point point);
@@ -185,14 +99,20 @@ internal static partial class E2EWin32
     [DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
 
-    [DllImport("user32.dll")]
-    internal static extern nint GetDesktopWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    internal static extern nint FindWindowW(string className, string? title);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    internal static extern nint GetWindowLongPtrW(nint window, int index);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    internal static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     [DllImport("user32.dll")]
-    internal static extern nint GetShellWindow();
+    internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
 
     [DllImport("user32.dll")]
-    internal static extern nint GetWindow(nint window, uint relationship);
+    internal static extern bool AttachThreadInput(uint calling, uint target, bool attach);
 
     [DllImport("user32.dll")]
     internal static extern bool IsIconic(nint window);

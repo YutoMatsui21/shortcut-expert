@@ -1,77 +1,62 @@
-using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using static E2EWin32;
-
-internal sealed record DriverSettings(string Desktop, nuint Marker, string Executable);
 
 internal static class Program
 {
     internal static void Write(string state, object? data = null) =>
         Console.WriteLine(JsonSerializer.Serialize(new { state, data }));
 
+    [STAThread]
     private static int Main(string[] args)
     {
-        if (args is ["--restore", var desktop])
-            return ValidDesktopName(desktop) ? DesktopRecovery.RestoreAfterExit(desktop) : 2;
-        if (CheckEnvironment() is { } unavailable)
+        if (!Interactive())
         {
-            Write(unavailable);
+            Write("unlocked-console-desktop-required");
             return 2;
         }
         if (args is ["--check"])
-            return CheckAttachment();
-        if (args is not ["--isolated-consented", var executable])
+        {
+            Write("ready");
+            return 0;
+        }
+        if (
+            args is not ["--run-consented", var executable, var winapp]
+            || !Path.IsPathFullyQualified(executable)
+            || !Path.IsPathFullyQualified(winapp)
+        )
             return 2;
-        var settings = ReadSettings(executable);
-        return settings is null ? 2 : DesktopSupervisor.Run(settings);
-    }
-
-    private static int CheckAttachment()
-    {
-        using var desktop = new FixtureDesktop(
-            DesktopPrefix + Guid.NewGuid().ToString("N"),
-            _ => { }
+        string nonce = Guid.NewGuid().ToString("N");
+        string appId = $"local.shortcut-expert-e2e.{nonce}";
+        string name = $@"Local\ShortcutExpertE2E-{nonce}";
+        using var scope = new EventWaitHandle(
+            false,
+            EventResetMode.ManualReset,
+            name,
+            out bool created
         );
-        bool attached = desktop.WaitForAttachment();
-        Write(attached ? "ready" : desktop.AttachmentFailure, desktop.WindowsError);
-        return attached ? 0 : 2;
-    }
-
-    private static DriverSettings? ReadSettings(string executable)
-    {
-        if (!Path.IsPathFullyQualified(executable))
-            return null;
-        string name = Environment.GetEnvironmentVariable("COACH_E2E_DESKTOP") ?? "";
-        if (!ValidDesktopName(name))
-            return null;
-        string? tag = Environment.GetEnvironmentVariable("COACH_E2E_INPUT_TAG");
-        nuint.TryParse(tag, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out nuint marker);
-        return marker == 0 ? null : new(name, marker, executable);
-    }
-
-    private static bool ValidDesktopName(string name) =>
-        name.StartsWith(DesktopPrefix, StringComparison.Ordinal)
-        && Guid.TryParseExact(name[DesktopPrefix.Length..], "N", out _);
-
-    private static string? CheckEnvironment()
-    {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-            return "interactive-windows-11-required";
-        if (!Environment.UserInteractive || GetSystemMetrics(0x1000) != 0)
-            return "interactive-windows-11-required";
-        nint current = OpenInputDesktop(0, false, DesktopRead | DesktopSwitch);
-        if (current == 0)
-            return "input-desktop-inaccessible";
-        try
+        if (!created)
+            return 2;
+        Environment.SetEnvironmentVariable("COACH_E2E_SCOPE", name);
+        Environment.SetEnvironmentVariable(
+            "COACH_E2E_FIXTURE_PID",
+            Environment.ProcessId.ToString()
+        );
+        var commands = new DriverCommands();
+        if (!commands.WaitForPermission() || !Neutral())
         {
-            return DesktopName(current) == "Default" && GetForegroundWindow() != 0
-                ? null
-                : "unlocked-console-desktop-required";
+            Write("input-not-neutral-or-interrupted");
+            return 2;
         }
-        finally
-        {
-            CloseDesktop(current);
-        }
+        using var process = new DesktopProcess();
+        return new Automation(process, commands, scope, winapp, appId).Run(executable);
     }
+
+    private static bool Interactive() =>
+        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+        && Environment.UserInteractive
+        && GetSystemMetrics(0x1000) == 0
+        && InputDesktopName() == "Default"
+        && DesktopName(GetThreadDesktop(GetCurrentThreadId())) == "Default"
+        && GetForegroundWindow() != 0;
 }

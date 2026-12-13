@@ -1,9 +1,9 @@
-import { randomInt, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { developmentEnvironment } from "../dev/dev-environment.mjs";
+import { winAppTaskbarSlot } from "./windows-e2e-build.mjs";
 import {
   DesktopDriver,
   ValidationFailure,
@@ -18,7 +18,7 @@ import {
 
 function productControl(data, driver, signal) {
   let sequence = 0;
-  const status = () =>
+  const status = (timeout) =>
     until(
       async () => {
         driver.ensureRunning();
@@ -34,6 +34,7 @@ function productControl(data, driver, signal) {
       },
       "app-status-timeout",
       signal,
+      timeout,
     );
 
   async function send(action, payload, expected, progress) {
@@ -66,7 +67,13 @@ function requireProductStatus(
 }
 
 async function prepareTarget(driver, action, signal) {
-  await driver.expect("target-created", action);
+  const created = await driver.ask(action);
+  if (
+    created.state === "monitor-layout-unavailable" ||
+    created.state === "taskbar-fixture-unavailable"
+  )
+    return { unavailable: created.state };
+  if (created.state !== "target-created") throw driverFailure(created.state);
   await until(
     async () => {
       const reply = await driver.ask("prepare");
@@ -78,6 +85,7 @@ async function prepareTarget(driver, action, signal) {
     signal,
     2000,
   );
+  return { taskbar: created.data };
 }
 
 const confirmation = {
@@ -86,9 +94,16 @@ const confirmation = {
   equivalence: "not-tested",
 };
 
-async function captureTrial({ driver, control, signal }, action, progress) {
+async function captureTrial(
+  { driver, control, signal, winapp },
+  action,
+  progress,
+) {
   progress.stage = "prepare";
-  await prepareTarget(driver, action, signal);
+  const { unavailable, taskbar } = await prepareTarget(driver, action, signal);
+  if (unavailable) return { action, unavailable };
+  const slot = taskbar ? await winAppTaskbarSlot(winapp, taskbar, signal) : 1;
+  if (!slot) return { action, unavailable: "taskbar-slot-unconfirmed" };
   progress.stage = "arm";
   await control.send(
     "arm",
@@ -100,22 +115,24 @@ async function captureTrial({ driver, control, signal }, action, progress) {
         secondaryState: "learning",
         paused: false,
         stopped: false,
-        slot: 1,
+        slot,
       },
     },
     "ARMED",
   );
   // The close policy resamples neutral key state on its 50ms timer.
   await delay(250, undefined, { signal });
-  if (action !== "close") {
-    progress.stage = "position";
-    await driver.expect("cursor-positioned", "position");
-  }
   progress.stage = "input";
-  await driver.expect("injected", "act");
+  if (taskbar && (await winAppTaskbarSlot(winapp, taskbar, signal)) !== slot)
+    throw new ValidationFailure("taskbar-slot-changed");
+  await driver.expect("injected", taskbar ? `act-${slot}` : "act");
   // The close policy accepts up to 15s for the result and 1s for event delivery.
   progress.stage = "observe";
-  await delay(action === "close" ? 16_100 : 1750, undefined, { signal });
+  await delay(
+    action === "close" ? 16_100 : action === "taskbar" ? 2900 : 1750,
+    undefined,
+    { signal },
+  );
   const os = await driver.expect("measured", "measure");
   progress.os = os;
   progress.stage = "finish";
@@ -148,8 +165,7 @@ function isolatedEnvironment(data) {
   const env = {
     ...developmentEnvironment(),
     COACH_TEST_DATA_DIR: data,
-    COACH_E2E_DESKTOP: "ShortcutExpertE2E-" + randomUUID().replaceAll("-", ""),
-    COACH_E2E_INPUT_TAG: randomInt(1, 0x80000000).toString(16),
+    WINAPP_CLI_TELEMETRY_OPTOUT: "1",
   };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_RENDERER_URL;
@@ -172,18 +188,32 @@ async function stopProduct({ control, driver, signal }) {
   await driver.expect("app-exit", "quit");
 }
 
-async function executeTrials(session, report, normalBuild) {
+async function executeTrials(session, report, normalBuild, extended) {
   report.inProgress = { stage: "startup" };
   await session.driver.expect("awaiting-activation");
   await session.driver.expect("started", "activate");
-  const ready = await session.control.status();
+  const ready = await session.control.status(15_000);
   requireProductStatus(ready, "IDLE", report.inProgress);
   const actions = normalBuild
     ? ["close", "maximize"]
     : ["close", "maximize", "right", "double"];
+  if (extended)
+    actions.push(
+      "switch",
+      "restore",
+      "snap-left",
+      "snap-right",
+      "quarter-left",
+      "move-right",
+      "taskbar",
+    );
   for (const action of actions) {
     report.inProgress = { action };
     const trial = await captureTrial(session, action, report.inProgress);
+    if (trial.unavailable) {
+      (report.unavailable ??= []).push(trial);
+      continue;
+    }
     const reason = compareTrial(action, trial.os, trial.product, normalBuild);
     report.trials.push({ ...trial, passed: reason === null, reason });
   }
@@ -192,7 +222,7 @@ async function executeTrials(session, report, normalBuild) {
 }
 
 export async function runBuild(
-  { driverPath, app, signal },
+  { driverPath, app, winapp, signal, extended },
   { normalBuild, data, report },
 ) {
   await mkdir(data);
@@ -200,13 +230,19 @@ export async function runBuild(
   const driver = new DesktopDriver(
     driverPath,
     app,
+    winapp,
     isolatedEnvironment(data),
     signal,
   );
   const control = productControl(data, driver, signal);
   let failure;
   try {
-    await executeTrials({ driver, control, signal }, report, normalBuild);
+    await executeTrials(
+      { driver, control, signal, winapp },
+      report,
+      normalBuild,
+      extended,
+    );
   } catch (error) {
     failure = error;
   } finally {
@@ -218,12 +254,18 @@ export async function runBuild(
 }
 
 function verifyBuild(data, report, normalBuild) {
-  if (report.cleanup.code !== 0 || !report.cleanup.restored)
-    throw new ValidationFailure("desktop-cleanup-unconfirmed");
+  if (report.cleanup.code !== 0)
+    throw new ValidationFailure("driver-cleanup-unconfirmed");
   report.persistedCounts = readPersistedCounts(data);
   const failed = report.trials.find((trial) => !trial.passed);
   if (failed) return failed.reason;
-  if (!persistedCountsMatch(report.persistedCounts, normalBuild))
+  if (
+    !persistedCountsMatch(
+      report.persistedCounts,
+      normalBuild,
+      report.trials.map(({ action }) => action),
+    )
+  )
     return "sqlite-counts-mismatch";
   return null;
 }

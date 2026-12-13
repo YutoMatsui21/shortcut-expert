@@ -475,11 +475,11 @@ internal sealed class Observer : IDisposable
                 mouse.Extra,
                 ref mouse.Flags,
                 LLMHF_INJECTED,
-                LLMHF_LOWER_IL_INJECTED
+                LLMHF_LOWER_IL_INJECTED,
+                message is 0x202 or 0x205
             )
         )
         {
-            // Cursor positioning on the private desktop is outside the test gesture.
             if (message != 0x200)
                 CancelInput();
             return false;
@@ -714,7 +714,15 @@ internal sealed class Observer : IDisposable
     {
         var key = Marshal.PtrToStructure<KeyData>(data);
 #if WINDOWS_E2E
-        if (!E2EInput.TryAdmit(key.Extra, ref key.Flags, LLKHF_INJECTED, LLKHF_LOWER_IL_INJECTED))
+        if (
+            !E2EInput.TryAdmit(
+                key.Extra,
+                ref key.Flags,
+                LLKHF_INJECTED,
+                LLKHF_LOWER_IL_INJECTED,
+                (key.Flags & 0x80) != 0
+            )
+        )
         {
             CancelInput();
             return false;

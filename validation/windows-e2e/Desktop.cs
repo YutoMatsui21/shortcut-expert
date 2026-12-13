@@ -3,9 +3,7 @@ using System.Text;
 
 internal static partial class E2EWin32
 {
-    internal const uint DesktopRead = 1,
-        DesktopSwitch = 0x100;
-    internal const string DesktopPrefix = "ShortcutExpertE2E-";
+    internal const uint DesktopRead = 1;
 
     internal static string DesktopName(nint desktop)
     {
@@ -31,27 +29,8 @@ internal static partial class E2EWin32
     [DllImport("user32.dll")]
     internal static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    internal static extern nint OpenDesktopW(string name, uint flags, bool inherit, uint access);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    internal static extern nint CreateDesktopW(
-        string name,
-        nint device,
-        nint mode,
-        uint flags,
-        uint access,
-        nint security
-    );
-
     [DllImport("user32.dll")]
     internal static extern bool CloseDesktop(nint desktop);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    internal static extern bool SwitchDesktop(nint desktop);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    internal static extern bool SetThreadDesktop(nint desktop);
 
     [DllImport("user32.dll")]
     internal static extern nint GetThreadDesktop(uint thread);
@@ -78,7 +57,7 @@ internal sealed class DesktopProcess : IDisposable
     private nint job = CreateJobObjectW(0, null);
     private nint process;
 
-    internal bool Start(string executable, string desktop)
+    internal bool Start(string executable, string arguments, bool hide = false)
     {
         var limits = new ExtendedLimits { Basic = new BasicLimits { LimitFlags = 0x2000 } };
         if (
@@ -86,12 +65,22 @@ internal sealed class DesktopProcess : IDisposable
             || !SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>())
         )
             return false;
-        var startup = new Startup { Size = (uint)Marshal.SizeOf<Startup>(), Desktop = desktop };
-        var command = new StringBuilder(
-            $"\"{executable}\" --final-natural-acceptance --isolated-automation --caption-diagnostics"
-        );
+        var startup = new Startup { Size = (uint)Marshal.SizeOf<Startup>(), Desktop = "Default" };
+        var command = new StringBuilder($"\"{executable}\" {arguments}");
+        uint flags = hide ? 0x08000004u : 4u;
         if (
-            !CreateProcessW(executable, command, 0, 0, false, 4, 0, null, ref startup, out var info)
+            !CreateProcessW(
+                executable,
+                command,
+                0,
+                0,
+                false,
+                flags,
+                0,
+                null,
+                ref startup,
+                out var info
+            )
         )
             return false;
         process = info.Process;

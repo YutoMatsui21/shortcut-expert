@@ -1,12 +1,13 @@
 #if WINDOWS_E2E
-using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using static NativeMethods;
 
 internal static class E2EInput
 {
-    private static nuint marker;
+    private static EventWaitHandle? scope;
+    private static uint fixtureProcess;
 
     internal static int? ValidateMode(string mode) =>
         mode switch
@@ -19,13 +20,20 @@ internal static class E2EInput
 
     private static bool Initialize()
     {
-        string? desktop = Environment.GetEnvironmentVariable("COACH_E2E_DESKTOP");
-        string? tag = Environment.GetEnvironmentVariable("COACH_E2E_INPUT_TAG");
-        if (desktop is null || !desktop.StartsWith("ShortcutExpertE2E-", StringComparison.Ordinal))
-            return false;
+        string? name = Environment.GetEnvironmentVariable("COACH_E2E_SCOPE");
+        string? data = Environment.GetEnvironmentVariable("COACH_TEST_DATA_DIR");
+        const string prefix = @"Local\ShortcutExpertE2E-";
         if (
-            !nuint.TryParse(tag, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out marker)
-            || marker == 0
+            name is null
+            || !name.StartsWith(prefix, StringComparison.Ordinal)
+            || !Guid.TryParseExact(name[prefix.Length..], "N", out _)
+            || data is null
+            || !Path.IsPathFullyQualified(data)
+            || !uint.TryParse(
+                Environment.GetEnvironmentVariable("COACH_E2E_FIXTURE_PID"),
+                out fixtureProcess
+            )
+            || fixtureProcess == 0
         )
             return false;
         nint input = OpenInputDesktop(0, false, 1);
@@ -33,8 +41,9 @@ internal static class E2EInput
             return false;
         try
         {
-            return HasName(input, desktop)
-                && HasName(GetThreadDesktop(GetCurrentThreadId()), desktop);
+            return HasName(input, "Default")
+                && HasName(GetThreadDesktop(GetCurrentThreadId()), "Default")
+                && EventWaitHandle.TryOpenExisting(name, out scope);
         }
         finally
         {
@@ -49,11 +58,29 @@ internal static class E2EInput
             && name.ToString() == expected;
     }
 
-    internal static bool TryAdmit(nuint extra, ref uint flags, uint injected, uint lowerIntegrity)
+    internal static bool TryAdmit(
+        nuint extra,
+        ref uint flags,
+        uint injected,
+        uint lowerIntegrity,
+        bool release
+    )
     {
-        if (extra == 0 || extra != marker)
-            return false;
-        if ((flags & (injected | lowerIntegrity)) != injected)
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint foreground);
+        // The window can lose foreground as the tested gesture finishes.
+        bool eligible = scope?.WaitOne(0) == true && (release || foreground == fixtureProcess);
+        return Admit(extra, ref flags, injected, lowerIntegrity, eligible);
+    }
+
+    private static bool Admit(
+        nuint extra,
+        ref uint flags,
+        uint injected,
+        uint lowerIntegrity,
+        bool eligible
+    )
+    {
+        if (!eligible || extra != 0 || (flags & (injected | lowerIntegrity)) != injected)
             return false;
         flags &= ~injected;
         return true;
@@ -61,7 +88,6 @@ internal static class E2EInput
 
     private static int SelfTest()
     {
-        marker = 123;
         return
             TestFlags(LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED)
             && TestFlags(LLKHF_INJECTED, LLKHF_LOWER_IL_INJECTED)
@@ -72,15 +98,17 @@ internal static class E2EInput
     private static bool TestFlags(uint injected, uint lowerIntegrity)
     {
         uint flags = injected | 0x80;
-        if (TryAdmit(124, ref flags, injected, lowerIntegrity) || flags != (injected | 0x80))
+        if (Admit(0, ref flags, injected, lowerIntegrity, false) || flags != (injected | 0x80))
             return false;
-        if (!TryAdmit(123, ref flags, injected, lowerIntegrity) || flags != 0x80)
+        if (Admit(42, ref flags, injected, lowerIntegrity, true) || flags != (injected | 0x80))
+            return false;
+        if (!Admit(0, ref flags, injected, lowerIntegrity, true) || flags != 0x80)
             return false;
         flags = injected | lowerIntegrity;
-        if (TryAdmit(123, ref flags, injected, lowerIntegrity))
+        if (Admit(0, ref flags, injected, lowerIntegrity, true))
             return false;
         flags = 0;
-        return !TryAdmit(123, ref flags, injected, lowerIntegrity);
+        return !Admit(0, ref flags, injected, lowerIntegrity, true);
     }
 
     [DllImport("user32.dll")]

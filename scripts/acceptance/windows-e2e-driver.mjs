@@ -1,9 +1,6 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
-
-const exec = promisify(execFile);
 
 export class ValidationFailure extends Error {
   constructor(reason, status = "failed", windowsError) {
@@ -14,22 +11,13 @@ export class ValidationFailure extends Error {
 }
 
 const unavailable = new Set([
-  "interactive-windows-11-required",
-  "input-desktop-inaccessible",
   "unlocked-console-desktop-required",
   "input-not-neutral",
-  "private-desktop-attach-unavailable",
-  "private-desktop-create-unavailable",
-  "private-desktop-input-unavailable",
-  "private-desktop-switch-unavailable",
+  "input-not-neutral-or-interrupted",
   "hooks-or-app-launch-unavailable",
   "target-focus-timeout",
-  "target-already-maximized",
   "maximize-button-unavailable",
-  "cursor-position-unavailable",
-  "cursor-position-mismatch",
   "target-hit-mismatch",
-  "target-region-mismatch",
 ]);
 
 export function driverFailure(state, windowsError) {
@@ -56,17 +44,11 @@ export class DesktopDriver {
   #exit;
   #closed = false;
   #signal;
-  #switched = false;
-  #restored = false;
+  #cleanup;
   #releaseUnconfirmed = false;
-  #driver;
-  #desktop;
-
-  constructor(driver, executable, env, signal) {
+  constructor(driver, executable, winapp, env, signal) {
     this.#signal = signal;
-    this.#driver = driver;
-    this.#desktop = env.COACH_E2E_DESKTOP;
-    this.#child = spawn(driver, ["--isolated-consented", executable], {
+    this.#child = spawn(driver, ["--run-consented", executable, winapp], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
       env,
@@ -93,11 +75,8 @@ export class DesktopDriver {
 
   #receive(message) {
     switch (message.state) {
-      case "switching":
-        this.#switched = true;
-        return;
-      case "restored":
-        this.#restored = true;
+      case "cleanup":
+        this.#cleanup = message.data;
         return;
       case "input-release-unconfirmed":
         this.#releaseUnconfirmed = true;
@@ -129,32 +108,14 @@ export class DesktopDriver {
   async close() {
     this.#child.stdin.end();
     const code = await this.#exit;
-    if (this.#switched && !this.#restored) await this.#restoreAfterExit();
-    const restoreUnconfirmed = this.#switched && !this.#restored;
     return {
       code,
-      restored: this.#restored,
+      foregroundRestored: this.#cleanup?.foregroundRestored,
       releaseUnconfirmed: this.#releaseUnconfirmed,
-      reason: restoreUnconfirmed
-        ? "restore-unconfirmed"
-        : this.#releaseUnconfirmed
-          ? "input-release-unconfirmed"
-          : undefined,
+      reason: this.#releaseUnconfirmed
+        ? "input-release-unconfirmed"
+        : undefined,
     };
-  }
-
-  async #restoreAfterExit() {
-    // The input producer has exited, so no suspended send can resume after this switch.
-    this.#releaseUnconfirmed = true;
-    try {
-      await exec(this.#driver, ["--restore", this.#desktop], {
-        windowsHide: true,
-        timeout: 5000,
-      });
-      this.#restored = true;
-    } catch {
-      this.#restored = false;
-    }
   }
 
   ensureRunning() {

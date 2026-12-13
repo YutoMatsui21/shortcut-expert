@@ -8,175 +8,290 @@ internal enum FixtureAction
     Maximize,
     Right,
     Double,
+    Switch,
+    Restore,
+    SnapLeft,
+    SnapRight,
+    QuarterLeft,
+    MoveRight,
+    Taskbar,
 }
 
 internal sealed class Automation(
-    DriverSettings settings,
     DesktopProcess process,
-    DriverCommands commands
+    DriverCommands commands,
+    EventWaitHandle scope,
+    string winapp,
+    string appId
 )
 {
-    private Trial? trial;
-    private nint desktop;
-    internal bool Success { get; private set; }
+    private Target? target;
+    private Target? alternate;
+    private FixtureAction action;
+    private nint window;
+    private DesktopProcess? input;
+    private long inputDeadline;
+    private long? exitObservedAt;
+    private bool acted;
+    private bool success;
+    private bool taskbarIdentity;
 
-    internal void Run(nint handle)
+    internal int Run(string executable)
     {
-        desktop = handle;
-        if (InputDesktopName() != settings.Desktop || !Neutral())
-        {
-            Write("private-desktop-input-unavailable");
-            return;
-        }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        Application.OleRequired();
-        using var observations = new Observations(settings.Marker, commands);
-        if (!observations.Active || !process.Start(settings.Executable, settings.Desktop))
+        taskbarIdentity = SetCurrentProcessExplicitAppUserModelID(appId) == 0;
+        nint original = GetForegroundWindow();
+        GetWindowThreadProcessId(original, out uint originalProcess);
+        bool cursorKnown = GetCursorPos(out var cursor);
+        using var observations = new Observations();
+        if (
+            !observations.Active
+            || !process.Start(
+                executable,
+                "--final-natural-acceptance --isolated-automation --caption-diagnostics"
+            )
+        )
         {
             Write("hooks-or-app-launch-unavailable");
-            return;
+            return 2;
         }
-        Pump(observations);
+        try
+        {
+            Pump(observations);
+        }
+        finally
+        {
+            EndInput(observations);
+            if (!Neutral())
+                Write("input-release-unconfirmed");
+            GetWindowThreadProcessId(GetForegroundWindow(), out uint foregroundProcess);
+            GetWindowThreadProcessId(original, out uint existingProcess);
+            bool canRestore =
+                InputDesktopName() == "Default"
+                && observations.Interruption is null
+                && foregroundProcess == Environment.ProcessId;
+            if (canRestore && originalProcess != 0 && existingProcess == originalProcess)
+                Target.Activate(original);
+            target?.Dispose();
+            alternate?.Dispose();
+            if (canRestore && cursorKnown)
+                SetCursorPos(cursor.X, cursor.Y);
+            Write("cleanup", new { foregroundRestored = GetForegroundWindow() == original });
+        }
+        return success ? 0 : 1;
     }
 
     private void Pump(Observations observations)
     {
         using var context = new ApplicationContext();
         using var timer = new System.Windows.Forms.Timer { Interval = 25 };
-        timer.Tick += (_, _) => Poll(observations, context);
+        long deadline = Environment.TickCount64 + 90_000;
+        timer.Tick += (_, _) =>
+        {
+            string? reason =
+                commands.Disconnected ? "interrupted"
+                : InputDesktopName() != "Default" ? "desktop-changed"
+                : Environment.TickCount64 >= deadline ? "desktop-deadline"
+                : observations.Interruption;
+            if (reason is not null)
+            {
+                Write(reason);
+                context.ExitThread();
+            }
+            else if (input is not null)
+                PollInput(observations);
+            else if (commands.TryRead(out var command) && command is not null)
+                Execute(command, observations, context);
+        };
         timer.Start();
         Write("started");
-        try
-        {
-            Application.Run(context);
-        }
-        finally
-        {
-            trial?.Target.Dispose();
-        }
+        Application.Run(context);
     }
 
-    private string? Interruption(Observations observations)
+    private void Execute(string command, Observations observations, ApplicationContext context)
     {
-        if (commands.Disconnected)
-            return "interrupted";
-        if (InputDesktopName() != settings.Desktop)
-            return "desktop-changed";
-        return observations.Interruption;
-    }
-
-    private void Poll(Observations observations, ApplicationContext context)
-    {
-        if (Interruption(observations) is { } reason)
-        {
-            Write(reason);
-            context.ExitThread();
-            return;
-        }
-        if (!commands.TryRead(out string? command))
-            return;
-        if (command is not null && !HandleProcess(command, context))
-            Execute(command, observations);
-    }
-
-    private bool HandleProcess(string command, ApplicationContext context)
-    {
-        if (command == "app-state")
+        if (command is "app-state" or "quit" || process.Exited)
         {
             Write(process.Exited ? "app-exit" : "app-running", process.ExitCode);
-            return true;
-        }
-        if (command == "quit")
-            Success = process.ExitCode == 0;
-        else if (!process.Exited)
-            return false;
-        Write("app-exit", process.ExitCode);
-        context.ExitThread();
-        return true;
-    }
-
-    private void Execute(string command, Observations observations)
-    {
-        if (ReadAction(command) is { } action)
-        {
-            CreateTrial(action);
+            if (command != "app-state")
+            {
+                success = command == "quit" && process.ExitCode == 0;
+                context.ExitThread();
+            }
             return;
         }
-        if (trial is null)
+        switch (command)
         {
-            Write("invalid-command");
-            return;
+            case "close":
+                CreateTarget(FixtureAction.Close);
+                break;
+            case "maximize":
+                CreateTarget(FixtureAction.Maximize);
+                break;
+            case "right":
+                CreateTarget(FixtureAction.Right);
+                break;
+            case "double":
+                CreateTarget(FixtureAction.Double);
+                break;
+            case "switch":
+                CreateTarget(FixtureAction.Switch);
+                break;
+            case "restore":
+                CreateTarget(FixtureAction.Restore);
+                break;
+            case "snap-left":
+                CreateTarget(FixtureAction.SnapLeft);
+                break;
+            case "snap-right":
+                CreateTarget(FixtureAction.SnapRight);
+                break;
+            case "quarter-left":
+                CreateTarget(FixtureAction.QuarterLeft);
+                break;
+            case "move-right":
+                CreateTarget(FixtureAction.MoveRight);
+                break;
+            case "taskbar":
+                CreateTarget(FixtureAction.Taskbar);
+                break;
+            case "prepare" when target is not null && !acted:
+                Write(target.Prepare());
+                break;
+            case "act" when target is not null && !acted && action != FixtureAction.Taskbar:
+                StartInput(target, observations, 0);
+                break;
+            case var taskbarCommand
+                when target is not null
+                    && !acted
+                    && action == FixtureAction.Taskbar
+                    && taskbarCommand.StartsWith("act-", StringComparison.Ordinal)
+                    && int.TryParse(taskbarCommand.AsSpan(4), out int slot)
+                    && slot is >= 1 and <= 10:
+                StartInput(target, observations, slot);
+                break;
+            case "measure" when target is not null && acted:
+                Write(
+                    "measured",
+                    new
+                    {
+                        os = target.Result(window, action, alternate?.Handle ?? 0),
+                        events = observations.Report(),
+                    }
+                );
+                observations.StopMonitoring();
+                break;
+            default:
+                Write("invalid-command");
+                break;
         }
-        trial.Execute(command, observations, settings);
     }
 
-    private static FixtureAction? ReadAction(string command) =>
-        command switch
-        {
-            "close" => FixtureAction.Close,
-            "maximize" => FixtureAction.Maximize,
-            "right" => FixtureAction.Right,
-            "double" => FixtureAction.Double,
-            _ => null,
-        };
-
-    private void CreateTrial(FixtureAction action)
+    private void CreateTarget(FixtureAction requested)
     {
-        trial?.Target.Dispose();
-        var target = new Target(commands);
-        target.Show();
-        nint window = target.Handle;
+        nint bar =
+            requested == FixtureAction.Taskbar && taskbarIdentity
+                ? FindWindowW("Shell_TrayWnd", null)
+                : 0;
+        if (requested == FixtureAction.Taskbar && !HorizontalTaskbar(bar))
+        {
+            Write("taskbar-fixture-unavailable");
+            return;
+        }
+        var fixture = new Target(requested);
+        if (requested == FixtureAction.MoveRight && !fixture.PositionForMonitorMove())
+        {
+            fixture.Dispose();
+            Write("monitor-layout-unavailable");
+            return;
+        }
+        target?.Dispose();
+        alternate?.Dispose();
+        alternate = null;
+        if (requested is FixtureAction.Switch or FixtureAction.Taskbar)
+        {
+            alternate = new Target(FixtureAction.Close);
+            ShowFixture(alternate);
+            alternate.Prepare();
+        }
+        target = fixture;
+        window = ShowFixture(fixture);
+        action = requested;
+        acted = false;
+        Write("target-created", bar == 0 ? null : new { taskbar = bar.ToInt64(), appId });
+    }
+
+    private static bool HorizontalTaskbar(nint bar) =>
+        bar != 0
+        && IsWindowVisible(bar)
+        && (GetWindowLongPtrW(bar, -20) & 0x400000) == 0
+        && GetWindowRect(bar, out var frame)
+        && frame.Right - frame.Left > frame.Bottom - frame.Top;
+
+    private static nint ShowFixture(Target form)
+    {
+        form.Show();
+        nint handle = form.Handle;
         // A hidden driver can inherit SW_HIDE for its first ShowWindow call.
-        if (!IsWindowVisible(window))
-            ShowWindow(window, 1);
-        SetForegroundWindow(window);
-        target.Inspect(desktop);
-        trial = new(target, window, action);
-        Write("target-created");
+        if (!IsWindowVisible(handle))
+            ShowWindow(handle, 1);
+        SetForegroundWindow(handle);
+        return handle;
     }
 
-    private sealed class Trial(Target target, nint window, FixtureAction action)
+    private void StartInput(Target fixture, Observations observations, int slot)
     {
-        internal Target Target => target;
-        private bool acted;
-
-        internal void Execute(string command, Observations observations, DriverSettings settings)
+        acted = true;
+        string? issue = fixture.Plan(slot, out var arguments, out var point);
+        if (issue is not null)
         {
-            switch (command)
-            {
-                case "prepare" when !acted:
-                    Write(target.Prepare());
-                    break;
-                case "act" when !acted:
-                    Act(observations, settings);
-                    break;
-                case "position" when !acted:
-                    observations.GuardMotion();
-                    Write(target.Position(action, settings));
-                    break;
-                case "measure" when acted:
-                    Write(
-                        "measured",
-                        new { os = target.Result(window, action), events = observations.Report() }
-                    );
-                    observations.ReleaseMotionGuard();
-                    break;
-                default:
-                    Write("invalid-command");
-                    break;
-            }
+            Write(issue);
+            return;
         }
-
-        private void Act(Observations observations, DriverSettings settings)
+        if (!observations.Begin(window, alternate?.Handle ?? 0, action, point, slot))
         {
-            acted = true;
-            if (target.Eligibility() is { } rejection)
-            {
-                Write(rejection);
+            Write("input-hooks-unavailable");
+            return;
+        }
+        input = new DesktopProcess();
+        inputDeadline = Environment.TickCount64 + 4000;
+        exitObservedAt = null;
+        scope.Set();
+        if (!input.Start(winapp, $"ui {arguments} -w {window} --json", hide: true))
+        {
+            EndInput(observations);
+            Write("winapp-start-failed");
+        }
+    }
+
+    private void PollInput(Observations observations)
+    {
+        var child = input!;
+        long now = Environment.TickCount64;
+        var code = child.ExitCode;
+        if (now < inputDeadline)
+        {
+            if (code is null)
                 return;
-            }
-            observations.Begin(window);
-            Write(target.Act(action, settings));
+            // Last release can still be queued when SendInput's caller has already exited.
+            exitObservedAt ??= now;
+            if (code == 0 && !observations.InputComplete && now - exitObservedAt.Value < 150)
+                return;
         }
+        EndInput(observations);
+        Write(
+            code == 0 ? "injected"
+                : code is null ? "winapp-timeout"
+                : "winapp-failed",
+            code
+        );
+    }
+
+    private void EndInput(Observations observations)
+    {
+        scope.Reset();
+        observations.StopInput();
+        input?.Dispose();
+        input = null;
     }
 }

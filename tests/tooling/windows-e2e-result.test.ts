@@ -7,11 +7,45 @@ import test from "node:test";
 import { readPersistedCounts } from "../../scripts/acceptance/windows-e2e-product.mjs";
 import {
   compareTrial,
+  fixtureTaskbarSlot,
   persistedCountsMatch,
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
 
+void test("taskbar input requires a unique visible fixture slot in a fully ordered taskbar", () => {
+  const item = (id: string, x: number) => ({
+    automationId: `Appid:${id}`,
+    className: "Taskbar.TaskListButtonAutomationPeer",
+    isOffscreen: false,
+    isEnabled: true,
+    x,
+    width: 30,
+  });
+  const first = item("other", 0);
+  const fixture = item("fixture", 50);
+  assert.equal(
+    fixtureTaskbarSlot([{ children: [fixture, first] }], "fixture"),
+    2,
+  );
+  assert.equal(
+    fixtureTaskbarSlot([fixture, item("fixture", 100)], "fixture"),
+    0,
+  );
+  assert.equal(
+    fixtureTaskbarSlot([fixture, { ...first, x: 40 }], "fixture"),
+    0,
+  );
+  assert.equal(
+    fixtureTaskbarSlot(
+      [fixture, { automationId: "Overflow", isOffscreen: false }],
+      "fixture",
+    ),
+    0,
+  );
+  assert.equal(fixtureTaskbarSlot([first], "fixture"), 0);
+});
+
 const maximize = {
-  os: { matched: true, automationWindow: true },
+  os: { matched: true },
   events: { mouseCount: 2, keyCount: 0, locations: 1, closes: 0 },
 };
 const detected = {
@@ -37,6 +71,15 @@ const excluded = {
 void test("automated windows E2E checks the OS outcome, detection and production exclusion", () => {
   assert.equal(compareTrial("maximize", maximize, detected, false), null);
   assert.equal(compareTrial("maximize", maximize, excluded, true), null);
+  assert.equal(
+    compareTrial(
+      "maximize",
+      { ...maximize, events: { ...maximize.events, mouseCount: 0 } },
+      detected,
+      false,
+    ),
+    "os-evidence-mismatch",
+  );
   assert.equal(
     compareTrial("maximize", maximize, detected, true),
     "unexpected-detection",
@@ -75,6 +118,13 @@ void test("automated windows E2E checks all operation totals in the isolated dat
   );
   assert.equal(persistedCountsMatch(rows, true), false);
   assert.equal(persistedCountsMatch([], true), true);
+  const snap = { operation: "W06", mouse: 0, key: 2 };
+  const actions = ["maximize", "close", "snap-left", "snap-right", "right"];
+  assert.equal(persistedCountsMatch([...rows, snap], false, actions), true);
+  assert.equal(
+    persistedCountsMatch([...rows, { ...snap, key: 1 }], false, actions),
+    false,
+  );
 });
 
 void test("automated windows E2E sums durable counts from the isolated records-v1 database", () => {

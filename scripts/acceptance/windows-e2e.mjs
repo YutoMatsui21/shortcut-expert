@@ -5,6 +5,7 @@ import {
   buildTestHelper,
   preflight,
   preparePackage,
+  winAppVersion,
 } from "./windows-e2e-build.mjs";
 import { ValidationFailure } from "./windows-e2e-driver.mjs";
 import { runBuild } from "./windows-e2e-product.mjs";
@@ -14,12 +15,22 @@ const { signal } = interruption;
 const interrupt = () => interruption.abort();
 const root = resolve(".tools/validation/windows-e2e");
 
-function options([mode, option, path, ...rest]) {
+function options([mode, option, path, cliOption, cliPath, ...rest]) {
   if (option === undefined && ["--check", "--compile-only"].includes(mode))
     return { mode };
   if (mode === "--run-consented" && option === "--package-dir") {
-    if (path && rest.length === 0)
-      return { mode, packageDir: resolve(path, "win-unpacked") };
+    if (
+      path &&
+      cliOption === "--winapp" &&
+      cliPath &&
+      (rest.length === 0 || (rest.length === 1 && rest[0] === "--extended"))
+    )
+      return {
+        mode,
+        packageDir: resolve(path, "win-unpacked"),
+        winapp: resolve(cliPath),
+        extended: rest.length === 1,
+      };
   }
   throw new ValidationFailure(
     "consent-or-required-arguments-missing",
@@ -27,18 +38,25 @@ function options([mode, option, path, ...rest]) {
   );
 }
 
-async function runPackage(driverPath, packageDir, work, report) {
+async function runPackage(
+  driverPath,
+  packageDir,
+  winapp,
+  extended,
+  work,
+  report,
+) {
   const { app, helper, normalHelper, testHelper, identity } =
     await preparePackage(packageDir, work, signal);
   report.build = identity;
   await rm(helper, { recursive: true });
   await cp(testHelper, helper, { recursive: true });
-  const desktop = { driverPath, app, signal };
-  report.tagged = { trials: [] };
-  const taggedReason = await runBuild(desktop, {
+  const desktop = { driverPath, app, winapp, signal, extended };
+  report.test = { trials: [] };
+  const testReason = await runBuild(desktop, {
     normalBuild: false,
-    data: join(work, "tagged-data"),
-    report: report.tagged,
+    data: join(work, "test-data"),
+    report: report.test,
   });
   await rm(helper, { recursive: true });
   await rename(normalHelper, helper);
@@ -48,7 +66,7 @@ async function runPackage(driverPath, packageDir, work, report) {
     data: join(work, "normal-data"),
     report: report.normal,
   });
-  const reason = taggedReason ?? normalReason;
+  const reason = testReason ?? normalReason;
   if (reason) throw new ValidationFailure(reason);
 }
 
@@ -69,14 +87,24 @@ function recordFailure(report, error) {
   }
 }
 
-async function run(report, work, { mode, packageDir }) {
+async function run(report, work, { mode, packageDir, winapp, extended }) {
   const driver = await build(work, "driver", signal);
   if (mode === "--compile-only") {
     await buildTestHelper(work, signal);
     return;
   }
   await preflight(driver.executable, signal);
-  if (packageDir) await runPackage(driver.executable, packageDir, work, report);
+  if (packageDir) {
+    report.winappVersion = await winAppVersion(winapp, signal);
+    await runPackage(
+      driver.executable,
+      packageDir,
+      winapp,
+      extended,
+      work,
+      report,
+    );
+  }
 }
 
 async function clean(work, report) {
@@ -92,7 +120,7 @@ async function clean(work, report) {
   }
 }
 
-const report = { schema: 1, status: "passed" };
+const report = { schema: 2, status: "passed" };
 let reportFile;
 process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
