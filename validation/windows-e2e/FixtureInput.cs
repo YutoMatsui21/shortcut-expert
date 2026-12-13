@@ -105,15 +105,15 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool Observe(InputEvidence evidence)
     {
-        if (MatchesActiveInput(evidence))
-        {
-            observed++;
-            return false;
-        }
         if (ExpectedDuringStop(evidence))
         {
             stoppingIndex++;
             return !evidence.Release;
+        }
+        if (MatchesActiveInput(evidence))
+        {
+            observed++;
+            return false;
         }
         Interruption ??= "unexpected-injected-input";
         return injecting && !evidence.Release;
@@ -126,6 +126,21 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         stopping && injecting && evidence.Matches;
 
     private readonly record struct InputEvidence(bool Matches, bool Release);
+
+    internal static bool TestCancellation()
+    {
+        var gesture = FixtureGesture.Keyboard(FixtureAction.Close, 0)!;
+        var input = new FixtureInput(0, gesture);
+        input.StopNewPresses();
+        // Feed the remaining chord after canceling before the first press.
+        foreach (int key in gesture.Events)
+        {
+            var packet = new KeyData { Key = (uint)Math.Abs(key), Flags = key > 0 ? 0x10u : 0x90u };
+            if (input.BlockKey(packet) != (key > 0))
+                return false;
+        }
+        return input.KeyCount == 0 && input.Interruption is null;
+    }
 
     private bool CanPress() => !stopping && Interruption is null && GetForegroundWindow() == target;
 

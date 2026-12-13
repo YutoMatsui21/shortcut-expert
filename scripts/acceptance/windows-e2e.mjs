@@ -5,6 +5,7 @@ import {
   buildTestHelper,
   preflight,
   preparePackage,
+  verifyDriverInput,
   winAppVersion,
 } from "./windows-e2e-build.mjs";
 import { ValidationFailure } from "./windows-e2e-driver.mjs";
@@ -96,6 +97,7 @@ async function run(report, work, config) {
   const { mode, packageDir, winapp } = config;
   const driver = await build(work, "driver", signal);
   if (mode === "--compile-only") {
+    await verifyDriverInput(driver.executable, signal);
     await buildTestHelper(work, signal);
     return;
   }

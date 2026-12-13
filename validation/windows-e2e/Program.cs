@@ -10,6 +10,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--input-self-test"])
+            return FixtureInput.TestCancellation() ? 0 : 1;
         if (!Interactive())
         {
             Write("unlocked-console-desktop-required");

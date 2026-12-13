@@ -148,6 +148,7 @@ export async function observerTaskbarSlot(
 }
 
 export async function preflight(driver, signal) {
+  await verifyDriverInput(driver, signal);
   const result = await exitCode(driver, ["--check"], signal);
   if (result.code === 0) return;
   let message;
@@ -157,6 +158,12 @@ export async function preflight(driver, signal) {
     throw new ValidationFailure("driver-start-unavailable", "unavailable");
   }
   throw driverFailure(message.state, message.data);
+}
+
+export async function verifyDriverInput(driver, signal) {
+  const result = await exitCode(driver, ["--input-self-test"], signal);
+  if (result.code !== 0)
+    throw new ValidationFailure("driver-input-self-test-failed");
 }
 
 async function verifyHelper(executable, expected, signal) {
