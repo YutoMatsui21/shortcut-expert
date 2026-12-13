@@ -102,10 +102,8 @@ const confirmation = {
 const resultWait = { close: 16_100, taskbar: 2900 };
 
 async function matchingTaskbarSlot({ winapp, observer, signal }, target) {
-  const [cli, native] = await Promise.all([
-    winAppTaskbarSlot(winapp, target, signal),
-    observerTaskbarSlot(observer, target, signal),
-  ]);
+  const cli = await winAppTaskbarSlot(winapp, target, signal);
+  const native = await observerTaskbarSlot(observer, target, signal);
   return cli === native ? cli : 0;
 }
 
@@ -113,6 +111,8 @@ async function prepareTrial(session, action) {
   const { driver, signal } = session;
   const target = await prepareTarget(driver, action, signal);
   if (!target.taskbar) return { ...target, slot: 1 };
+  // Let the product's independent polling observe the newly added taskbar button.
+  await delay(1000, undefined, { signal });
   const slot = await matchingTaskbarSlot(session, target.taskbar);
   return slot
     ? { ...target, slot }
