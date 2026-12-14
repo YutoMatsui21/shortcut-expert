@@ -43,7 +43,7 @@ internal static class ShellUi
         var hit = AutomationElement.FromPoint(new System.Windows.Point(position.X, position.Y));
         for (int depth = 0; hit is not null && depth < 4; depth++)
         {
-            if (Automation.Compare(hit, expected))
+            if (System.Windows.Automation.Automation.Compare(hit, expected))
                 return true;
             hit = TreeWalker.ControlViewWalker.GetParent(hit);
         }
