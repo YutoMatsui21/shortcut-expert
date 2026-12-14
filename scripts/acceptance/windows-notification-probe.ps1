@@ -119,6 +119,13 @@ function Get-WinAppVisibleText($element) {
     }
 }
 
+function Wait-CenterGrid([long]$window, [string]$grid) {
+    try {
+        $wait = & $WinApp ui wait-for $grid -w $window --timeout 1000 --json | ConvertFrom-Json
+        return $LASTEXITCODE -eq 0 -and $wait.found -eq $true
+    } catch { return $false }
+}
+
 function Send-CenterChord([long]$window) {
     $output = Join-Path $work 'center-chord.json'
     $errors = Join-Path $work 'center-chord-error.json'
@@ -215,17 +222,18 @@ try {
     } until ([DateTime]::UtcNow -ge $deadline)
     if ($candidateCenter) {
         $grid = 'NotificationCenterGrid'
-        $roots = @()
-        $wait = & $WinApp ui wait-for $grid -w $candidateCenter --timeout 1000 --json | ConvertFrom-Json
-        if ($LASTEXITCODE -eq 0 -and $wait.found) {
-            $tree = & $WinApp ui inspect $grid -w $candidateCenter --depth 15 --json | ConvertFrom-Json
-            $roots = @($tree.windows.elements | Where-Object automationId -ceq $grid)
-        }
+        $gridReady = Wait-CenterGrid $candidateCenter $grid
+        # Identify the center for cleanup even when the display wait failed.
+        $tree = & $WinApp ui inspect $grid -w $candidateCenter --depth 15 --json | ConvertFrom-Json
+        $roots = @($tree.windows.elements | Where-Object automationId -ceq $grid)
         if ($roots.Count -eq 1) {
             $centerWindow = $candidateCenter
             $centerConfirmed = $true
-            $result.centerWinApp += @(Get-NoticeMatches @(Get-WinAppVisibleText $roots[0]))
+            if ($gridReady) {
+                $result.centerWinApp += @(Get-NoticeMatches @(Get-WinAppVisibleText $roots[0]))
+            }
         }
+        if (!$gridReady) { $result.errors += 'center-wait-unconfirmed' }
         if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
     }
 } catch {
