@@ -119,14 +119,6 @@ function Get-WinAppVisibleText($element) {
     }
 }
 
-function Test-CenterTree($element) {
-    if ($element.automationId -ceq 'NotificationCenterGrid') { return $true }
-    foreach ($childElement in $element.children) {
-        if (Test-CenterTree $childElement) { return $true }
-    }
-    return $false
-}
-
 function Send-CenterChord([long]$window) {
     $output = Join-Path $work 'center-chord.json'
     $errors = Join-Path $work 'center-chord-error.json'
@@ -222,12 +214,17 @@ try {
         Start-Sleep -Milliseconds 200
     } until ([DateTime]::UtcNow -ge $deadline)
     if ($candidateCenter) {
-        $tree = & $WinApp ui inspect -w $candidateCenter --depth 15 --json | ConvertFrom-Json
-        foreach ($root in $tree.windows.elements) {
-            if (!(Test-CenterTree $root)) { continue }
+        $grid = 'NotificationCenterGrid'
+        $roots = @()
+        $wait = & $WinApp ui wait-for $grid -w $candidateCenter --timeout 1000 --json | ConvertFrom-Json
+        if ($LASTEXITCODE -eq 0 -and $wait.found) {
+            $tree = & $WinApp ui inspect $grid -w $candidateCenter --depth 15 --json | ConvertFrom-Json
+            $roots = @($tree.windows.elements | Where-Object automationId -ceq $grid)
+        }
+        if ($roots.Count -eq 1) {
             $centerWindow = $candidateCenter
             $centerConfirmed = $true
-            $result.centerWinApp += @(Get-NoticeMatches @(Get-WinAppVisibleText $root))
+            $result.centerWinApp += @(Get-NoticeMatches @(Get-WinAppVisibleText $roots[0]))
         }
         if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
     }

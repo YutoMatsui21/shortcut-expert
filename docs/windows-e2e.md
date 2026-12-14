@@ -2,6 +2,14 @@
 
 WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと WinEvent、ウィンドウの状態、Shortcut Expert の候補・記録・通知要求を照合する。Windows 11 の通常の対話デスクトップで実行する。
 
+## 調査から回帰テストへ
+
+1. **技術調査・不具合調査**は公式プラグインの `winapp-ui-automation`、`winapp-find-api`、`winapp-ask` を優先する。汎用コマンドと探索手順は公式 Skill を参照する。プラグインの版と `winapp --version` を別々に確認し、コマンドの利用可否は実行するバイナリのヘルプで確かめる。公式プラグイン 0.8.1 の手順のうち、公開 CLI v0.8.0 では UI 探索・Invoke・状態待機を利用できる。`ask` が使えない版で公開仕様を確認する場合は Microsoft Learn を参照する。外部検索には公開 API 名と一般化した条件だけを渡す。 [公式プラグイン](https://learn.microsoft.com/windows/apps/develop/ai-assisted/winui-agent-plugin) · [CLI リリース](https://github.com/microsoft/winappCli/releases)
+2. **実機で再現**するときは、同意の範囲・対象 fixture・終了条件を固定する。対象 UI の前後状態と失敗した境界を確認し、結果は版・操作名・合否・固定の失敗理由で残す。画面画像、ウィンドウタイトル、入力内容は保存・外部送信しない。プラグインのデスクトップ調整が利用できる場合も、試験側で対象確認・競合検知・中断時の復旧を行う。
+3. **定型E2E・回帰テスト**は下記のランナーに再現条件を移し、試験版と通常版を実行する。通常版の疑似入力除外、試験用データの分離、低レベルフックと WinEvent、製品結果と終了後の SQLite を照合する。プラグインの導入は任意で、ランナーには CLI のパスを渡す。OS の対象確認が成立しない試行は合格から除く。
+
+タスクバーの探索には WinApp CLI を使う。W12 の定型テストでは、製品側観測との番号一致と押下時の実アイコン確認も必要となる。複数 Tab の選択確認は Alt の解放と同時に行う。CLI の UI 待機は UI に現れる条件に使い、試行制御・押下と解放・WinEvent・記録確定・後片付けの判定はランナーが扱う。
+
 ## 実行手順
 
 x64 Windows 11、ロック解除済みのローカルコンソール、Node・.NET SDK・Electron と、公式の [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。動作確認には v0.8.0 を使用した。デスクトップにアクセスできない実行環境では通常の Windows ユーザー環境で実行する。`--compile-only` はデスクトップなしでビルドとテスト版ヘルパーの自己試験を実行する。
@@ -46,7 +54,7 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 ## Windows 通知の実表示
 
-同じビルドを使い、対話デスクトップで以下を単独で実行する。試験ごとの通知 ID と保存先を作成して `--os-notification-acceptance` を起動する。固定の W03／W04 通知タイトルに実行ごとの識別子を付け、要求、Electron の結果、Windows 通知履歴、通知センターの UI Automation、バナーの UI Automation を個別に報告する。試験後は試験 ID の履歴だけをクリアし、試験 ID の登録を削除する。
+同じビルドを使い、対話デスクトップで以下を単独で実行する。試験ごとの通知 ID と保存先を作成して `--os-notification-acceptance` を起動する。固定の W03／W04 通知タイトルに実行ごとの識別子を付け、要求、Electron の結果、Windows 通知履歴、通知センターの UI Automation、バナーの UI Automation を個別に報告する。通知センターでは Shell の対象ウィンドウを確認したうえで、公式 CLI に `NotificationCenterGrid` の待機と探索を任せる。画面掲載はその範囲にある可視要素のタイトルと本文で判定する。試験後は試験 ID の履歴だけをクリアし、試験 ID の登録を削除する。
 
 ```powershell
 powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source
