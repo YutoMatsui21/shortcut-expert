@@ -16,6 +16,9 @@ internal static class ShellUi
             : "shell-uia-hook-budget-unavailable";
     }
 
+    internal static string? TaskbarPreflightProblem(Point position, string appId) =>
+        HookProblem() ?? TaskbarProblem(FindWindowW("Shell_TrayWnd", null), position, appId, true);
+
     internal static string? TaskbarProblem(
         nint bar,
         Point position,

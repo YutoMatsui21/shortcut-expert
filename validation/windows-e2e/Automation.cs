@@ -337,7 +337,8 @@ internal sealed class Automation(
     private void StartInput(Observations observations, int slot, Point? point)
     {
         acted = true;
-        if (ShellProblem(point) is { } shellProblem)
+        string? shellProblem = ShellProblem(point);
+        if (shellProblem is not null)
         {
             Write(shellProblem);
             return;
@@ -379,13 +380,7 @@ internal sealed class Automation(
         };
 
     private string? TaskbarButtonProblem(Point point) =>
-        ShellUi.HookProblem()
-        ?? ShellUi.TaskbarProblem(
-            FindWindowW("Shell_TrayWnd", null),
-            point,
-            appId,
-            preflight: true
-        );
+        ShellUi.TaskbarPreflightProblem(point, appId);
 
     private bool SwitchPrepared() =>
         action switch
