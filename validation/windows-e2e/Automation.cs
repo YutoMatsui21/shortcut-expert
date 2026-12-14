@@ -336,6 +336,11 @@ internal sealed class Automation(
     private void StartInput(Observations observations, int slot, Point? point)
     {
         acted = true;
+        if (!ShellReady(point))
+        {
+            Write("live-shell-target-unconfirmed");
+            return;
+        }
         if (!SwitchPrepared())
         {
             Write("switch-fixture-order-unconfirmed");
@@ -363,6 +368,17 @@ internal sealed class Automation(
         input = null;
         Write("winapp-start-failed");
     }
+
+    private bool ShellReady(Point? point) =>
+        action switch
+        {
+            FixtureAction.SwitchTwice => ShellUi.HookCanWait(),
+            FixtureAction.TaskbarClick => ShellUi.HookCanWait() && TaskbarButtonReady(point!.Value),
+            _ => true,
+        };
+
+    private bool TaskbarButtonReady(Point point) =>
+        ShellUi.TaskbarButton(FindWindowW("Shell_TrayWnd", null), point, appId, preflight: true);
 
     private bool SwitchPrepared() =>
         action switch

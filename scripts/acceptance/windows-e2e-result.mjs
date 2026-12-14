@@ -218,7 +218,7 @@ function usableTaskbarButton({ isOffscreen, isEnabled, x, width }) {
 
 function operatingSystemMatches(sample, { os, events }) {
   if (!os.matched) return false;
-  if (sample.switched && !(events.switches > 0)) return false;
+  if (sample.switched && !events.switchedBeforeMinimize) return false;
   const hooks = [events.mouseCount, events.keyCount];
   if (!sample.hooks.every((count, i) => count === hooks[i])) return false;
   if (sample.endpoint && !(events.dragEndpointReached && events.crossedMonitor))

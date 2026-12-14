@@ -94,25 +94,31 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
     {
         if (E2EWin32.InputDesktopName() != "Default")
             return false;
-        if (keys.AltHeld)
-        {
-            string? shell = E2EWin32.ShellSwitcher(E2EWin32.GetForegroundWindow());
-            if (shell == "ForegroundStaging")
-                return false;
-            observations.RecoverSwitcher();
-            if (shell is not null)
-            {
-                if (!escapeSent)
-                {
-                    int sent = E2EWin32.SendKeySequence([0x1b, -0x1b]);
-                    if (sent == 1)
-                        E2EWin32.SendKeySequence([-0x1b]);
-                    escapeSent = sent > 0;
-                }
-                return false;
-            }
-        }
+        if (keys.AltHeld && !DismissSwitcher())
+            return false;
         return keys.Release();
+    }
+
+    private bool DismissSwitcher()
+    {
+        nint foreground = E2EWin32.GetForegroundWindow();
+        string? shell = E2EWin32.ShellSwitcher(foreground);
+        if (shell == "ForegroundStaging")
+            return false;
+        observations.RecoverSwitcher(shell is null ? 0 : foreground);
+        if (shell is null)
+            return true;
+        if (!escapeSent)
+            escapeSent = SendEscape();
+        return false;
+    }
+
+    private static bool SendEscape()
+    {
+        int sent = E2EWin32.SendKeySequence([0x1b, -0x1b]);
+        if (sent == 1)
+            E2EWin32.SendKeySequence([-0x1b]);
+        return sent > 0;
     }
 }
 
@@ -213,7 +219,8 @@ internal sealed class HeldKeys(int[] events, int[] batches)
             down.Add(0x12);
         if (down.Count == 0)
             return true;
-        return E2EWin32.InputDesktopName() == "Default"
-            && E2EWin32.SendKeySequence(down.Select(key => -key)) == down.Count;
+        if (E2EWin32.InputDesktopName() == "Default")
+            E2EWin32.SendKeySequence(down.Select(key => -key));
+        return false;
     }
 }

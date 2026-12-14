@@ -2,6 +2,8 @@ import { naturalInputOperation } from "./natural-input-mode.ts";
 
 function fixtureMode(argv: readonly string[]) {
   const osAcceptance = argv.includes("--os-notification-acceptance");
+  const isolatedNotificationProbe =
+    osAcceptance && argv.includes("--isolated-notification-probe");
   const uiAcceptance = argv.includes("--ui-acceptance");
   const migration = argv.includes("--migration-smoke");
   const fixture =
@@ -10,7 +12,13 @@ function fixtureMode(argv: readonly string[]) {
     argv.includes("--coach-smoke") ||
     argv.includes("--storage-smoke") ||
     migration;
-  return { osAcceptance, uiAcceptance, migration, fixture };
+  return {
+    osAcceptance,
+    isolatedNotificationProbe,
+    uiAcceptance,
+    migration,
+    fixture,
+  };
 }
 
 function diagnosticMode(
@@ -56,7 +64,10 @@ function displayMode(
   osAcceptance: boolean,
   uiAcceptance: boolean,
   signInSmoke: boolean,
+  isolatedNotificationProbe: boolean,
 ) {
+  if (isolatedNotificationProbe)
+    return { showTray: false, systemNotifications: true };
   return {
     showTray: !fixture || osAcceptance || uiAcceptance || signInSmoke,
     systemNotifications: !fixture || osAcceptance,
@@ -65,9 +76,13 @@ function displayMode(
 
 // Secondary smoke flags only select a runner after a fixture entry was requested.
 export function startupMode(argv: readonly string[]) {
-  const { osAcceptance, uiAcceptance, migration, fixture } = fixtureMode(argv);
-  const isolatedNotificationProbe =
-    osAcceptance && argv.includes("--isolated-notification-probe");
+  const {
+    osAcceptance,
+    isolatedNotificationProbe,
+    uiAcceptance,
+    migration,
+    fixture,
+  } = fixtureMode(argv);
   const naturalOperation = naturalInputOperation(argv);
   const activation = activationMode(argv, fixture);
   const isolatedAutomation =
@@ -81,6 +96,7 @@ export function startupMode(argv: readonly string[]) {
         osAcceptance,
         uiAcceptance,
         activation.activation && argv.includes("--login-startup-smoke"),
+        isolatedNotificationProbe,
       );
   return {
     background:
@@ -98,7 +114,6 @@ export function startupMode(argv: readonly string[]) {
     settings: argv.includes("--settings-smoke"),
     uiExit: argv.includes("--ui-acceptance-exit"),
     ...display,
-    showTray: display.showTray && !isolatedNotificationProbe,
   };
 }
 

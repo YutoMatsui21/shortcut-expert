@@ -36,7 +36,8 @@ $nonce = [Guid]::NewGuid().ToString('N')
 $id = "local.shortcut-expert-e2e.$nonce"
 $marker = "Shortcut Expert E2E $nonce"
 $key = "HKCU:\Software\Classes\AppUserModelId\$id"
-$work = Join-Path (Resolve-Path .).Path ".tools/validation/windows-e2e/notice-$nonce"
+$workRoot = Join-Path (Resolve-Path .).Path '.tools/validation/windows-e2e'
+$work = Join-Path $workRoot "notice-$nonce"
 $data = Join-Path $work 'data'
 $up = 'Win + ' + [char]0x2191 + " $nonce"
 $down = 'Win + ' + [char]0x2193 + " $nonce"
@@ -50,6 +51,8 @@ $child = $null
 $centerWindow = 0
 $centerConfirmed = $false
 $centerClosed = $false
+$workCreated = $false
+$profileRemoved = $false
 $anchor = $null
 $keyCreated = $false
 $historyCleared = $false
@@ -107,12 +110,32 @@ function Find-WinAppText($element, [string]$name) {
     return $false
 }
 
+function Test-CenterTree($element) {
+    if ($element.automationId -match '^(NotificationCenter|ActionCenter)(View|Root|Panel)?$') { return $true }
+    foreach ($childElement in $element.children) {
+        if (Test-CenterTree $childElement) { return $true }
+    }
+    return $false
+}
+
+function Remove-ProbeProfile {
+    if (!$workCreated) { return $true }
+    $resolved = (Resolve-Path -LiteralPath $work).ProviderPath
+    $parent = (Resolve-Path -LiteralPath $workRoot).ProviderPath
+    if ($resolved -ine [IO.Path]::Combine($parent, "notice-$nonce")) { return $false }
+    if ((Get-Item -LiteralPath $resolved).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+    return !(Test-Path -LiteralPath $resolved)
+}
+
 try {
     if (Test-Path -LiteralPath $key) { throw 'notification-id-already-exists' }
+    if (Test-Path -LiteralPath $work) { throw 'probe-directory-already-exists' }
     New-Item -Path $key -Force | Out-Null
     $keyCreated = $true
     New-ItemProperty -LiteralPath $key -Name DisplayName -Value $marker -Type String | Out-Null
     New-Item -ItemType Directory -Path $data -Force | Out-Null
+    $workCreated = $true
     $env:COACH_TEST_DATA_DIR = $data
     $env:COACH_E2E_NOTIFICATION_ID = $id
     $env:WINAPP_CLI_TELEMETRY_OPTOUT = '1'
@@ -155,25 +178,26 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'center-open-input-failed' }
     $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
     $deadline = [DateTime]::UtcNow.AddSeconds(4)
+    $candidateCenter = 0
     do {
         $foreground = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
         $owner = [System.Windows.Automation.AutomationElement]::FromHandle($foreground).Current.ProcessId
-        if ($owner -in $shell) { $centerWindow = $foreground.ToInt64() }
-        $surface = Find-ToastSurface | Where-Object { $_.window -eq $centerWindow } | Select-Object -First 1
+        if ($owner -in $shell) { $candidateCenter = $foreground.ToInt64() }
+        $surface = Find-ToastSurface | Where-Object { $_.window -eq $candidateCenter } | Select-Object -First 1
         if ($surface) { break }
         Start-Sleep -Milliseconds 200
     } until ([DateTime]::UtcNow -ge $deadline)
-    if ($surface) {
-        $centerWindow = $surface.window
-        $result.center = @(Get-NoticeMatches $surface)
-    }
-    if ($centerWindow) {
-        $tree = & $WinApp ui inspect -w $centerWindow --depth 15 --json | ConvertFrom-Json
+    if ($candidateCenter) {
+        $tree = & $WinApp ui inspect -w $candidateCenter --depth 15 --json | ConvertFrom-Json
         foreach ($root in $tree.windows.elements) {
+            if (!(Test-CenterTree $root)) { continue }
+            $centerWindow = $candidateCenter
+            $centerConfirmed = $true
+            if ($surface) { $result.center = @(Get-NoticeMatches $surface) }
             if ((Find-WinAppText $root $up) -and (Find-WinAppText $root $upBody)) { $result.centerWinApp += 'W03' }
             if ((Find-WinAppText $root $down) -and (Find-WinAppText $root $downBody)) { $result.centerWinApp += 'W04' }
         }
-        $centerConfirmed = $result.center.Count -gt 0 -or $result.centerWinApp.Count -gt 0
+        if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
     }
 } catch {
     $result.errors += 'probe-step-failed'
@@ -191,6 +215,10 @@ try {
     try {
         if ($child -and !$child.WaitForExit(45000)) { $child.Kill(); $child.WaitForExit() }
     } catch { $result.errors += 'probe-process-cleanup-failed' }
+    try {
+        $profileRemoved = (!$child -or $child.HasExited) -and (Remove-ProbeProfile)
+        if (!$profileRemoved) { $result.errors += 'probe-profile-cleanup-unconfirmed' }
+    } catch { $result.errors += 'probe-profile-cleanup-failed' }
     if ($keyCreated) {
         try {
             [Windows.UI.Notifications.ToastNotificationManager]::History.Clear($id)
@@ -204,7 +232,7 @@ try {
     $env:COACH_E2E_NOTIFICATION_ID = $previousId
     $env:WINAPP_CLI_TELEMETRY_OPTOUT = $previousTelemetry
     [Console]::OutputEncoding = $previousEncoding
-    $result.cleanup = $centerClosed -and (!$keyCreated -or ($historyCleared -and !(Test-Path -LiteralPath $key)))
+    $result.cleanup = $profileRemoved -and $centerClosed -and (!$keyCreated -or ($historyCleared -and !(Test-Path -LiteralPath $key)))
     $result | ConvertTo-Json -Compress
 }
 $centerMatches = @($result.center + $result.centerWinApp | Sort-Object -Unique)

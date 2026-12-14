@@ -27,8 +27,8 @@ function validateStartupData(mode: StartupMode): void {
 function isolatedNotificationDirectory(): boolean {
   const id = notificationProbeId();
   const path = process.env.COACH_TEST_DATA_DIR;
-  if (!id || !path || !isAbsolute(path) || !emptyValidationDirectory())
-    return false;
+  if (!id || !path) return false;
+  if (!isAbsolute(path) || !emptyValidationDirectory()) return false;
   const resolved = realpathSync(path);
   const normalPath = app.getPath("userData");
   const normal = existsSync(normalPath) ? realpathSync(normalPath) : normalPath;

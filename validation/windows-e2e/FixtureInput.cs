@@ -25,7 +25,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal int KeyCount => keys;
     internal bool DragEndpointReached { get; private set; }
     internal string? Switcher { get; private set; }
-    internal bool RecoveringSwitcher { get; set; }
+    internal nint DismissingSwitcher { get; set; }
+    internal bool RecoveringAlt { get; set; }
+    internal uint AcceptedPressAt { get; private set; }
     internal bool Complete => observed == gesture.Events.Length;
     internal string? Interruption { get; private set; }
 
@@ -45,15 +47,15 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return ObserveMotion(input);
         if (!input.UnmarkedInjection)
             return ObserveOtherMouse(input);
-        return ObserveButton(message, input.Point);
+        return ObserveButton(message, input);
     }
 
-    private bool ObserveButton(MouseMessage message, Point position)
+    private bool ObserveButton(MouseMessage message, MouseData input)
     {
         if (message == MouseMessage.LeftUp)
             leftPressed = false;
         bool release = message is MouseMessage.LeftUp or MouseMessage.RightUp;
-        bool capture = MatchesButton(message, position, release);
+        bool capture = MatchesButton(message, input.Point, release);
         int before = observed;
         bool blocked = Observe(new(capture, release));
         if (observed > before)
@@ -61,7 +63,10 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         if (blocked)
             return true;
         if (capture && message == MouseMessage.LeftDown)
+        {
             leftPressed = true;
+            AcceptedPressAt = input.Time;
+        }
         return false;
     }
 
@@ -94,7 +99,10 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private bool PointerHitsFixture(Point position) =>
         AtStart(position)
         && GetAncestor(WindowFromPhysicalPoint(position), 2) == PointerWindow
-        && (gesture.TaskbarAppId is not { } appId || ShellUi.TaskbarButton(position, appId));
+        && (
+            gesture.TaskbarAppId is not { } appId
+            || ShellUi.TaskbarButton(PointerWindow, position, appId)
+        );
 
     private nint PointerWindow => gesture.PointerWindow == 0 ? target : gesture.PointerWindow;
 
@@ -110,18 +118,10 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             Interruption ??= "unexpected-key-input";
             return false;
         }
-        if (
-            RecoveringSwitcher
-            && Math.Abs(input.OrderedCode) == 0x1b
-            && E2EWin32.ShellSwitcher(GetForegroundWindow()) is not null
-        )
-            return false;
-        if (
-            !RecoveringSwitcher
-            && input.OrderedCode == -0x12
-            && gesture.SwitchSelection is { } title
-            && !ShellUi.SelectedFixture(title)
-        )
+        int key = input.OrderedCode;
+        if (DismissingSwitcher != 0 && Math.Abs(key) == 0x1b)
+            return BlockDismissal(key);
+        if (key == -0x12 && !CanReleaseAlt())
         {
             Interruption ??= "switch-selection-unconfirmed";
             return true;
@@ -131,6 +131,19 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         if (observed > before)
             keys++;
         return blocked;
+    }
+
+    private bool BlockDismissal(int key)
+    {
+        nint foreground = GetForegroundWindow();
+        return key > 0 && foreground != DismissingSwitcher;
+    }
+
+    private bool CanReleaseAlt()
+    {
+        if (RecoveringAlt)
+            return ShellSwitcher(GetForegroundWindow()) is null;
+        return gesture.SwitchSelection is not { } title || ShellUi.SelectedFixture(title);
     }
 
     private bool Next(int value)

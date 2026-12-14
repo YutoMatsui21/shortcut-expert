@@ -20,6 +20,8 @@ internal sealed class Observations : IDisposable
     private FixtureInput? input;
     private nint startingMonitor;
     private bool crossedMonitor;
+    private uint switchedAt,
+        minimizedAt;
 
     internal Observations()
     {
@@ -50,10 +52,12 @@ internal sealed class Observations : IDisposable
 
     internal bool RecoverRelease() => input?.RecoverRelease() != false;
 
-    internal void RecoverSwitcher()
+    internal void RecoverSwitcher(nint switcher)
     {
-        if (input is not null)
-            input.RecoveringSwitcher = true;
+        if (input is null)
+            return;
+        input.DismissingSwitcher = switcher;
+        input.RecoveringAlt = true;
     }
 
     internal bool Begin(nint target, nint switchTarget, FixtureGesture gesture)
@@ -68,6 +72,7 @@ internal sealed class Observations : IDisposable
         started = Environment.TickCount;
         startingMonitor = gesture.Drag ? MonitorFromWindow(window, 0) : 0;
         crossedMonitor = false;
+        switchedAt = minimizedAt = 0;
         locations = closes = switches = recipientLocations = minimizes = 0;
         input = new(target, gesture);
         return mouse != 0 && keys != 0;
@@ -96,6 +101,9 @@ internal sealed class Observations : IDisposable
             minimizes,
             closes,
             switches,
+            switchedBeforeMinimize = switchedAt != 0
+                && minimizedAt != 0
+                && unchecked((int)(minimizedAt - switchedAt)) >= 0,
         };
 
     private nint ObserveMouse(int code, nint message, nint data)
@@ -121,11 +129,14 @@ internal sealed class Observations : IDisposable
         if (input is null || unchecked((int)time - started) < 0)
             return;
         if (kind == 3 && hwnd == alternate)
-            switches = Math.Min(100, switches + 1);
+            ObserveRecipientSwitch(time);
         if (hwnd == alternate && kind == 0x800b)
             recipientLocations = Math.Min(100, recipientLocations + 1);
         if (hwnd == alternate && kind == 0x16)
+        {
             minimizes = Math.Min(100, minimizes + 1);
+            minimizedAt = time;
+        }
         if (hwnd != window)
             return;
         if (kind == 0x800b)
@@ -141,6 +152,13 @@ internal sealed class Observations : IDisposable
         }
         if (kind is 0x8001 or 0x8003)
             closes = Math.Min(100, closes + 1);
+    }
+
+    private void ObserveRecipientSwitch(uint time)
+    {
+        if (input?.AcceptedPressAt is > 0 and var press && unchecked((int)(time - press)) >= 0)
+            switchedAt = time;
+        switches = Math.Min(100, switches + 1);
     }
 
     public void Dispose()

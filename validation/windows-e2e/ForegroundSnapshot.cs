@@ -47,9 +47,10 @@ internal readonly record struct ForegroundSnapshot(nint Window, uint Process, Po
     {
         const long toolWindow = 0x80;
         const long appWindow = 0x40000;
+        const long noActivate = 0x08000000;
         long style = GetWindowLongPtrW(window, -20);
         return IsWindowVisible(window)
-            && (style & toolWindow) == 0
+            && (style & (toolWindow | noActivate)) == 0
             && !Cloaked(window)
             && (GetWindow(window, 4) == 0 || (style & appWindow) != 0);
     }

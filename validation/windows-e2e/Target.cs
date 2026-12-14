@@ -172,11 +172,9 @@ internal sealed class Target : Form
     private static string? PlanOther(nint recipient, Point? point, out FixtureGesture? gesture)
     {
         gesture = null;
-        if (
-            recipient == 0
-            || point is not { } position
-            || GetAncestor(WindowFromPhysicalPoint(position), 2) != recipient
-        )
+        if (recipient == 0 || point is not { } position)
+            return "fixture-recipient-point-unavailable";
+        if (GetAncestor(WindowFromPhysicalPoint(position), 2) != recipient)
             return "fixture-recipient-point-unavailable";
         gesture = FixtureGesture.ClickOther(position, recipient);
         return null;
@@ -270,7 +268,10 @@ internal sealed class Target : Form
         return null;
     }
 
-    private static Point? ButtonPoint(nint window, bool maximize)
+    private static Point? ButtonPoint(nint window, bool maximize) =>
+        ReadButtonPoint(window, maximize ? 3 : 2) ?? HitTestButton(window, maximize ? 9 : 8);
+
+    private static Point? ReadButtonPoint(nint window, int index)
     {
         var title = new TitleBarInfo
         {
@@ -279,13 +280,17 @@ internal sealed class Target : Form
             Bounds = new Rect[6],
         };
         ReadTitleBar(window, 0x33f, 0, ref title);
-        int index = maximize ? 3 : 2;
         Rect button = title.Bounds[index];
-        if ((title.State[index] & 0x18001) == 0 && button.HasArea)
-            return new(
-                button.Left + (button.Right - button.Left) / 2,
-                button.Top + (button.Bottom - button.Top) / 2
-            );
+        if ((title.State[index] & 0x18001) != 0 || !button.HasArea)
+            return null;
+        return new(
+            button.Left + (button.Right - button.Left) / 2,
+            button.Top + (button.Bottom - button.Top) / 2
+        );
+    }
+
+    private static Point? HitTestButton(nint window, int location)
+    {
         if (!GetWindowRect(window, out Rect frame))
             return null;
         int scale = (int)GetDpiForWindow(window);
@@ -295,7 +300,7 @@ internal sealed class Target : Form
             Point candidate = new(frame.Right - dipX * scale / 96, frame.Top + dipY * scale / 96);
             if (
                 SendMessageW(window, 0x84, 0, (candidate.X & 65535) | (candidate.Y << 16))
-                == (maximize ? 9 : 8)
+                == location
             )
                 return candidate;
         }
@@ -324,16 +329,6 @@ internal sealed class Target : Form
             FixtureAction.BackgroundMax => GetForegroundWindow() == alternate
                 && IsZoomed(alternate),
             FixtureAction.BackgroundMin => IsIconic(alternate) && GetForegroundWindow() == window,
-            FixtureAction.CompoundMax => IsZoomed(window)
-                && MonitorMatches(window, destinationMonitor),
-            FixtureAction.CompoundQuarter => MonitorMatches(window, destinationMonitor)
-                && MatchesLayout(window),
-            FixtureAction.DragReturn or FixtureAction.DragCancel => Normal(window)
-                && MonitorMatches(window, moveLayout![0].Id)
-                && GetWindowRect(window, out var frame)
-                && frame.IsNear(beforeDrag, 2),
-            FixtureAction.MoveRight or FixtureAction.MoveUnaligned => IsWindowVisible(window)
-                && MonitorMatches(window, destinationMonitor),
             _ => MatchesLayout(window),
         };
 
@@ -345,6 +340,8 @@ internal sealed class Target : Form
 
     private bool MatchesLayout(nint window)
     {
+        if (moveLayout is not null)
+            return MatchesMonitorAction(window);
         if (!Normal(window))
             return false;
         return action switch
@@ -354,6 +351,25 @@ internal sealed class Target : Form
             FixtureAction.Double => doubleClicks == 1,
             _ => Snapped(window),
         };
+    }
+
+    private bool MatchesMonitorAction(nint window) =>
+        action switch
+        {
+            FixtureAction.CompoundMax => IsZoomed(window)
+                && MonitorMatches(window, destinationMonitor),
+            FixtureAction.CompoundQuarter => Normal(window)
+                && Snapped(window)
+                && MonitorMatches(window, destinationMonitor),
+            FixtureAction.DragReturn or FixtureAction.DragCancel => RestoredDrag(window),
+            _ => IsWindowVisible(window) && MonitorMatches(window, destinationMonitor),
+        };
+
+    private bool RestoredDrag(nint window)
+    {
+        if (!Normal(window) || !MonitorMatches(window, moveLayout![0].Id))
+            return false;
+        return GetWindowRect(window, out var frame) && frame.IsNear(beforeDrag, 2);
     }
 
     private static bool Normal(nint window) =>
