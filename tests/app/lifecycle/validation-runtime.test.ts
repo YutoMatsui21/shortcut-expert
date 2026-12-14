@@ -110,6 +110,7 @@ function mockBundledImports(t: TestContext) {
 
 function mockSmokeRunners(t: TestContext, exits: number[]) {
   mockBundledImports(t);
+  const notifications: Electron.NotificationConstructorOptions[] = [];
   const app = { exit: (code: number) => exits.push(code) };
   t.mock.module("electron", {
     namedExports: {
@@ -117,6 +118,11 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
       BrowserWindow: class {},
       screen: {},
       powerMonitor: {},
+      Notification: class {
+        constructor(options: Electron.NotificationConstructorOptions) {
+          notifications.push(options);
+        }
+      },
     },
   });
   t.mock.module("../../../src/main/storage-smoke.ts", {
@@ -144,7 +150,7 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
   t.mock.module("../../../src/main/activation-smoke.ts", {
     namedExports: { runActivationSmoke: activation },
   });
-  return activation;
+  return { activation, notifications };
 }
 
 async function assertStorageValidation(
@@ -215,7 +221,7 @@ async function assertShutdownBeforeReport(
 test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 30, 12) });
   const exits: number[] = [];
-  const activation = mockSmokeRunners(t, exits);
+  const { activation, notifications } = mockSmokeRunners(t, exits);
   const { ValidationRuntime } =
     await import("../../../src/main/validation-runtime.ts");
   const successLog = t.mock.method(console, "log", () => {});
@@ -249,4 +255,30 @@ test("fixture startup runs the selected validation and reports its result after 
     /standard-notification-fixture/,
   );
   assert.equal(errorLog.mock.calls.at(-1)?.arguments[0], "COACH_SMOKE_FAILED");
+
+  const acceptance = "--os-notification-acceptance";
+  assert.equal(
+    new ValidationRuntime(startupMode([acceptance])).createNotification,
+    undefined,
+  );
+  const previous = process.env.COACH_E2E_NOTIFICATION_ID;
+  const nonce = "2".repeat(32);
+  try {
+    process.env.COACH_E2E_NOTIFICATION_ID = `local.shortcut-expert-e2e.${nonce}`;
+    const probe = new ValidationRuntime(
+      startupMode([acceptance, "--isolated-notification-probe"]),
+    );
+    assert.ok(probe.createNotification);
+    probe.createNotification({
+      title: "Win + ↑",
+      body: "fixture",
+      silent: true,
+    });
+    assert.deepEqual(notifications, [
+      { title: `Win + ↑ ${nonce}`, body: "fixture", silent: true },
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.COACH_E2E_NOTIFICATION_ID;
+    else process.env.COACH_E2E_NOTIFICATION_ID = previous;
+  }
 });

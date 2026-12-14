@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFinalPlan } from "../../src/main/final-input-plan.ts";
 import { FinalInputTrials } from "../../src/main/final-input-trials.ts";
 import type { Snapshot } from "../../src/shared/coach.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
@@ -62,6 +63,15 @@ const plan = {
   stopped: false,
   slot: 1,
 };
+
+void test("WinForms caption cases are scoped to the isolated automation entry", () => {
+  const value = { ...plan, caseId: "I152-WinForms-normal-minimize" };
+  assert.throws(() => readFinalPlan(value), /invalid-plan/);
+  assert.deepEqual(readFinalPlan(value, true).definition.records, [
+    "W01",
+    "W04",
+  ]);
+});
 const confirmation = {
   result: "matched",
   notification: "matched",

@@ -45,7 +45,7 @@ $upBody = -join [char[]](0x30a6,0x30a3,0x30f3,0x30c9,0x30a6,0x3092,0x6700,0x5927
 $downBody = -join [char[]](0x6700,0x5927,0x5316,0x89e3,0x9664,0x30fb,0x6700,0x5c0f,0x5316)
 $result = [ordered]@{
     fixtureCommitted = $false; requested = 0; apiReturned = 0; electronShow = 0; failed = 0
-    banner = @(); center = @(); centerWinApp = @(); history = @(); errors = @(); cleanup = $false
+    banner = @(); centerWinApp = @(); history = @(); errors = @(); cleanup = $false
 }
 $child = $null
 $centerWindow = 0
@@ -67,10 +67,16 @@ function Get-VisibleText($root) {
     foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree,
             [System.Windows.Automation.Condition]::TrueCondition)) {
         $state = $element.Current
-        if (!$state.IsOffscreen -and $state.BoundingRectangle.Width -gt 0 -and $state.BoundingRectangle.Height -gt 0) {
+        if (Test-VisibleBounds $state.IsOffscreen $state.BoundingRectangle.Width $state.BoundingRectangle.Height) {
             $state.Name
         }
     }
+}
+
+function Test-VisibleBounds($offscreen, $width, $height) {
+    if ($offscreen -ne $false) { return $false }
+    if ($width -le 0) { return $false }
+    return $height -gt 0
 }
 
 function Contains-Text($texts, [string]$value) {
@@ -80,36 +86,37 @@ function Contains-Text($texts, [string]$value) {
     return $false
 }
 
-function Find-ToastSurface([switch]$Banner) {
+function Test-BannerWindow($state, $shell) {
+    if ($state.ProcessId -notin $shell) { return $false }
+    if ($state.IsOffscreen) { return $false }
+    if ($state.HasKeyboardFocus) { return $false }
+    if ($state.AutomationId -match '^(ToastPopup|ToastWindow)$') { return $true }
+    return $state.ClassName -match '^(ToastWnd|ToastWindow)$'
+}
+
+function Find-VisibleBanners {
     $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
     $root = [System.Windows.Automation.AutomationElement]::RootElement
     foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,
             [System.Windows.Automation.Condition]::TrueCondition)) {
         try {
-            $state = $window.Current
-            if ($state.ProcessId -notin $shell -or $state.IsOffscreen -or $state.NativeWindowHandle -eq 0) { continue }
-            if ($Banner -and ($state.HasKeyboardFocus -or ($state.AutomationId -notmatch '^(ToastPopup|ToastWindow)$' -and $state.ClassName -notmatch '^(ToastWnd|ToastWindow)$'))) { continue }
-            $texts = @(Get-VisibleText $window)
-            $matchesUp = (Contains-Text $texts $up) -and (Contains-Text $texts $upBody)
-            $matchesDown = (Contains-Text $texts $down) -and (Contains-Text $texts $downBody)
-            if ($matchesUp -or $matchesDown) {
-                [pscustomobject]@{ window = $state.NativeWindowHandle; up = $matchesUp; down = $matchesDown }
+            if (Test-BannerWindow $window.Current $shell) {
+                Get-NoticeMatches @(Get-VisibleText $window)
             }
         } catch [System.Windows.Automation.ElementNotAvailableException] { }
     }
 }
 
-function Get-NoticeMatches($surface) {
-    if ($surface.up) { 'W03' }
-    if ($surface.down) { 'W04' }
+function Get-NoticeMatches($texts) {
+    if ((Contains-Text $texts $up) -and (Contains-Text $texts $upBody)) { 'W03' }
+    if ((Contains-Text $texts $down) -and (Contains-Text $texts $downBody)) { 'W04' }
 }
 
-function Find-WinAppText($element, [string]$name) {
-    if ($element.isOffscreen -eq $false -and $element.width -gt 0 -and $element.height -gt 0 -and $element.name -and $element.name.Contains($name)) { return $true }
+function Get-WinAppVisibleText($element) {
+    if (Test-VisibleBounds $element.isOffscreen $element.width $element.height) { $element.name }
     foreach ($childElement in $element.children) {
-        if (Find-WinAppText $childElement $name) { return $true }
+        Get-WinAppVisibleText $childElement
     }
-    return $false
 }
 
 function Test-CenterTree($element) {
@@ -118,6 +125,20 @@ function Test-CenterTree($element) {
         if (Test-CenterTree $childElement) { return $true }
     }
     return $false
+}
+
+function Send-CenterChord([long]$window) {
+    $output = Join-Path $work 'center-chord.json'
+    $errors = Join-Path $work 'center-chord-error.json'
+    $arguments = @('ui','send-keys','win+n','--via','send-input','--allow-system-keys','-w',"$window",'--json')
+    $process = Start-Process -FilePath $WinApp -ArgumentList $arguments -WindowStyle Hidden `
+        -RedirectStandardOutput $output -RedirectStandardError $errors -PassThru
+    if (!$process.WaitForExit(5000)) {
+        $process.Kill()
+        $process.WaitForExit()
+        return $false
+    }
+    return $process.ExitCode -eq 0
 }
 
 function Remove-ProbeProfile {
@@ -153,7 +174,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     $committed = $null
     do {
-        foreach ($surface in @(Find-ToastSurface -Banner)) { $result.banner += @(Get-NoticeMatches $surface) }
+        $result.banner += @(Find-VisibleBanners)
         if (!$committed -and (Select-String -LiteralPath $log -SimpleMatch 'V01_FIXTURE_COMMITTED ')) {
             $committed = [DateTime]::UtcNow
         }
@@ -181,10 +202,11 @@ try {
     $anchor.ShowInTaskbar = $false
     $anchor.Show()
     [System.Windows.Forms.Application]::DoEvents()
+    $stage = 'notification-anchor-foreground-unconfirmed'
     if (![ShortcutExpert.ProbeWindow]::Activate($anchor.Handle)) { throw 'fixture-foreground-unconfirmed' }
+    $stage = 'notification-center-input-failed'
     $centerInputSent = $true
-    $null = & $WinApp ui send-keys win+n --via send-input --allow-system-keys -w $anchor.Handle.ToInt64() --json
-    if ($LASTEXITCODE -ne 0) { throw 'center-open-input-failed' }
+    if (!(Send-CenterChord $anchor.Handle.ToInt64())) { throw 'center-open-input-failed' }
     $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
     $deadline = [DateTime]::UtcNow.AddSeconds(4)
     $candidateCenter = 0
@@ -197,8 +219,6 @@ try {
                 if ($owner -in $shell) { $candidateCenter = $foreground.ToInt64() }
             } catch [System.Windows.Automation.ElementNotAvailableException] { }
         }
-        $surface = Find-ToastSurface | Where-Object { $_.window -eq $candidateCenter } | Select-Object -First 1
-        if ($surface) { break }
         Start-Sleep -Milliseconds 200
     } until ([DateTime]::UtcNow -ge $deadline)
     if ($candidateCenter) {
@@ -207,9 +227,7 @@ try {
             if (!(Test-CenterTree $root)) { continue }
             $centerWindow = $candidateCenter
             $centerConfirmed = $true
-            if ($surface) { $result.center = @(Get-NoticeMatches $surface) }
-            if ((Find-WinAppText $root $up) -and (Find-WinAppText $root $upBody)) { $result.centerWinApp += 'W03' }
-            if ((Find-WinAppText $root $down) -and (Find-WinAppText $root $downBody)) { $result.centerWinApp += 'W04' }
+            $result.centerWinApp += @(Get-NoticeMatches @(Get-WinAppVisibleText $root))
         }
         if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
     }
@@ -218,7 +236,7 @@ try {
 } finally {
     try {
         if ($centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $centerWindow) {
-            $null = & $WinApp ui send-keys win+n --via send-input --allow-system-keys -w $centerWindow --json
+            if (!(Send-CenterChord $centerWindow)) { throw 'center-close-input-failed' }
             Start-Sleep -Milliseconds 250
         }
         $centerClosed = !$centerInputSent -or ($centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $centerWindow)
@@ -249,7 +267,7 @@ try {
     $result.cleanup = $profileRemoved -and $centerClosed -and (!$keyCreated -or ($historyCleared -and !(Test-Path -LiteralPath $key)))
     $result | ConvertTo-Json -Compress
 }
-$centerMatches = @($result.center + $result.centerWinApp | Sort-Object -Unique)
+$centerMatches = @($result.centerWinApp | Sort-Object -Unique)
 if (!$result.fixtureCommitted -or $result.requested -ne 3 -or $result.apiReturned -ne 3 -or
     $result.failed -ne 0 -or $centerMatches.Count -ne 2 -or $result.banner.Count -ne 2 -or
     @($result.history | Where-Object { $_ -eq 'W03' }).Count -ne 2 -or
