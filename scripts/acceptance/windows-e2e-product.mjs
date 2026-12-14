@@ -234,7 +234,7 @@ async function executeTrials(session, report, normalBuild) {
   const ready = await session.control.status(15_000);
   requireProductStatus(ready, "IDLE", report.inProgress);
   const actions =
-    session.advanced ??
+    session.selectedCases ??
     (normalBuild
       ? ["close", "maximize"]
       : ["close", "maximize", "right", "double"]);
@@ -282,7 +282,7 @@ export async function runBuild(config, { normalBuild, data, report }) {
   const reason = verifyBuild(data, report, normalBuild);
   return (
     reason ??
-    (config.advanced && report.unavailable?.length
+    (config.selectedCases && report.unavailable?.length
       ? "advanced-case-unavailable"
       : null)
   );

@@ -9,7 +9,21 @@ import {
   compareTrial,
   fixtureTaskbarSlot,
   persistedCountsMatch,
+  selectWindowsE2ECases,
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
+
+void test("individual Windows E2E reruns can select any registered case", () => {
+  assert.deepEqual(selectWindowsE2ECases("--case=move-unaligned"), [
+    "move-unaligned",
+  ]);
+  assert.deepEqual(
+    selectWindowsE2ECases("--case=maximize,switch-twice,maximize"),
+    ["maximize", "switch-twice", "maximize"],
+  );
+  assert.equal(selectWindowsE2ECases("--case=maximize,unknown"), null);
+  assert.equal(selectWindowsE2ECases("--case="), null);
+  assert.ok(!selectWindowsE2ECases("--advanced")?.includes("maximize"));
+});
 
 void test("taskbar input requires a unique visible fixture slot in a fully ordered taskbar", () => {
   const item = (id: string, x: number) => ({

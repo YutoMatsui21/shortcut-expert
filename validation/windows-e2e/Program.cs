@@ -12,9 +12,9 @@ internal static class Program
     {
         if (args is ["--input-self-test"])
             return FixtureInput.TestCancellation() ? 0 : 1;
-        if (!Interactive())
+        if (InteractiveIssue() is { } issue)
         {
-            Write("unlocked-console-desktop-required");
+            Write(issue);
             return 2;
         }
         if (args is ["--check"])
@@ -61,11 +61,27 @@ internal static class Program
         return new Automation(process, commands, scope, winapp, appId).Run(executable);
     }
 
-    private static bool Interactive() =>
-        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
-        && Environment.UserInteractive
-        && GetSystemMetrics(0x1000) == 0
-        && InputDesktopName() == "Default"
-        && DesktopName(GetThreadDesktop(GetCurrentThreadId())) == "Default"
-        && GetForegroundWindow() != 0;
+    private static string? InteractiveIssue()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            return "windows-11-required";
+        if (!Environment.UserInteractive || GetSystemMetrics(0x1000) != 0)
+            return "local-interactive-session-required";
+        return DesktopIssue();
+    }
+
+    private static string? DesktopIssue()
+    {
+        string input = InputDesktopName();
+        if (input.Length == 0)
+            return "input-desktop-unavailable";
+        if (input != "Default")
+            return "default-input-desktop-required";
+        string thread = DesktopName(GetThreadDesktop(GetCurrentThreadId()));
+        if (thread.Length == 0)
+            return "thread-desktop-unavailable";
+        if (thread != "Default")
+            return "default-thread-desktop-required";
+        return GetForegroundWindow() == 0 ? "foreground-window-unavailable" : null;
+    }
 }

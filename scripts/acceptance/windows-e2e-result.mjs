@@ -148,6 +148,15 @@ export const advancedCases = {
 };
 Object.assign(cases, advancedCases);
 
+export function selectWindowsE2ECases(selection) {
+  if (selection === "--advanced") return Object.keys(advancedCases);
+  if (!selection?.startsWith("--case=")) return null;
+  const selected = selection.slice(7).split(",");
+  return selected.every((action) => Object.hasOwn(cases, action))
+    ? selected
+    : null;
+}
+
 export function fixtureTaskbarSlot(elements, appId, pointer = false) {
   const slots = taskbarButtons(elements);
   if (!slots) return 0;

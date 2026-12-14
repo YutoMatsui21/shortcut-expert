@@ -14,6 +14,8 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 
 x64 Windows 11、ロック解除済みのローカルコンソール、Node・.NET SDK・Electron と、公式の [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。動作確認には v0.8.0 を使用した。デスクトップにアクセスできない実行環境では通常の Windows ユーザー環境で実行する。`--compile-only` はデスクトップなしでビルドとテスト版ヘルパーの自己試験を実行する。
 
+最初に入力を送らない `--check` を実行する。`default-input-desktop-required` や `default-thread-desktop-required` が出る場合は、操作を再試行する前に同じチェックを通常の対話セッションで比較する。両方のデスクトップと前面ウィンドウを確認できた実行環境で、試験範囲の同意を得てから `--run-consented` を使う。
+
 ```powershell
 node scripts/acceptance/windows-e2e.mjs --check
 npm.cmd run build
@@ -41,6 +43,8 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 `--extended` を末尾に加えると、`Alt+Tab`（W01）、`Win+↓` による復元（W04）、`Win+←/→`（W06）、タイトルバーから左上隅へのドラッグ（W07）、`Win+Shift+→`（W02）、`Win+数字`（W12）も実行する。W02 は2画面の並びに応じて、横並びまたは非整列の既存受入ケースを選ぶ。W12 は WinApp CLI と既存のタスクバー観測ワーカーで、試験用アイコンの番号が一致した場合に実行する。条件を満たさないケースはレポートの `unavailable` に記載する。
 
 `--advanced` は保持キー、背後ウィンドウの操作、タスクバークリック、別画面への複合ドラッグと負例を実行する。特定の操作は `--case=background-click,background-max,background-min,taskbar-click` のように選べる。WinApp CLI v0.8.0 はコンボごとに修飾キーを解放するため、保持キーとドラッグ途中の分岐には、試験ドライバーから固定手順で `SendInput` を使う。背後ウィンドウとタスクバーへのクリックは、前面の試験ウィンドウを CLI の基準に据えたまま、押下位置で対象のルートを確認して送る。タスクバーの押下時は起動済み試験アイコンの ID を UI Automation で確認し、複数回の Alt+Tab では Alt 解放時に選択項目を確認する。複合試行は、操作ごとの記録と全項目を含む1件の通知要求を照合する。`--advanced` と `--case` は選んだケースの実行条件が不足した場合にも失敗を返す。
+
+`--case` には代表経路も指定できる。たとえば非整列2画面のキー移動は `--case=move-unaligned`、代表経路の再確認は `--case=maximize,close` で実行する。試行の独立性を確認するには、同じケースを別のランナー実行で繰り返す。
 
 ## 入力とデータの分離
 

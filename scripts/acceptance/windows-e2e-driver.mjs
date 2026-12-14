@@ -11,7 +11,13 @@ export class ValidationFailure extends Error {
 }
 
 const unavailable = new Set([
-  "unlocked-console-desktop-required",
+  "windows-11-required",
+  "local-interactive-session-required",
+  "input-desktop-unavailable",
+  "default-input-desktop-required",
+  "thread-desktop-unavailable",
+  "default-thread-desktop-required",
+  "foreground-window-unavailable",
   "input-not-neutral",
   "input-not-neutral-or-interrupted",
   "hooks-or-app-launch-unavailable",
