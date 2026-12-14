@@ -28,6 +28,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal nint DismissingSwitcher { get; set; }
     internal nint AdmittedDismissal { get; private set; }
     internal bool RecoveringAlt { get; set; }
+    internal (SwitchSelection Selection, long Deadline)? SelectedFixture { get; set; }
     internal uint AcceptedPressAt { get; private set; }
     internal bool Complete => observed == gesture.Events.Length;
     internal string? Interruption { get; private set; }
@@ -163,8 +164,15 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return ShellSwitcher(GetForegroundWindow()) is null
                 ? null
                 : "switch-recovery-surface-open";
-        return gesture.SwitchSelection is { } title ? ShellUi.SwitchSelectionProblem(title) : null;
+        return
+            gesture.SwitchSelection is not null
+            && (Interruption is not null || !Next(-0x12) || !HasCurrentSelection())
+            ? "switch-selection-proof-expired"
+            : null;
     }
+
+    private bool HasCurrentSelection() =>
+        SelectedFixture is { } proof && proof.Selection.IsCurrent(proof.Deadline);
 
     private bool Next(int value)
     {

@@ -118,7 +118,7 @@ internal sealed partial class CandidateTracker
         bool injected = IsInjectedMouse(flags);
         if (injected && HasActiveMouseGesture())
         {
-            ClearInput();
+            ClearInput(WindowDiagnosticReason.DragCancelledByInjectedMove);
             return;
         }
         foreach (var drag in gestures.Drags.Values)
@@ -260,13 +260,17 @@ internal sealed partial class CandidateTracker
         injectedWin.Clear();
     }
 
-    internal void ClearInput()
+    internal void ClearInput(WindowDiagnosticReason? dragReason = null)
     {
         InputEpoch++;
         reductionDeparture = null;
         reductionPress = reductionMinimizeStart = null;
         if (gestures.Drags.Count > 0)
+        {
             Diagnostic?.Invoke(WindowDiagnosticReason.DragInputCancelled);
+            if (dragReason is { } reason)
+                Diagnostic?.Invoke(reason);
+        }
         Placement.Cancel();
         gestures.Clear();
         ClearBaselineReduction();
@@ -317,7 +321,7 @@ internal sealed partial class CandidateTracker
     {
         if (IsInjectedMouse(release.Flags))
         {
-            ClearInput();
+            ClearInput(WindowDiagnosticReason.DragCancelledByInjectedRelease);
             return;
         }
         gestures.Press = null;

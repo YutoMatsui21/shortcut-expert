@@ -5,6 +5,8 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
     private long? exitObservedAt;
     private string? cancellation;
     private HeldKeys? heldKeys;
+    private string? switchSelection;
+    private Task<SwitchSelection>? selectionRead;
     private Task<uint>? drag;
     private readonly CancellationTokenSource dragCancellation = new();
     private bool? childStopped;
@@ -16,6 +18,7 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
         if (gesture.KeyBatches is { } batches)
         {
             heldKeys = new(gesture.Events, batches);
+            switchSelection = gesture.SwitchSelection;
             return true;
         }
         if (gesture.MultiStageDrag is { } action)
@@ -37,13 +40,44 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
 
     internal (string State, uint? ExitCode)? Poll()
     {
-        long now = Environment.TickCount64;
-        if (heldKeys is not null && cancellation is not null)
+        return heldKeys is { } keys
+            ? PollKeys(keys)
+            : PollExit(drag is not null ? DragExit() : child.ExitCode, Environment.TickCount64);
+    }
+
+    private (string State, uint? ExitCode)? PollKeys(HeldKeys keys)
+    {
+        if (cancellation is not null)
             return (cancellation, null);
-        uint? exit =
-            heldKeys is not null ? heldKeys.Poll(now)
-            : drag is not null ? DragExit()
-            : child.ExitCode;
+        long now = Environment.TickCount64;
+        if (switchSelection is not null && keys.ReadyToReleaseAlt(now))
+            return PollAltRelease(keys);
+        return PollExit(keys.Poll(now), now);
+    }
+
+    private (string State, uint? ExitCode)? PollAltRelease(HeldKeys keys)
+    {
+        long now = Environment.TickCount64;
+        if (now >= deadline)
+        {
+            Cancel("switch-selection-uia-timeout");
+            return (cancellation!, null);
+        }
+        selectionRead ??= SwitchSelection.Read(switchSelection!);
+        if (!selectionRead.IsCompleted)
+            return null;
+        var selected = selectionRead.Result;
+        if (selected.Problem is { } problem)
+        {
+            Cancel(problem);
+            return (problem, null);
+        }
+        observations.ConfirmSwitchSelection(selected, deadline);
+        return PollExit(keys.Poll(now), now);
+    }
+
+    private (string State, uint? ExitCode)? PollExit(uint? exit, long now)
+    {
         if (exit is not { } code)
             return now < deadline ? null : (cancellation ?? "winapp-timeout", null);
         return CompleteExit(code, now);
@@ -190,6 +224,9 @@ internal sealed class HeldKeys(int[] events, int[] batches)
     private uint? result;
 
     internal bool AltHeld => sent > 0 && events[0] == 0x12 && E2EWin32.GetAsyncKeyState(0xA4) < 0;
+
+    internal bool ReadyToReleaseAlt(long now) =>
+        result is null && now >= next && batch == batches.Length - 1 && events[sent] == -0x12;
 
     internal uint? Poll(long now)
     {

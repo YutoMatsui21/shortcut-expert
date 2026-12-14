@@ -54,6 +54,12 @@ internal sealed class Observations : IDisposable
 
     internal bool DismissalAdmitted(nint window) => input?.AdmittedDismissal == window;
 
+    internal void ConfirmSwitchSelection(SwitchSelection selected, long deadline)
+    {
+        if (input is not null)
+            input.SelectedFixture = (selected, deadline);
+    }
+
     internal void RecoverSwitcher(nint switcher)
     {
         if (input is null)

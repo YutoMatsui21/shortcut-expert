@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackageDir,
-    [Parameter(Mandatory = $true)][string]$WinApp
+    [Parameter(Mandatory = $true)][string]$WinApp,
+    [switch]$ObserveBannerVisually
 )
 
 # Run in Windows PowerShell 5.1 on the interactive desktop.
@@ -47,8 +48,11 @@ $downBody = -join [char[]](0x6700,0x5927,0x5316,0x89e3,0x9664,0x30fb,0x6700,0x5c
 $result = [ordered]@{
     fixtureCommitted = $false; requested = 0; apiReturned = 0; electronShow = 0; failed = 0
     banner = @(); centerWinApp = @(); centerGroup = $null; history = @(); errors = @(); cleanup = $false
+    visualMarkerObserved = $null; visualFrames = 0; visualError = $null
 }
 $child = $null
+$visualChild = $null
+$visualLog = Join-Path $work 'visual.txt'
 $centerWindow = 0
 $centerConfirmed = $false
 $centerClosed = $false
@@ -241,6 +245,48 @@ function Remove-ProbeProfile {
     return !(Test-Path -LiteralPath $resolved)
 }
 
+function Stop-VisualObservation($process) {
+    if (!$process) { return }
+    # End capture before the center opens, so a notification seen there cannot supply evidence.
+    $status = 0
+    if ($process.HasExited) {
+        $status = $process.ExitCode
+    } else {
+        try { $process.Kill() }
+        catch {
+            if (!$process.HasExited) { throw }
+            $status = $process.ExitCode
+        }
+    }
+    if (!$process.WaitForExit(1000)) { throw 'visual-observer-stop-unconfirmed' }
+    $process.Dispose()
+    return $status
+}
+
+function Complete-VisualObservation($process) {
+    if (!$process) { return }
+    $exit = Stop-VisualObservation $process
+    $frames = @(Get-Content -LiteralPath $visualLog -ErrorAction SilentlyContinue |
+        Where-Object { $_ -in @('seen', 'not-seen') })
+    $result.visualFrames = $frames.Count
+    if ($exit -ne 0) { $result.visualError = 'visual-worker-failed' }
+    if ($frames.Count -gt 0) { $result.visualMarkerObserved = $frames -contains 'seen' }
+    elseif (!$result.visualError) { $result.visualError = 'visual-no-frame-result' }
+}
+
+function Start-VisualObservation {
+    if (!$ObserveBannerVisually) { return }
+    try {
+        $visualScript = Join-Path $probeDirectory 'windows-notification-visual.ps1'
+        $parentStarted = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
+        $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru `
+            -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $visualScript + '"'), $nonce, $PID, $parentStarted `
+            -RedirectStandardOutput $visualLog
+        $null = $process.Handle
+        $process
+    } catch { $result.visualError = 'visual-initialization-failed' }
+}
+
 try {
     if (Test-Path -LiteralPath $key) { throw 'notification-id-already-exists' }
     if (Test-Path -LiteralPath $work) { throw 'probe-directory-already-exists' }
@@ -253,6 +299,7 @@ try {
     $env:COACH_E2E_NOTIFICATION_ID = $id
     $env:WINAPP_CLI_TELEMETRY_OPTOUT = '1'
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $visualChild = Start-VisualObservation
     $log = Join-Path $work 'stdout.txt'
     $stage = 'notification-fixture-observation-failed'
     $child = Start-Process -FilePath $exe -ArgumentList '--os-notification-acceptance','--isolated-notification-probe' `
@@ -266,6 +313,10 @@ try {
         }
         Start-Sleep -Milliseconds 250
     } until (($committed -and [DateTime]::UtcNow -ge $committed.AddSeconds(2)) -or [DateTime]::UtcNow -ge $deadline -or $child.HasExited)
+    $stage = 'visual-observer-stop-unconfirmed'
+    Complete-VisualObservation $visualChild
+    $visualChild = $null
+    $stage = 'notification-fixture-observation-failed'
     $result.banner = @($result.banner | Sort-Object -Unique)
     $delivery = @(Get-Content -LiteralPath $log | Where-Object { $_.StartsWith('V01_DELIVERY ') } |
         ForEach-Object { $_.Substring(13) | ConvertFrom-Json })
@@ -323,6 +374,8 @@ try {
 } catch {
     $result.errors += $stage
 } finally {
+    try { $null = Stop-VisualObservation $visualChild }
+    catch { $result.errors += 'visual-observer-cleanup-failed' }
     try {
         if ($centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $centerWindow) {
             if (!(Send-CenterChord $centerWindow)) { throw 'center-close-input-failed' }

@@ -58,7 +58,7 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 終了コードは `0` が成功、`1` が失敗・中断、`2` が実行条件不足。`target-focus-timeout` なら前面化条件を確認する。`winapp-failed`、`os-evidence-mismatch`、`detection-mismatch` は順に CLI、Windows の状態、製品側の照合結果を確認する。レポートには生キー、座標、タイトル、入力時刻列を含めない。
 
-背後ウィンドウの本文は、試験対象に届くクライアント領域内の点を選ぶ。最大化・最小化ボタンは、ボタンの矩形を取得できる場合はその範囲内で点を選び、押下時にも対象ウィンドウとボタンを照合する。Alt+Tab の中断理由は、入力前のウィンドウ順と、Alt 解放時の画面・選択項目・UI Automation の応答を区別する。
+背後ウィンドウの本文は、試験対象に届くクライアント領域内の点を選ぶ。最大化・最小化ボタンは、ボタンの矩形を取得できる場合はその範囲内で点を選び、押下時にも対象ウィンドウとボタンを照合する。複数回の Alt+Tab では、Alt の解放を送る前に選択項目を専用の UI Automation 照会で確認する。解放時は同じ切り替え画面が前面にあり、入力競合がなく、照会結果が110ミリ秒以内であることを確認する。選択項目を確認できない場合は切り替えをキャンセルする。
 
 ## Windows 通知の実表示
 
@@ -69,5 +69,9 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 ```powershell
 powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source
 ```
+
+画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下を Windows OCR で照合し、通知センターを開く前に観測を止める。`visualMarkerObserved` は、その実行の試験識別子を画面上で読み取れたかを示す。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。W03 と W04 のバナーのタイトル・本文の照合が成立しない場合の終了コードは 1 のままになる。
+
+WinApp CLI v0.8.0 でスタート・検索ボタンを調べる際は、要素を発見できた場合も操作パターンの対応を確認する。今回の Windows 11 では両ボタンの明示的な `--action invoke` は `InvokePattern` 非対応で失敗した。検索面を開く操作は `--action toggle` と SearchHost の前面化を照合できた。
 
 物理入力の認識精度と NSIS 導入版の受入範囲は、製品の受入条件を参照する。 [WinApp CLI の UI 操作](https://github.com/microsoft/winappCli/blob/v0.8.0/docs/ui-automation.md) · [SendInput の仕様](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) · [Windows 通知履歴 API](https://learn.microsoft.com/uwp/api/windows.ui.notifications.toastnotificationhistory)

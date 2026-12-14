@@ -444,10 +444,10 @@ internal sealed class Observer : IDisposable
 
     private bool AcceptsInputHook(int code) => code >= 0 && ObservingLiveWindows;
 
-    private void CancelInput()
+    private void CancelInput(WindowDiagnosticReason dragReason)
     {
         CancelCaption();
-        tracker.ClearInput();
+        tracker.ClearInput(dragReason);
         switching.Cancel();
         closing.Cancel();
     }
@@ -461,7 +461,7 @@ internal sealed class Observer : IDisposable
         }
         catch
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByMouseHookError);
         }
         return CallNextHookEx(0, code, message, data);
     }
@@ -473,7 +473,7 @@ internal sealed class Observer : IDisposable
         if (!E2EInput.TryAdmit(ref mouse, message))
         {
             if (message != 0x200)
-                CancelInput();
+                CancelInput(WindowDiagnosticReason.DragCancelledByMouseAdmission);
             return false;
         }
 #endif
@@ -693,7 +693,7 @@ internal sealed class Observer : IDisposable
         }
         catch
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByKeyHookError);
         }
         finally
         {
@@ -708,7 +708,7 @@ internal sealed class Observer : IDisposable
 #if WINDOWS_E2E
         if (!E2EInput.TryAdmit(ref key))
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByKeyAdmission);
             return false;
         }
 #endif
@@ -739,7 +739,7 @@ internal sealed class Observer : IDisposable
     {
         bool injected = (key.Flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
         if (injected)
-            tracker.ClearInput();
+            tracker.ClearInput(WindowDiagnosticReason.DragCancelledByInjectedKeyRelease);
         router.Dispatch(new KeyReleaseEvent(epoch, clock.ElapsedMilliseconds, key.Key));
         if (!ReadsKeyResult(key.Key))
             return;
@@ -906,7 +906,7 @@ internal sealed class Observer : IDisposable
         }
         catch
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByWindowEventError);
         }
     }
 
