@@ -56,6 +56,13 @@ type FixtureReport =
   | Awaited<ReturnType<typeof runActivationSmoke>>
   | undefined;
 
+function waitForPacedNotification(sequence: number): Promise<void> {
+  if (sequence === 1) console.log("V01_CADENCE paced");
+  return new Promise((resolve) =>
+    setTimeout(resolve, sequence === 1 ? 3000 : 9000),
+  );
+}
+
 // Loaded only for an explicit validation entry. It uses production commands and shutdown.
 export class ValidationRuntime {
   naturalControl: ReturnType<typeof runNaturalInputAcceptance> | undefined;
@@ -242,7 +249,14 @@ export class ValidationRuntime {
       const deadline = setTimeout(() => void quit(), 40_000);
       app.once("will-quit", () => clearTimeout(deadline));
     }
-    await runNotificationAcceptance(coach, observer);
+    const visualProbe =
+      this.mode.isolatedNotificationProbe &&
+      process.env.COACH_E2E_VISUAL_BANNERS === "1";
+    await runNotificationAcceptance(
+      coach,
+      observer,
+      visualProbe ? waitForPacedNotification : undefined,
+    );
   }
 
   private async runUi({ window, showCoach, quit }: ValidationContext) {

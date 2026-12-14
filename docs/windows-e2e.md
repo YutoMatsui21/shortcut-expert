@@ -8,9 +8,9 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 2. **実機で再現**するときは、同意の範囲・対象 fixture・終了条件を固定する。対象 UI の前後状態と失敗した境界を確認し、結果は版・操作名・合否・固定の失敗理由で残す。画面画像、ウィンドウタイトル、入力内容は保存・外部送信しない。プラグインのデスクトップ調整が利用できる場合も、試験側で対象確認・競合検知・中断時の復旧を行う。
 3. **定型E2E・回帰テスト**は下記のランナーに再現条件を移し、試験版と通常版を実行する。通常版の疑似入力除外、試験用データの分離、低レベルフックと WinEvent、製品結果と終了後の SQLite を照合する。プラグインの導入は任意で、ランナーには CLI のパスを渡す。OS の対象確認が成立しない試行は合格から除く。
 
-タスクバーの探索には WinApp CLI を使う。W12 の定型テストでは、製品側観測との番号一致と押下時の実アイコン確認も必要となる。複数 Tab の選択確認は Alt の解放と同時に行う。CLI の UI 待機は UI に現れる条件に使い、試行制御・押下と解放・WinEvent・記録確定・後片付けの判定はランナーが扱う。
+タスクバーの探索には WinApp CLI を使う。W12 のキー試行とクリック試行では、製品側観測と番号を照合する。クリック試行では独立したネイティブ UI Automation で押下時にもアイコンを確認する。複数 Tab の選択確認は Alt の解放前に行う。CLI の UI 待機は UI に現れる条件に使い、試行制御・押下と解放・WinEvent・記録確定・後片付けの判定はランナーが扱う。
 
-`taskbar-point-resolved-to-root` は、ボタンが探索で見つかっても、座標に対する UI Automation の問い合わせがボタンではなくタスクバー全体を返したことを示す。Win32 が同じ座標でタスクバーの HWND を返してもアイコンの押下先までは確証できないため、入力前に中断する。
+同じ座標でも、WPF UI Automation を呼んだプロセスではネイティブ照会がタスクバーのボタンを返さなくなることがある。クリックの照会は WPF UI Automation を使わない子プロセスで行う。`taskbar-native-point-resolved-to-root` は、Win32 の照会でタスクバーの HWND が得られても、ネイティブ UI Automation が個別のアイコンを返さなかったことを示す。この場合はクリックを中断する。
 
 ## 実行手順
 
@@ -70,7 +70,9 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source
 ```
 
-画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下を Windows OCR で照合し、通知センターを開く前に観測を止める。`visualMarkerObserved` は、その実行の試験識別子を画面上で読み取れたかを示す。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。W03 と W04 のバナーのタイトル・本文の照合が成立しない場合の終了コードは 1 のままになる。
+画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下を Windows OCR で照合し、通知センターを開く前に観測を止める。`visualMarkerObserved` は試験識別子、`visualTitleOperations` はその識別子とタイトル、`visualBannerOperations` は同じ画面内の隣接する本文も一致した操作を示す。本文照合には日本語の Windows OCR が必要で、利用可否は `visualJapaneseOcr` に出る。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。
+
+表示間隔を比べる場合は、追加で `-PacedVisualDiagnostic` を指定する。隔離試験の2件目以降を9秒間隔にし、判定結果と区別するため終了コードは2になる。間隔の比較には `pacedCadenceConfirmed` が真の試行を使う。画面観測が期限までに完了しなかった場合は `visual-observation-incomplete` が出る。通常の3秒間隔と UI Automation による W03・W04 のタイトル・本文照合は、受入の合格条件として維持する。
 
 WinApp CLI v0.8.0 でスタート・検索ボタンを調べる際は、要素を発見できた場合も操作パターンの対応を確認する。今回の Windows 11 では両ボタンの明示的な `--action invoke` は `InvokePattern` 非対応で失敗した。検索面を開く操作は `--action toggle` と SearchHost の前面化を照合できた。
 

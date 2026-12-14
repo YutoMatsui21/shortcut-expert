@@ -1,11 +1,13 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackageDir,
     [Parameter(Mandatory = $true)][string]$WinApp,
-    [switch]$ObserveBannerVisually
+    [switch]$ObserveBannerVisually,
+    [switch]$PacedVisualDiagnostic
 )
 
 # Run in Windows PowerShell 5.1 on the interactive desktop.
 $ErrorActionPreference = 'Stop'
+if ($PacedVisualDiagnostic -and !$ObserveBannerVisually) { throw 'paced-diagnostic-requires-visual-observation' }
 $probeDirectory = $PSScriptRoot
 $WinApp = (Resolve-Path -LiteralPath $WinApp).Path
 $exe = (Resolve-Path -LiteralPath (Join-Path $PackageDir 'win-unpacked/Shortcut Expert.exe')).Path
@@ -41,18 +43,24 @@ $key = "HKCU:\Software\Classes\AppUserModelId\$id"
 $workRoot = Join-Path (Resolve-Path .).Path '.tools/validation/windows-e2e'
 $work = Join-Path $workRoot "notice-$nonce"
 $data = Join-Path $work 'data'
-$up = 'Win + ' + [char]0x2191 + " $nonce"
-$down = 'Win + ' + [char]0x2193 + " $nonce"
-$upBody = -join [char[]](0x30a6,0x30a3,0x30f3,0x30c9,0x30a6,0x3092,0x6700,0x5927,0x5316,0x3059,0x308b)
-$downBody = -join [char[]](0x6700,0x5927,0x5316,0x89e3,0x9664,0x30fb,0x6700,0x5c0f,0x5316)
+. (Join-Path $probeDirectory 'windows-notification-text.ps1')
+$up = $noticeText.W03.Title + " $nonce"
+$down = $noticeText.W04.Title + " $nonce"
+$upBody = $noticeText.W03.Body
+$downBody = $noticeText.W04.Body
 $result = [ordered]@{
     fixtureCommitted = $false; requested = 0; apiReturned = 0; electronShow = 0; failed = 0
     banner = @(); centerWinApp = @(); centerGroup = $null; history = @(); errors = @(); cleanup = $false
     visualMarkerObserved = $null; visualFrames = 0; visualError = $null
+    visualTitleOperations = @(); visualBannerOperations = @()
+    pacedVisualDiagnostic = [bool]$PacedVisualDiagnostic; pacedCadenceConfirmed = $null
+    visualJapaneseOcr = $null
 }
 $child = $null
 $visualChild = $null
 $visualLog = Join-Path $work 'visual.txt'
+$finalSweepSignal = Join-Path $work 'final-sweep'
+$previousVisualBanners = $env:COACH_E2E_VISUAL_BANNERS
 $centerWindow = 0
 $centerConfirmed = $false
 $centerClosed = $false
@@ -263,15 +271,36 @@ function Stop-VisualObservation($process) {
     return $status
 }
 
-function Complete-VisualObservation($process) {
+function Complete-VisualObservation($process, [bool]$fixtureCommitted) {
     if (!$process) { return }
+    # Request a complete display sweep after the final notification and before opening the center.
+    if ($fixtureCommitted) {
+        New-Item -ItemType File -Path $finalSweepSignal | Out-Null
+        $null = $process.WaitForExit(8000)
+    }
     $exit = Stop-VisualObservation $process
-    $frames = @(Get-Content -LiteralPath $visualLog -ErrorAction SilentlyContinue |
+    $readings = @(Get-Content -LiteralPath $visualLog -ErrorAction SilentlyContinue)
+    $frames = @($readings |
         Where-Object { $_ -in @('seen', 'not-seen') })
     $result.visualFrames = $frames.Count
-    if ($exit -ne 0) { $result.visualError = 'visual-worker-failed' }
     if ($frames.Count -gt 0) { $result.visualMarkerObserved = $frames -contains 'seen' }
-    elseif (!$result.visualError) { $result.visualError = 'visual-no-frame-result' }
+    $result.visualError = Get-VisualObservationError $exit $readings $frames.Count
+    Read-VisualReport $readings
+}
+
+function Get-VisualObservationError($exit, $readings, $frameCount) {
+    if ($exit -ne 0) { return 'visual-worker-failed' }
+    if ($readings -notcontains 'observation-complete') { return 'visual-observation-incomplete' }
+    if ($frameCount -eq 0) { return 'visual-no-frame-result' }
+}
+
+function Read-VisualReport($readings) {
+    $result.visualBannerOperations = @($readings | Where-Object { $_ -in @('W03', 'W04') } |
+        ForEach-Object { $_.ToString() } | Sort-Object -Unique)
+    $result.visualTitleOperations = @($readings | Where-Object { $_ -in @('title-W03', 'title-W04') } |
+        ForEach-Object { $_.Substring(6) } | Sort-Object -Unique)
+    if ($readings -contains 'japanese-ocr-available') { $result.visualJapaneseOcr = $true }
+    elseif ($readings -contains 'japanese-ocr-unavailable') { $result.visualJapaneseOcr = $false }
 }
 
 function Start-VisualObservation {
@@ -280,11 +309,43 @@ function Start-VisualObservation {
         $visualScript = Join-Path $probeDirectory 'windows-notification-visual.ps1'
         $parentStarted = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
         $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru `
-            -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $visualScript + '"'), $nonce, $PID, $parentStarted `
+            -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $visualScript + '"'), $nonce, $PID, $parentStarted, ('"' + $finalSweepSignal + '"') `
             -RedirectStandardOutput $visualLog
         $null = $process.Handle
         $process
     } catch { $result.visualError = 'visual-initialization-failed' }
+}
+
+function Get-NotificationProbeStatus {
+    if ($PacedVisualDiagnostic) { return 2 }
+    $observed = [ordered]@{
+        fixture = $result.fixtureCommitted
+        cleanup = $result.cleanup
+        requested = $result.requested
+        returned = $result.apiReturned
+        failed = $result.failed
+        errors = $result.errors.Count
+        banners = $result.banner.Count
+        centerOperations = @($result.centerWinApp | Sort-Object -Unique).Count
+        historyMaximize = @($result.history | Where-Object { $_ -eq 'W03' }).Count
+        historyRestore = @($result.history | Where-Object { $_ -eq 'W04' }).Count
+    }
+    $expected = @{
+        fixture = $true
+        cleanup = $true
+        requested = 3
+        returned = 3
+        failed = 0
+        errors = 0
+        banners = 2
+        centerOperations = 2
+        historyMaximize = 2
+        historyRestore = 1
+    }
+    foreach ($check in $observed.Keys) {
+        if ($observed[$check] -ne $expected[$check]) { return 1 }
+    }
+    return 0
 }
 
 try {
@@ -298,13 +359,15 @@ try {
     $env:COACH_TEST_DATA_DIR = $data
     $env:COACH_E2E_NOTIFICATION_ID = $id
     $env:WINAPP_CLI_TELEMETRY_OPTOUT = '1'
+    $env:COACH_E2E_VISUAL_BANNERS = if ($PacedVisualDiagnostic) { '1' } else { $null }
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     $visualChild = Start-VisualObservation
     $log = Join-Path $work 'stdout.txt'
     $stage = 'notification-fixture-observation-failed'
     $child = Start-Process -FilePath $exe -ArgumentList '--os-notification-acceptance','--isolated-notification-probe' `
         -RedirectStandardOutput $log -WindowStyle Hidden -PassThru
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    $observationSeconds = if ($PacedVisualDiagnostic) { 36 } else { 30 }
+    $deadline = [DateTime]::UtcNow.AddSeconds($observationSeconds)
     $committed = $null
     do {
         $result.banner += @(Find-VisibleBanners)
@@ -314,10 +377,13 @@ try {
         Start-Sleep -Milliseconds 250
     } until (($committed -and [DateTime]::UtcNow -ge $committed.AddSeconds(2)) -or [DateTime]::UtcNow -ge $deadline -or $child.HasExited)
     $stage = 'visual-observer-stop-unconfirmed'
-    Complete-VisualObservation $visualChild
+    Complete-VisualObservation $visualChild ([bool]$committed)
     $visualChild = $null
     $stage = 'notification-fixture-observation-failed'
     $result.banner = @($result.banner | Sort-Object -Unique)
+    if ($PacedVisualDiagnostic) {
+        $result.pacedCadenceConfirmed = [bool](Select-String -LiteralPath $log -Pattern '^V01_CADENCE paced$' -Quiet)
+    }
     $delivery = @(Get-Content -LiteralPath $log | Where-Object { $_.StartsWith('V01_DELIVERY ') } |
         ForEach-Object { $_.Substring(13) | ConvertFrom-Json })
     $result.fixtureCommitted = [bool]$committed
@@ -374,6 +440,7 @@ try {
 } catch {
     $result.errors += $stage
 } finally {
+    $env:COACH_E2E_VISUAL_BANNERS = $previousVisualBanners
     try { $null = Stop-VisualObservation $visualChild }
     catch { $result.errors += 'visual-observer-cleanup-failed' }
     try {
@@ -409,9 +476,4 @@ try {
     $result.cleanup = $profileRemoved -and $centerClosed -and (!$keyCreated -or ($historyCleared -and !(Test-Path -LiteralPath $key)))
     $result | ConvertTo-Json -Compress
 }
-$centerMatches = @($result.centerWinApp | Sort-Object -Unique)
-if (!$result.fixtureCommitted -or $result.requested -ne 3 -or $result.apiReturned -ne 3 -or
-    $result.failed -ne 0 -or $centerMatches.Count -ne 2 -or $result.banner.Count -ne 2 -or
-    @($result.history | Where-Object { $_ -eq 'W03' }).Count -ne 2 -or
-    @($result.history | Where-Object { $_ -eq 'W04' }).Count -ne 1 -or
-    $result.errors.Count -ne 0 -or !$result.cleanup) { exit 1 }
+exit (Get-NotificationProbeStatus)

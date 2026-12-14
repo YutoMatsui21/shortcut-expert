@@ -44,6 +44,7 @@ internal sealed class Automation(
     private FixtureAction action;
     private nint window;
     private WinAppInvocation? input;
+    private readonly TaskbarPointReader taskbarPoint = new(appId);
     private bool inputTerminated = true;
     private long inputRecoveryDeadline;
     private bool acted,
@@ -57,6 +58,7 @@ internal sealed class Automation(
         taskbarIdentity = SetCurrentProcessExplicitAppUserModelID(appId) == 0;
         var desktop = ForegroundSnapshot.Capture();
         using var observations = new Observations();
+        using var reader = taskbarPoint;
         if (!StartProduct(executable, observations))
             return 2;
         try
@@ -356,7 +358,7 @@ internal sealed class Automation(
             return;
         }
         if (action == FixtureAction.TaskbarClick)
-            gesture!.TaskbarAppId = appId;
+            gesture!.TaskbarPoint = taskbarPoint;
         if (action == FixtureAction.SwitchTwice)
             gesture!.SwitchSelection = third!.Text;
         if (!observations.Begin(window, ResultHandle, gesture!))
@@ -381,7 +383,7 @@ internal sealed class Automation(
         };
 
     private string? TaskbarButtonProblem(Point point) =>
-        ShellUi.TaskbarPreflightProblem(point, appId);
+        ShellUi.HookProblem() ?? taskbarPoint.Prepare(FindWindowW("Shell_TrayWnd", null), point);
 
     private string? SwitchProblem() =>
         action switch

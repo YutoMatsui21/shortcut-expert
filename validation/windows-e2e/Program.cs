@@ -22,6 +22,11 @@ internal static class Program
             Write("ready");
             return 0;
         }
+        if (
+            args is [TaskbarPointReader.WorkerMode, var parent]
+            && int.TryParse(parent, out int parentId)
+        )
+            return TaskbarPointReader.RunWorker(parentId);
         return args is ["--run-consented", var executable, var winapp]
             ? RunConsented(executable, winapp)
             : 2;

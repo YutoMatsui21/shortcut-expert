@@ -114,9 +114,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && !Target.CaptionButtonMatches(PointerWindow, position, button)
         )
             return "fixture-caption-button-changed";
-        return gesture.TaskbarAppId is { } appId
-            ? ShellUi.TaskbarProblem(PointerWindow, position, appId)
-            : null;
+        return gesture.TaskbarPoint?.Problem(PointerWindow, position);
     }
 
     private nint PointerWindow => gesture.PointerWindow == 0 ? target : gesture.PointerWindow;

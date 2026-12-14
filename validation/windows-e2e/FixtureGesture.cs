@@ -48,7 +48,7 @@ internal sealed class FixtureGesture(
     internal nint PointerWindow { get; init; }
     internal CaptionButton? Button { get; init; }
     internal bool Switcher { get; init; }
-    internal string? TaskbarAppId { get; set; }
+    internal TaskbarPointReader? TaskbarPoint { get; set; }
     internal string? SwitchSelection { get; set; }
     internal Point? Destination { get; init; }
     internal FixtureAction? MultiStageDrag { get; init; }

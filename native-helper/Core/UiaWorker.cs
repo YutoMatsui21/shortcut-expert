@@ -11,23 +11,12 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
     private bool disposed;
     internal int? ProcessId => worker?.Id;
 
-    internal async Task<T?> Read<T>(string command)
+    internal async Task<T?> Read<T>(string command, bool startIfMissing = true)
     {
         Process? child = null;
         try
         {
-            lock (gate)
-            {
-                if (disposed)
-                    return default;
-                if (worker is null || worker.HasExited)
-                {
-                    worker?.Dispose();
-                    worker = null;
-                    worker = Start();
-                }
-                child = worker;
-            }
+            child = GetWorker(startIfMissing);
             if (child is null)
                 return default;
             await child.StandardInput.WriteLineAsync(command);
@@ -46,6 +35,22 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
                     Retire();
             }
             return default;
+        }
+    }
+
+    private Process? GetWorker(bool startIfMissing)
+    {
+        lock (gate)
+        {
+            if (disposed)
+                return null;
+            if (worker is { HasExited: false })
+                return worker;
+            if (!startIfMissing)
+                return null;
+            worker?.Dispose();
+            worker = null;
+            return worker = Start();
         }
     }
 
@@ -81,7 +86,7 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
         }
     }
 
-    internal static int Run(int parentId, Func<string, object?> handle)
+    internal static int Run(int parentId, Func<string, object?> handle, Action? cleanup = null)
     {
         using var parent = Process.GetProcessById(parentId);
         long querying = 0;
@@ -103,6 +108,19 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
             250,
             250
         );
+        try
+        {
+            return RunCommands(handle, ref querying);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref querying, Environment.TickCount64);
+            cleanup?.Invoke();
+        }
+    }
+
+    private static int RunCommands(Func<string, object?> handle, ref long querying)
+    {
         while (Console.ReadLine() is { } command)
         {
             if (command.Length > 4096)
