@@ -127,17 +127,24 @@ function Wait-CenterGrid([long]$window, [string]$grid) {
 }
 
 function Send-CenterChord([long]$window) {
-    $output = Join-Path $work 'center-chord.json'
-    $errors = Join-Path $work 'center-chord-error.json'
-    $arguments = @('ui','send-keys','win+n','--via','send-input','--allow-system-keys','-w',"$window",'--json')
-    $process = Start-Process -FilePath $WinApp -ArgumentList $arguments -WindowStyle Hidden `
-        -RedirectStandardOutput $output -RedirectStandardError $errors -PassThru
-    if (!$process.WaitForExit(5000)) {
-        $process.Kill()
-        $process.WaitForExit()
-        return $false
-    }
-    return $process.ExitCode -eq 0
+    $arguments = "ui send-keys win+n --via send-input --allow-system-keys -w $window --json"
+    # Windows PowerShell can lose the process handle returned by Start-Process -PassThru.
+    $start = [Diagnostics.ProcessStartInfo]::new($WinApp, $arguments)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $null = $process.StandardOutput.ReadToEndAsync()
+        $null = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(5000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            return $false
+        }
+        return $process.ExitCode -eq 0
+    } finally { $process.Dispose() }
 }
 
 function Remove-ProbeProfile {

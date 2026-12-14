@@ -26,21 +26,23 @@ internal readonly record struct ForegroundSnapshot(nint Window, uint Process, Po
             SetCursorPos(cursor.X, cursor.Y);
     }
 
-    internal static bool SwitchOrder(nint source, params nint[] expected)
+    internal static string? SwitchOrderProblem(nint source, params nint[] expected)
     {
         if (GetForegroundWindow() != source)
-            return false;
+            return "switch-source-not-foreground";
         int index = 0;
         for (nint next = GetWindow(source, 2); next != 0; next = GetWindow(next, 2))
         {
             if (!AppearsInSwitcher(next))
                 continue;
             if (next != expected[index++])
-                return false;
+                return expected.Contains(next)
+                    ? "switch-fixtures-out-of-order"
+                    : "switch-other-window-before-fixture";
             if (index == expected.Length)
-                return true;
+                return null;
         }
-        return false;
+        return "switch-fixture-missing-from-order";
     }
 
     private static bool AppearsInSwitcher(nint window)

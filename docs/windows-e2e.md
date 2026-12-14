@@ -58,9 +58,13 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 終了コードは `0` が成功、`1` が失敗・中断、`2` が実行条件不足。`target-focus-timeout` なら前面化条件を確認する。`winapp-failed`、`os-evidence-mismatch`、`detection-mismatch` は順に CLI、Windows の状態、製品側の照合結果を確認する。レポートには生キー、座標、タイトル、入力時刻列を含めない。
 
+背後ウィンドウへのクリックでは、押下直前のフックが順序・位置・対象・前面の不一致を固定の理由で報告する。Alt+Tab が入力前に停止したときは、試験ウィンドウの順序違いと、試験外のウィンドウが前にある場合を区別できる。
+
 ## Windows 通知の実表示
 
 同じビルドを使い、対話デスクトップで以下を単独で実行する。試験ごとの通知 ID と保存先を作成して `--os-notification-acceptance` を起動する。固定の W03／W04 通知タイトルに実行ごとの識別子を付け、要求、Electron の結果、Windows 通知履歴、通知センターの UI Automation、バナーの UI Automation を個別に報告する。通知センターでは Shell の対象ウィンドウを確認したうえで、公式 CLI に `NotificationCenterGrid` の待機と探索を任せる。画面掲載はその範囲にある可視要素のタイトルと本文で判定する。試験後は試験 ID の履歴だけをクリアし、試験 ID の登録を削除する。
+
+通知センターの開閉コマンドは、Windows PowerShell 5.1 で CLI の終了コードを取得できる起動方法を使う。終了コードが成功しても、センターの識別と可視要素の照合が必要となる。
 
 ```powershell
 powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source

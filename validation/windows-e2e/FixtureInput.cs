@@ -56,9 +56,10 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         if (message == MouseMessage.LeftUp)
             leftPressed = false;
         bool release = message is MouseMessage.LeftUp or MouseMessage.RightUp;
-        bool capture = MatchesButton(message, input.Point, release);
+        string? problem = ButtonProblem(message, input.Point, release);
+        bool capture = problem is null;
         int before = observed;
-        bool blocked = Observe(new(capture, release));
+        bool blocked = Observe(new(capture, release), problem);
         if (observed > before)
             buttons++;
         if (blocked)
@@ -71,8 +72,12 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return false;
     }
 
-    private bool MatchesButton(MouseMessage message, Point position, bool release) =>
-        mouse && Next((int)message) && (release || PointerHitsFixture(position));
+    private string? ButtonProblem(MouseMessage message, Point position, bool release)
+    {
+        if (!mouse || !Next((int)message))
+            return "fixture-mouse-sequence-mismatch";
+        return release ? null : PointerProblem(position);
+    }
 
     private bool ObserveMotion(MouseData motion)
     {
@@ -97,13 +102,16 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return false;
     }
 
-    private bool PointerHitsFixture(Point position) =>
-        AtStart(position)
-        && GetAncestor(WindowFromPhysicalPoint(position), 2) == PointerWindow
-        && (
-            gesture.TaskbarAppId is not { } appId
-            || ShellUi.TaskbarProblem(PointerWindow, position, appId) is null
-        );
+    private string? PointerProblem(Point position)
+    {
+        if (!AtStart(position))
+            return "fixture-pointer-position-mismatch";
+        if (GetAncestor(WindowFromPhysicalPoint(position), 2) != PointerWindow)
+            return "fixture-pointer-recipient-changed";
+        return gesture.TaskbarAppId is { } appId
+            ? ShellUi.TaskbarProblem(PointerWindow, position, appId)
+            : null;
+    }
 
     private nint PointerWindow => gesture.PointerWindow == 0 ? target : gesture.PointerWindow;
 
@@ -157,7 +165,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return index < gesture.Events.Length && gesture.Events[index] == value;
     }
 
-    private bool Observe(InputEvidence evidence)
+    private bool Observe(InputEvidence evidence, string? problem = null)
     {
         if (ExpectedDuringStop(evidence))
         {
@@ -169,9 +177,14 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             observed++;
             return false;
         }
-        Interruption ??= "unexpected-injected-input";
+        Interruption ??= problem ?? InputProblem(evidence);
         return injecting && !evidence.Release;
     }
+
+    private string InputProblem(InputEvidence evidence) =>
+        injecting && evidence.Matches && !evidence.Release
+            ? "fixture-foreground-changed-before-press"
+            : "unexpected-injected-input";
 
     private bool MatchesActiveInput(InputEvidence evidence) =>
         injecting && evidence.Matches && (evidence.Release || CanPress());
@@ -193,7 +206,17 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             if (input.BlockKey(packet) != (key > 0))
                 return false;
         }
-        return input.KeyCount == 0 && input.Interruption is null;
+        return input.KeyCount == 0 && input.Interruption is null && TestWrongPointer();
+    }
+
+    private static bool TestWrongPointer()
+    {
+        var gesture = FixtureGesture.ClickOther(new(10, 10), 0);
+        var input = new FixtureInput(0, gesture);
+        var packet = new MouseData { Point = new(20, 10), Flags = 1 };
+        return input.BlockMouse(MouseMessage.LeftDown, packet)
+            && input.MouseCount == 0
+            && input.Interruption == "fixture-pointer-position-mismatch";
     }
 
     private bool CanPress() => !stopping && Interruption is null && SafeForeground();

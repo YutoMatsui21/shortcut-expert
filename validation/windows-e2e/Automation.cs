@@ -343,9 +343,10 @@ internal sealed class Automation(
             Write(shellProblem);
             return;
         }
-        if (!SwitchPrepared())
+        string? switchProblem = SwitchProblem();
+        if (switchProblem is not null)
         {
-            Write("switch-fixture-order-unconfirmed");
+            Write(switchProblem);
             return;
         }
         string? issue = target!.Plan(slot, alternate, point, out var gesture);
@@ -382,19 +383,17 @@ internal sealed class Automation(
     private string? TaskbarButtonProblem(Point point) =>
         ShellUi.TaskbarPreflightProblem(point, appId);
 
-    private bool SwitchPrepared() =>
+    private string? SwitchProblem() =>
         action switch
         {
-            FixtureAction.Switch or FixtureAction.SwitchEscape => ForegroundSnapshot.SwitchOrder(
-                window,
-                AlternateHandle
-            ),
-            FixtureAction.SwitchTwice => ForegroundSnapshot.SwitchOrder(
+            FixtureAction.Switch or FixtureAction.SwitchEscape =>
+                ForegroundSnapshot.SwitchOrderProblem(window, AlternateHandle),
+            FixtureAction.SwitchTwice => ForegroundSnapshot.SwitchOrderProblem(
                 window,
                 AlternateHandle,
                 ResultHandle
             ),
-            _ => true,
+            _ => null,
         };
 
     private static bool HorizontalTaskbar(nint bar)
