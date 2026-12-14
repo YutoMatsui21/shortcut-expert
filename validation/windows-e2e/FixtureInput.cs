@@ -102,7 +102,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         && GetAncestor(WindowFromPhysicalPoint(position), 2) == PointerWindow
         && (
             gesture.TaskbarAppId is not { } appId
-            || ShellUi.TaskbarButton(PointerWindow, position, appId)
+            || ShellUi.TaskbarProblem(PointerWindow, position, appId) is null
         );
 
     private nint PointerWindow => gesture.PointerWindow == 0 ? target : gesture.PointerWindow;

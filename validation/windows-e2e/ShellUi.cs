@@ -14,14 +14,19 @@ internal static class ShellUi
         return configured is null || (int.TryParse(configured.ToString(), out int ms) && ms >= 300);
     }
 
-    internal static bool TaskbarButton(
+    internal static string? TaskbarProblem(
         nint bar,
         Point position,
         string appId,
         bool preflight = false
-    ) => Read(() => MatchesTaskbarButton(bar, position, appId), preflight ? 1500 : HookReadMs);
+    ) =>
+        Read(
+            () => InspectTaskbarButton(bar, position, appId),
+            preflight ? 1500 : HookReadMs,
+            "taskbar-uia-read-unconfirmed"
+        );
 
-    private static bool MatchesTaskbarButton(nint bar, Point position, string appId)
+    private static string? InspectTaskbarButton(nint bar, Point position, string appId)
     {
         var root = AutomationElement.FromHandle(bar);
         var elements = root.FindAll(
@@ -29,25 +34,31 @@ internal static class ShellUi
             new OrCondition(TaskbarId("Appid:" + appId), TaskbarId("Appid: " + appId))
         );
         if (elements.Count != 1)
-            return false;
+            return "taskbar-fixture-button-not-unique";
         var item = elements[0].Current;
         if (!item.IsEnabled || item.IsOffscreen)
-            return false;
+            return "taskbar-fixture-button-unavailable";
         if (!item.BoundingRectangle.Contains(position.X, position.Y))
-            return false;
-        return HitsElement(position, elements[0]);
+            return "taskbar-point-outside-fixture-button";
+        return InspectTaskbarPoint(position, elements[0], root);
     }
 
-    private static bool HitsElement(Point position, AutomationElement expected)
+    private static string? InspectTaskbarPoint(
+        Point position,
+        AutomationElement expected,
+        AutomationElement root
+    )
     {
         var hit = AutomationElement.FromPoint(new System.Windows.Point(position.X, position.Y));
+        if (hit is not null && System.Windows.Automation.Automation.Compare(hit, root))
+            return "taskbar-point-resolved-to-root";
         for (int depth = 0; hit is not null && depth < 4; depth++)
         {
             if (System.Windows.Automation.Automation.Compare(hit, expected))
-                return true;
+                return null;
             hit = TreeWalker.ControlViewWalker.GetParent(hit);
         }
-        return false;
+        return "taskbar-point-did-not-resolve-to-fixture-button";
     }
 
     private static PropertyCondition TaskbarId(string id) =>
@@ -74,10 +85,11 @@ internal static class ShellUi
                     )
                     && GetForegroundWindow() == window;
             },
-            HookReadMs
+            HookReadMs,
+            false
         );
 
-    private static bool Read(Func<bool> inspect, int timeout)
+    private static T Read<T>(Func<T> inspect, int timeout, T unavailable)
     {
         // Never wait on an unresponsive Shell provider on the low-level hook thread.
         var query = Task.Run(() =>
@@ -88,9 +100,9 @@ internal static class ShellUi
             }
             catch (Exception)
             {
-                return false;
+                return unavailable;
             }
         });
-        return query.Wait(timeout) && query.Result;
+        return query.Wait(timeout) ? query.Result : unavailable;
     }
 }

@@ -337,9 +337,9 @@ internal sealed class Automation(
     private void StartInput(Observations observations, int slot, Point? point)
     {
         acted = true;
-        if (!ShellReady(point))
+        if (ShellProblem(point) is { } shellProblem)
         {
-            Write("live-shell-target-unconfirmed");
+            Write(shellProblem);
             return;
         }
         if (!SwitchPrepared())
@@ -370,16 +370,22 @@ internal sealed class Automation(
         Write("winapp-start-failed");
     }
 
-    private bool ShellReady(Point? point) =>
-        action switch
-        {
-            FixtureAction.SwitchTwice => ShellUi.HookCanWait(),
-            FixtureAction.TaskbarClick => ShellUi.HookCanWait() && TaskbarButtonReady(point!.Value),
-            _ => true,
-        };
-
-    private bool TaskbarButtonReady(Point point) =>
-        ShellUi.TaskbarButton(FindWindowW("Shell_TrayWnd", null), point, appId, preflight: true);
+    private string? ShellProblem(Point? point)
+    {
+        if (
+            action is FixtureAction.SwitchTwice or FixtureAction.TaskbarClick
+            && !ShellUi.HookCanWait()
+        )
+            return "shell-uia-hook-budget-unavailable";
+        return action == FixtureAction.TaskbarClick
+            ? ShellUi.TaskbarProblem(
+                FindWindowW("Shell_TrayWnd", null),
+                point!.Value,
+                appId,
+                preflight: true
+            )
+            : null;
+    }
 
     private bool SwitchPrepared() =>
         action switch

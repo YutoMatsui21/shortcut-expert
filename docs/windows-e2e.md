@@ -10,6 +10,8 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 
 タスクバーの探索には WinApp CLI を使う。W12 の定型テストでは、製品側観測との番号一致と押下時の実アイコン確認も必要となる。複数 Tab の選択確認は Alt の解放と同時に行う。CLI の UI 待機は UI に現れる条件に使い、試行制御・押下と解放・WinEvent・記録確定・後片付けの判定はランナーが扱う。
 
+`taskbar-point-resolved-to-root` は、ボタンが探索で見つかっても、座標に対する UI Automation の問い合わせがボタンではなくタスクバー全体を返したことを示す。Win32 が同じ座標でタスクバーの HWND を返してもアイコンの押下先までは確証できないため、入力前に中断する。
+
 ## 実行手順
 
 x64 Windows 11、ロック解除済みのローカルコンソール、Node・.NET SDK・Electron と、公式の [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。動作確認には v0.8.0 を使用した。デスクトップにアクセスできない実行環境では通常の Windows ユーザー環境で実行する。`--compile-only` はデスクトップなしでビルドとテスト版ヘルパーの自己試験を実行する。
