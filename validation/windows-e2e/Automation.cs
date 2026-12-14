@@ -266,8 +266,7 @@ internal sealed class Automation(
         third = null;
         if (requested == FixtureAction.SwitchTwice)
         {
-            third = CreateAlternate();
-            third.Text = "Shortcut Expert E2E " + appId;
+            third = CreateAlternate("Shortcut Expert E2E " + appId);
         }
         if (
             requested
@@ -314,9 +313,11 @@ internal sealed class Automation(
                 or FixtureAction.BackgroundMax
                 or FixtureAction.BackgroundMin;
 
-    private static Target CreateAlternate()
+    private static Target CreateAlternate(string? title = null)
     {
         var form = new Target(FixtureAction.Close);
+        if (title is not null)
+            form.Text = title;
         ShowFixture(form);
         form.Prepare();
         return form;

@@ -118,11 +118,12 @@ async function prepareTrial(session, action) {
   if (!target.taskbar) return { ...target, slot: 1 };
   // Let the product's independent polling observe the newly added taskbar button.
   await delay(1000, undefined, { signal });
-  const button = await matchingTaskbarSlot(
-    session,
-    target.taskbar,
-    action === "taskbar-click",
-  );
+  const pointer = action === "taskbar-click";
+  let button = await matchingTaskbarSlot(session, target.taskbar, pointer);
+  if (!button) {
+    await delay(750, undefined, { signal });
+    button = await matchingTaskbarSlot(session, target.taskbar, pointer);
+  }
   return button
     ? { ...target, ...button }
     : { unavailable: "taskbar-slot-unconfirmed" };
