@@ -7,11 +7,13 @@ internal static class ShellUi
 {
     private const int HookReadMs = 110;
 
-    internal static bool HookCanWait()
+    internal static string? HookProblem()
     {
         using var desktop = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop");
         object? configured = desktop?.GetValue("LowLevelHooksTimeout");
-        return configured is null || (int.TryParse(configured.ToString(), out int ms) && ms >= 300);
+        return configured is null || (int.TryParse(configured.ToString(), out int ms) && ms >= 300)
+            ? null
+            : "shell-uia-hook-budget-unavailable";
     }
 
     internal static string? TaskbarProblem(

@@ -10,7 +10,7 @@ import {
 } from "./windows-e2e-build.mjs";
 import { ValidationFailure } from "./windows-e2e-driver.mjs";
 import { runBuild } from "./windows-e2e-product.mjs";
-import { selectWindowsE2ECases } from "./windows-e2e-result.mjs";
+import { advancedCases, selectWindowsE2ECases } from "./windows-e2e-result.mjs";
 
 const interruption = new AbortController();
 const { signal } = interruption;
@@ -22,7 +22,12 @@ function options([mode, option, path, cliOption, cliPath, ...rest]) {
     return { mode };
   if (mode === "--run-consented" && option === "--package-dir") {
     const [selection] = rest;
-    const selectedCases = selectWindowsE2ECases(selection);
+    const selectedCases =
+      selection === "--advanced"
+        ? Object.keys(advancedCases)
+        : selection?.startsWith("--case=")
+          ? selectWindowsE2ECases(selection.slice(7))
+          : null;
     if (
       path &&
       cliOption === "--winapp" &&

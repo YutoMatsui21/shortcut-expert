@@ -370,22 +370,22 @@ internal sealed class Automation(
         Write("winapp-start-failed");
     }
 
-    private string? ShellProblem(Point? point)
-    {
-        if (
-            action is FixtureAction.SwitchTwice or FixtureAction.TaskbarClick
-            && !ShellUi.HookCanWait()
-        )
-            return "shell-uia-hook-budget-unavailable";
-        return action == FixtureAction.TaskbarClick
-            ? ShellUi.TaskbarProblem(
-                FindWindowW("Shell_TrayWnd", null),
-                point!.Value,
-                appId,
-                preflight: true
-            )
-            : null;
-    }
+    private string? ShellProblem(Point? point) =>
+        action switch
+        {
+            FixtureAction.SwitchTwice => ShellUi.HookProblem(),
+            FixtureAction.TaskbarClick => TaskbarButtonProblem(point!.Value),
+            _ => null,
+        };
+
+    private string? TaskbarButtonProblem(Point point) =>
+        ShellUi.HookProblem()
+        ?? ShellUi.TaskbarProblem(
+            FindWindowW("Shell_TrayWnd", null),
+            point,
+            appId,
+            preflight: true
+        );
 
     private bool SwitchPrepared() =>
         action switch

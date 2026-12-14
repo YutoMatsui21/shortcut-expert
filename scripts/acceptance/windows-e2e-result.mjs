@@ -148,10 +148,8 @@ export const advancedCases = {
 };
 Object.assign(cases, advancedCases);
 
-export function selectWindowsE2ECases(selection) {
-  if (selection === "--advanced") return Object.keys(advancedCases);
-  if (!selection?.startsWith("--case=")) return null;
-  const selected = selection.slice(7).split(",");
+export function selectWindowsE2ECases(names) {
+  const selected = names.split(",");
   return selected.every((action) => Object.hasOwn(cases, action))
     ? selected
     : null;
