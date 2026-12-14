@@ -45,7 +45,7 @@ $upBody = -join [char[]](0x30a6,0x30a3,0x30f3,0x30c9,0x30a6,0x3092,0x6700,0x5927
 $downBody = -join [char[]](0x6700,0x5927,0x5316,0x89e3,0x9664,0x30fb,0x6700,0x5c0f,0x5316)
 $result = [ordered]@{
     fixtureCommitted = $false; requested = 0; apiReturned = 0; electronShow = 0; failed = 0
-    banner = @(); centerWinApp = @(); history = @(); errors = @(); cleanup = $false
+    banner = @(); centerWinApp = @(); centerGroup = $null; history = @(); errors = @(); cleanup = $false
 }
 $child = $null
 $centerWindow = 0
@@ -139,63 +139,10 @@ function Read-CenterGrid([long]$window, [string]$grid) {
     } catch { }
 }
 
-$expandGroupWorker = {
-    param([long]$Window, [string]$Nonce, [string]$Action)
-    $ErrorActionPreference = 'Stop'
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    $subtree = [System.Windows.Automation.TreeScope]::Descendants
-    $children = [System.Windows.Automation.TreeScope]::Children
-    function Match-Property($property, $value) {
-        [System.Windows.Automation.PropertyCondition]::new($property, $value)
-    }
-    function Get-TestGroupClass {
-        $class = [System.Windows.Automation.AutomationElement]::ClassNameProperty
-        $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
-        [System.Windows.Automation.AndCondition]::new(
-            (Match-Property $class 'ListViewHeaderItem'),
-            (Match-Property $type ([System.Windows.Automation.ControlType]::Group))
-        )
-    }
-    function Get-TestGroupTitle {
-        $name = [System.Windows.Automation.AutomationElement]::NameProperty
-        $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
-        [System.Windows.Automation.AndCondition]::new(
-            (Match-Property $id 'Title'),
-            (Match-Property $name "Shortcut Expert E2E $Nonce"),
-            (Match-Property $type ([System.Windows.Automation.ControlType]::Text))
-        )
-    }
-    function Expand-VerifiedGroup($group, $testTitle) {
-        $expand = $group.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-        if ($expand.Current.ExpandCollapseState -eq 'Expanded') { return $true }
-        if ($expand.Current.ExpandCollapseState -notin 'Collapsed','PartiallyExpanded' -or
-            $group.FindAll($children, $testTitle).Count -ne 1) { return $false }
-        $expand.Expand()
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            if ($expand.Current.ExpandCollapseState -eq 'Expanded') { return $true }
-            Start-Sleep -Milliseconds 50
-        } until ($clock.ElapsedMilliseconds -ge 1000)
-        return $false
-    }
-    try {
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Window)
-        $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
-        $grids = $root.FindAll($subtree, (Match-Property $id 'NotificationCenterGrid'))
-        if ($grids.Count -ne 1 -or $grids[0].Current.IsOffscreen) { exit 2 }
-        if ($Action -eq 'verify') { exit 0 }
-        $testTitle = Get-TestGroupTitle
-        $matches = @($grids[0].FindAll($subtree, (Get-TestGroupClass)) | Where-Object {
-            !$_.Current.IsOffscreen -and $_.FindAll($children, $testTitle).Count -eq 1
-        })
-        if ($matches.Count -eq 1 -and (Expand-VerifiedGroup $matches[0] $testTitle)) { exit 0 }
-        exit 2
-    } catch { exit 2 }
-}
-
 function Invoke-CenterWorker([long]$window, [ValidateSet('verify','expand')][string]$action) {
     # Bind the action to the verified UIA object. CLI selectors can resolve again after the tree changes.
-    $script = "& {`n$expandGroupWorker`n} $window '$nonce' '$action'"
+    $worker = Get-Content -LiteralPath scripts/acceptance/windows-notification-group.ps1 -Raw
+    $script = "& {`n$worker`n} $window '$nonce' '$action'"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
     $shell = Join-Path $PSHOME 'powershell.exe'
     (Invoke-ProbeCommand $shell "-NoProfile -NonInteractive -STA -EncodedCommand $encoded").ExitCode -eq 0
@@ -203,13 +150,32 @@ function Invoke-CenterWorker([long]$window, [ValidateSet('verify','expand')][str
 
 function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
     $visible = @(Get-NoticeMatches @(Get-WinAppVisibleText $root))
-    if ($visible.Count -eq 2 -or @(Find-TestNotificationGroup $root).Count -ne 1) { return $visible }
+    if ($visible.Count -eq 2) { return $visible }
+    if (@(Find-TestNotificationGroup $root).Count -ne 1) {
+        $result.centerGroup = 'test-group-unconfirmed'
+        return $visible
+    }
     if ([ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $window -or
-        !(Invoke-CenterWorker $window expand)) { return $visible }
+        !(Invoke-CenterWorker $window expand)) {
+        $result.centerGroup = 'expansion-unconfirmed'
+        return $visible
+    }
+    $after = @(Read-ExpandedNotices $window $grid)
+    if ($after.Count -ne 2) {
+        # The group can report Expanded before its notification rows become visible to UIA.
+        Start-Sleep -Milliseconds 250
+        $after = @(Read-ExpandedNotices $window $grid)
+    }
+    $result.centerGroup = if ($after.Count -eq 2) { 'expanded-visible' } else { 'expanded-visibility-unconfirmed' }
+    if ($after.Count) { return $after }
+    return $visible
+}
+
+function Read-ExpandedNotices([long]$window, [string]$grid) {
     $expanded = @(Read-CenterGrid $window $grid)
-    if ($expanded.Count -ne 1) { return $visible }
+    if ($expanded.Count -ne 1) { return }
     $confirmed = @(Find-TestNotificationGroup $expanded[0])
-    if ($confirmed.Count -ne 1 -or $confirmed[0].expandState -ne 'Expanded') { return $visible }
+    if ($confirmed.Count -ne 1 -or $confirmed[0].expandState -ne 'Expanded') { return }
     Get-NoticeMatches @(Get-WinAppVisibleText $confirmed[0])
 }
 
