@@ -128,30 +128,40 @@ internal sealed class Observations : IDisposable
     {
         if (input is null || unchecked((int)time - started) < 0)
             return;
-        if (kind == 3 && hwnd == alternate)
-            ObserveRecipientSwitch(time);
-        if (hwnd == alternate && kind == 0x800b)
-            recipientLocations = Math.Min(100, recipientLocations + 1);
-        if (hwnd == alternate && kind == 0x16)
-        {
-            minimizes = Math.Min(100, minimizes + 1);
-            minimizedAt = time;
-        }
+        if (hwnd == alternate)
+            ObserveRecipient(kind, time);
         if (hwnd != window)
             return;
         if (kind == 0x800b)
-        {
-            locations = Math.Min(100, locations + 1);
-            if (
-                startingMonitor != 0
-                && MonitorFromWindow(window, 0) is var monitor
-                && monitor != 0
-                && monitor != startingMonitor
-            )
-                crossedMonitor = true;
-        }
+            ObserveLocation();
         if (kind is 0x8001 or 0x8003)
             closes = Math.Min(100, closes + 1);
+    }
+
+    private void ObserveLocation()
+    {
+        locations = Math.Min(100, locations + 1);
+        if (startingMonitor == 0 || crossedMonitor)
+            return;
+        nint monitor = MonitorFromWindow(window, 0);
+        crossedMonitor = monitor != 0 && monitor != startingMonitor;
+    }
+
+    private void ObserveRecipient(uint kind, uint time)
+    {
+        switch (kind)
+        {
+            case 3:
+                ObserveRecipientSwitch(time);
+                break;
+            case 0x800b:
+                recipientLocations = Math.Min(100, recipientLocations + 1);
+                break;
+            case 0x16:
+                minimizes = Math.Min(100, minimizes + 1);
+                minimizedAt = time;
+                break;
+        }
     }
 
     private void ObserveRecipientSwitch(uint time)

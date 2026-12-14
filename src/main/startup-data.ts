@@ -1,10 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-} from "node:fs";
+import * as fs from "node:fs";
 import { join, basename, dirname, isAbsolute } from "node:path";
 import { app } from "electron";
 import type { StartupMode } from "./startup-mode.ts";
@@ -29,9 +23,11 @@ function isolatedNotificationDirectory(): boolean {
   const path = process.env.COACH_TEST_DATA_DIR;
   if (!id || !path) return false;
   if (!isAbsolute(path) || !emptyValidationDirectory()) return false;
-  const resolved = realpathSync(path);
+  const resolved = fs.realpathSync(path);
   const normalPath = app.getPath("userData");
-  const normal = existsSync(normalPath) ? realpathSync(normalPath) : normalPath;
+  const normal = fs.existsSync(normalPath)
+    ? fs.realpathSync(normalPath)
+    : normalPath;
   if (resolved.toLowerCase() === normal.toLowerCase()) return false;
   return (
     basename(resolved) === "data" &&
@@ -56,7 +52,7 @@ function requireIsolatedNaturalAcceptanceData(fixture: boolean): void {
 
 function emptyValidationDirectory(): boolean {
   const path = process.env.COACH_TEST_DATA_DIR;
-  return !!path && readdirSync(path).length === 0;
+  return !!path && fs.readdirSync(path).length === 0;
 }
 
 function logFixtureIdentity(): void {
@@ -75,8 +71,8 @@ function validationDirectory(): string {
   const directory = app.isPackaged
     ? join(app.getPath("temp"), "window-shortcut-coach-tests")
     : join(app.getAppPath(), ".tools", "tests");
-  mkdirSync(directory, { recursive: true });
-  return mkdtempSync(join(directory, "coach-"));
+  fs.mkdirSync(directory, { recursive: true });
+  return fs.mkdtempSync(join(directory, "coach-"));
 }
 
 function standardDirectory(): string {
@@ -90,6 +86,6 @@ export function configureStartupData(mode: StartupMode): void {
   validateStartupData(mode);
   if (mode.fixture) logFixtureIdentity();
   const data = mode.validation ? validationDirectory() : standardDirectory();
-  mkdirSync(data, { recursive: true });
+  fs.mkdirSync(data, { recursive: true });
   app.setPath("userData", data);
 }
