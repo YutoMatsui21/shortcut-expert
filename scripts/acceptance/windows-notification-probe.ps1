@@ -148,6 +148,12 @@ function Invoke-CenterWorker([long]$window, [ValidateSet('verify','expand')][str
     (Invoke-ProbeCommand $shell "-NoProfile -NonInteractive -STA -EncodedCommand $encoded").ExitCode -eq 0
 }
 
+function Confirm-CenterWindow([long]$window, $roots) {
+    if ($roots.Count -eq 1) { return $true }
+    return [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $window -and
+        (Invoke-CenterWorker $window verify)
+}
+
 function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
     $visible = @(Get-NoticeMatches @(Get-WinAppVisibleText $root))
     if ($visible.Count -eq 2) { return $visible }
@@ -299,10 +305,7 @@ try {
         # Identify the center for cleanup even when the display wait failed.
         $roots = @(Read-CenterGrid $candidateCenter $grid)
         $centerWindow = $candidateCenter
-        $centerConfirmed = $roots.Count -eq 1
-        if (!$centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $candidateCenter) {
-            $centerConfirmed = Invoke-CenterWorker $candidateCenter verify
-        }
+        $centerConfirmed = Confirm-CenterWindow $candidateCenter $roots
         if ($roots.Count -eq 1 -and $gridReady) {
             $result.centerWinApp += @(Get-VisibleCenterNotices $roots[0] $candidateCenter $grid)
         }
