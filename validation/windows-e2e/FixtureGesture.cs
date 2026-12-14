@@ -1,5 +1,11 @@
 using Point = E2EWin32.Point;
 
+internal enum CaptionButton
+{
+    Minimize = 2,
+    Maximize = 3,
+}
+
 internal enum FixtureAction
 {
     Close,
@@ -40,6 +46,7 @@ internal sealed class FixtureGesture(
     internal bool Drag { get; } = drag;
     internal int[]? KeyBatches { get; init; }
     internal nint PointerWindow { get; init; }
+    internal CaptionButton? Button { get; init; }
     internal bool Switcher { get; init; }
     internal string? TaskbarAppId { get; set; }
     internal string? SwitchSelection { get; set; }
@@ -85,8 +92,16 @@ internal sealed class FixtureGesture(
             _ => null,
         };
 
-    internal static FixtureGesture ClickOther(Point point, nint recipient) =>
-        new($"click --at {point.X},{point.Y}", [0x201, 0x202], point) { PointerWindow = recipient };
+    internal static FixtureGesture ClickOther(
+        Point point,
+        nint recipient,
+        CaptionButton? button = null
+    ) =>
+        new($"click --at {point.X},{point.Y}", [0x201, 0x202], point)
+        {
+            PointerWindow = recipient,
+            Button = button,
+        };
 
     private static FixtureGesture Shortcut(string chord, int[] keys) =>
         new(
@@ -102,7 +117,10 @@ internal sealed class FixtureGesture(
             FixtureAction.Double => (" --double", new[] { 0x201, 0x202, 0x201, 0x202 }),
             _ => ("", new[] { 0x201, 0x202 }),
         };
-        return new($"click --at {point.X},{point.Y}{suffix}", events, point);
+        return new($"click --at {point.X},{point.Y}{suffix}", events, point)
+        {
+            Button = action == FixtureAction.Maximize ? CaptionButton.Maximize : null,
+        };
     }
 
     internal static FixtureGesture DragTo(Point start, Point end) =>

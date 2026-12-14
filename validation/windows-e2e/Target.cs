@@ -155,28 +155,59 @@ internal sealed class Target : Form
                 or FixtureAction.BackgroundMax
                 or FixtureAction.BackgroundMin
         )
-            return PlanOther(alternate!.Handle, OtherPoint(alternate), out gesture);
+            return PlanBackground(alternate!, out gesture);
         if (action == FixtureAction.TaskbarClick)
             return PlanOther(FindWindowW("Shell_TrayWnd", null), taskbar, out gesture);
         return PlanPointer(window, out gesture);
     }
 
-    private Point? OtherPoint(Target other) =>
-        action switch
+    private string? PlanBackground(Target other, out FixtureGesture? gesture)
+    {
+        CaptionButton? button = action switch
         {
-            FixtureAction.BackgroundMax => ButtonPoint(other.Handle, maximize: true),
-            FixtureAction.BackgroundMin => ButtonPoint(other.Handle, maximize: false),
-            _ => ClientPoint(other, other.surface.Width - 65),
+            FixtureAction.BackgroundMax => CaptionButton.Maximize,
+            FixtureAction.BackgroundMin => CaptionButton.Minimize,
+            _ => null,
         };
+        var point = button is { } caption
+            ? ButtonPoint(other.Handle, caption)
+            : other.VisibleClientPoint();
+        return PlanOther(other.Handle, point, out gesture, button);
+    }
 
-    private static string? PlanOther(nint recipient, Point? point, out FixtureGesture? gesture)
+    private Point? VisibleClientPoint()
+    {
+        var area = surface.ClientSize;
+        foreach (int y in new[] { area.Height / 4, area.Height / 2, 3 * area.Height / 4 })
+        foreach (int x in new[] { area.Width / 2, area.Width / 4, 3 * area.Width / 4 })
+        {
+            if (VisibleClientPointAt(x, y) is { } point)
+                return point;
+        }
+        return area.Width > 65 && area.Height > 100
+            ? VisibleClientPointAt(area.Width - 65, 100)
+            : null;
+    }
+
+    private Point? VisibleClientPointAt(int x, int y)
+    {
+        Point point = ClientPoint(x, y);
+        return GetAncestor(WindowFromPhysicalPoint(point), 2) == Handle ? point : null;
+    }
+
+    private static string? PlanOther(
+        nint recipient,
+        Point? point,
+        out FixtureGesture? gesture,
+        CaptionButton? button = null
+    )
     {
         gesture = null;
         if (recipient == 0 || point is not { } position)
             return "fixture-recipient-point-unavailable";
         if (GetAncestor(WindowFromPhysicalPoint(position), 2) != recipient)
             return "fixture-recipient-point-unavailable";
-        gesture = FixtureGesture.ClickOther(position, recipient);
+        gesture = FixtureGesture.ClickOther(position, recipient, button);
         return null;
     }
 
@@ -227,13 +258,13 @@ internal sealed class Target : Form
         )
             return CaptionPoint(window);
         if (action == FixtureAction.Maximize)
-            return ButtonPoint(window, maximize: true);
-        return ClientPoint(this, 120);
+            return ButtonPoint(window, CaptionButton.Maximize);
+        return ClientPoint(120, 100);
     }
 
-    private static Point ClientPoint(Target form, int x)
+    private Point ClientPoint(int x, int y)
     {
-        var client = form.surface.PointToScreen(new System.Drawing.Point(x, 100));
+        var client = surface.PointToScreen(new System.Drawing.Point(x, y));
         return new(client.X, client.Y);
     }
 
@@ -268,10 +299,22 @@ internal sealed class Target : Form
         return null;
     }
 
-    private static Point? ButtonPoint(nint window, bool maximize) =>
-        ReadButtonPoint(window, maximize ? 3 : 2) ?? HitTestButton(window, maximize ? 9 : 8);
+    private static Point? ButtonPoint(nint window, CaptionButton button) =>
+        ReadButtonBounds(window, button) is { } bounds
+            ? VisibleButtonPoint(window, bounds)
+            : HitTestButton(window, ButtonHit(button));
 
-    private static Point? ReadButtonPoint(nint window, int index)
+    internal static bool CaptionButtonMatches(nint window, Point point, CaptionButton button) =>
+        ReadButtonBounds(window, button) is { } bounds
+            ? point.X >= bounds.Left
+                && point.X < bounds.Right
+                && point.Y >= bounds.Top
+                && point.Y < bounds.Bottom
+            : ButtonAt(window, point, ButtonHit(button));
+
+    private static int ButtonHit(CaptionButton button) => button == CaptionButton.Maximize ? 9 : 8;
+
+    private static Rect? ReadButtonBounds(nint window, CaptionButton caption)
     {
         var title = new TitleBarInfo
         {
@@ -280,13 +323,24 @@ internal sealed class Target : Form
             Bounds = new Rect[6],
         };
         ReadTitleBar(window, 0x33f, 0, ref title);
+        int index = (int)caption;
         Rect button = title.Bounds[index];
-        if ((title.State[index] & 0x18001) != 0 || !button.HasArea)
-            return null;
-        return new(
-            button.Left + (button.Right - button.Left) / 2,
-            button.Top + (button.Bottom - button.Top) / 2
-        );
+        return (title.State[index] & 0x18001) == 0 && button.HasArea ? button : null;
+    }
+
+    private static Point? VisibleButtonPoint(nint window, Rect bounds)
+    {
+        int width = bounds.Right - bounds.Left;
+        int y = bounds.Top + (bounds.Bottom - bounds.Top) / 2;
+        int middle = bounds.Left + width / 2;
+        int inset = width / 4;
+        foreach (int x in new[] { middle, middle - inset, middle + inset })
+        {
+            Point point = new(x, y);
+            if (GetAncestor(WindowFromPhysicalPoint(point), 2) == window)
+                return point;
+        }
+        return null;
     }
 
     private static Point? HitTestButton(nint window, int location)
@@ -298,14 +352,15 @@ internal sealed class Target : Form
         for (int dipX = 50; dipX <= 180; dipX += 5)
         {
             Point candidate = new(frame.Right - dipX * scale / 96, frame.Top + dipY * scale / 96);
-            if (
-                SendMessageW(window, 0x84, 0, (candidate.X & 65535) | (candidate.Y << 16))
-                == location
-            )
+            if (ButtonAt(window, candidate, location))
                 return candidate;
         }
         return null;
     }
+
+    private static bool ButtonAt(nint window, Point point, int hit) =>
+        GetAncestor(WindowFromPhysicalPoint(point), 2) == window
+        && SendMessageW(window, 0x84, 0, (point.X & 65535) | (point.Y << 16)) == hit;
 
     internal object Result(nint window, nint alternate) =>
         new

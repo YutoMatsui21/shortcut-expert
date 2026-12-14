@@ -108,6 +108,11 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return "fixture-pointer-position-mismatch";
         if (GetAncestor(WindowFromPhysicalPoint(position), 2) != PointerWindow)
             return "fixture-pointer-recipient-changed";
+        if (
+            gesture.Button is { } button
+            && !Target.CaptionButtonMatches(PointerWindow, position, button)
+        )
+            return "fixture-caption-button-changed";
         return gesture.TaskbarAppId is { } appId
             ? ShellUi.TaskbarProblem(PointerWindow, position, appId)
             : null;
@@ -130,9 +135,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         int key = input.OrderedCode;
         if (DismissingSwitcher != 0 && Math.Abs(key) == 0x1b)
             return BlockDismissal(key);
-        if (key == -0x12 && !CanReleaseAlt())
+        if (key == -0x12 && AltReleaseProblem() is { } problem)
         {
-            Interruption ??= "switch-selection-unconfirmed";
+            Interruption ??= problem;
             return true;
         }
         int before = observed;
@@ -152,11 +157,13 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return false;
     }
 
-    private bool CanReleaseAlt()
+    private string? AltReleaseProblem()
     {
         if (RecoveringAlt)
-            return ShellSwitcher(GetForegroundWindow()) is null;
-        return gesture.SwitchSelection is not { } title || ShellUi.SelectedFixture(title);
+            return ShellSwitcher(GetForegroundWindow()) is null
+                ? null
+                : "switch-recovery-surface-open";
+        return gesture.SwitchSelection is { } title ? ShellUi.SwitchSelectionProblem(title) : null;
     }
 
     private bool Next(int value)

@@ -69,30 +69,33 @@ internal static class ShellUi
     private static PropertyCondition TaskbarId(string id) =>
         new(AutomationElement.AutomationIdProperty, id, PropertyConditionFlags.IgnoreCase);
 
-    internal static bool SelectedFixture(string title) =>
-        Read(
-            () =>
-            {
-                nint window = GetForegroundWindow();
-                if (ShellSwitcher(window) is null or "ForegroundStaging")
-                    return false;
-                var root = AutomationElement.FromHandle(window);
-                var selected = new PropertyCondition(SelectionItemPattern.IsSelectedProperty, true);
-                var items = root.FindAll(TreeScope.Descendants, selected);
-                if (items.Count != 1)
-                    return false;
-                var item = items[0];
-                var name = new PropertyCondition(AutomationElement.NameProperty, title);
-                return !item.Current.IsOffscreen
-                    && (
-                        item.Current.Name == title
-                        || item.FindFirst(TreeScope.Descendants, name) is not null
-                    )
-                    && GetForegroundWindow() == window;
-            },
-            HookReadMs,
-            false
-        );
+    internal static string? SwitchSelectionProblem(string title) =>
+        Read(() => InspectSwitchSelection(title), HookReadMs, "switch-selection-uia-unconfirmed");
+
+    private static string? InspectSwitchSelection(string title)
+    {
+        nint window = GetForegroundWindow();
+        if (ShellSwitcher(window) is null or "ForegroundStaging")
+            return "switch-selection-surface-not-ready";
+        var root = AutomationElement.FromHandle(window);
+        var selected = new PropertyCondition(SelectionItemPattern.IsSelectedProperty, true);
+        var items = root.FindAll(TreeScope.Descendants, selected);
+        if (items.Count != 1)
+            return "switch-selection-not-unique";
+        if (!MatchesSelection(items[0], title))
+            return "switch-selection-not-fixture";
+        return GetForegroundWindow() == window ? null : "switch-selection-surface-changed";
+    }
+
+    private static bool MatchesSelection(AutomationElement item, string title)
+    {
+        var name = new PropertyCondition(AutomationElement.NameProperty, title);
+        return !item.Current.IsOffscreen
+            && (
+                item.Current.Name == title
+                || item.FindFirst(TreeScope.Descendants, name) is not null
+            );
+    }
 
     private static T Read<T>(Func<T> inspect, int timeout, T unavailable)
     {

@@ -58,7 +58,7 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 終了コードは `0` が成功、`1` が失敗・中断、`2` が実行条件不足。`target-focus-timeout` なら前面化条件を確認する。`winapp-failed`、`os-evidence-mismatch`、`detection-mismatch` は順に CLI、Windows の状態、製品側の照合結果を確認する。レポートには生キー、座標、タイトル、入力時刻列を含めない。
 
-背後ウィンドウへのクリックでは、押下直前のフックが順序・位置・対象・前面の不一致を固定の理由で報告する。Alt+Tab が入力前に停止したときは、試験ウィンドウの順序違いと、試験外のウィンドウが前にある場合を区別できる。
+背後ウィンドウの本文は、試験対象に届くクライアント領域内の点を選ぶ。最大化・最小化ボタンは、ボタンの矩形を取得できる場合はその範囲内で点を選び、押下時にも対象ウィンドウとボタンを照合する。Alt+Tab の中断理由は、入力前のウィンドウ順と、Alt 解放時の画面・選択項目・UI Automation の応答を区別する。
 
 ## Windows 通知の実表示
 
