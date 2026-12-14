@@ -5,6 +5,7 @@ param(
 
 # Run in Windows PowerShell 5.1 on the interactive desktop.
 $ErrorActionPreference = 'Stop'
+$probeDirectory = $PSScriptRoot
 $WinApp = (Resolve-Path -LiteralPath $WinApp).Path
 $exe = (Resolve-Path -LiteralPath (Join-Path $PackageDir 'win-unpacked/Shortcut Expert.exe')).Path
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -141,7 +142,9 @@ function Read-CenterGrid([long]$window, [string]$grid) {
 
 function Invoke-CenterWorker([long]$window, [ValidateSet('verify','expand')][string]$action) {
     # Bind the action to the verified UIA object. CLI selectors can resolve again after the tree changes.
-    $worker = Get-Content -LiteralPath scripts/acceptance/windows-notification-group.ps1 -Raw
+    $directory = $probeDirectory
+    if (!$directory) { $directory = 'scripts/acceptance' }
+    $worker = Get-Content -LiteralPath (Join-Path $directory 'windows-notification-group.ps1') -Raw
     $script = "& {`n$worker`n} $window '$nonce' '$action'"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
     $shell = Join-Path $PSHOME 'powershell.exe'
@@ -170,7 +173,8 @@ function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
     if ($after.Count -ne 2) {
         # The group can report Expanded before its notification rows become visible to UIA.
         Start-Sleep -Milliseconds 250
-        $after = @(Read-ExpandedNotices $window $grid)
+        $retry = @(Read-ExpandedNotices $window $grid)
+        if ($retry.Count) { $after = $retry }
     }
     $result.centerGroup = if ($after.Count -eq 2) { 'expanded-visible' } else { 'expanded-visibility-unconfirmed' }
     if ($after.Count) { return $after }
