@@ -169,16 +169,20 @@ function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
         $result.centerGroup = 'expansion-unconfirmed'
         return $visible
     }
-    $after = @(Read-ExpandedNotices $window $grid)
-    if ($after.Count -ne 2) {
-        # The group can report Expanded before its notification rows become visible to UIA.
-        Start-Sleep -Milliseconds 250
-        $retry = @(Read-ExpandedNotices $window $grid)
-        if ($retry.Count) { $after = $retry }
-    }
+    $after = @(Wait-ExpandedNotices $window $grid)
     $result.centerGroup = if ($after.Count -eq 2) { 'expanded-visible' } else { 'expanded-visibility-unconfirmed' }
     if ($after.Count) { return $after }
     return $visible
+}
+
+function Wait-ExpandedNotices([long]$window, [string]$grid) {
+    $after = @(Read-ExpandedNotices $window $grid)
+    if ($after.Count -eq 2) { return $after }
+    # The group can report Expanded before its notification rows become visible to UIA.
+    Start-Sleep -Milliseconds 250
+    $retry = @(Read-ExpandedNotices $window $grid)
+    if ($retry.Count) { return $retry }
+    return $after
 }
 
 function Read-ExpandedNotices([long]$window, [string]$grid) {
