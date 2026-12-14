@@ -20,8 +20,8 @@ internal sealed class Observations : IDisposable
     private FixtureInput? input;
     private nint startingMonitor;
     private bool crossedMonitor;
-    private uint switchedAt,
-        minimizedAt;
+    private uint minimizedAt;
+    private bool switchedBeforeMinimize;
 
     internal Observations()
     {
@@ -37,8 +37,8 @@ internal sealed class Observations : IDisposable
         [
             SetWinEventHook(0x800b, 0x800b, 0, onEvent, process, 0, 0),
             SetWinEventHook(0x8001, 0x8003, 0, onEvent, process, 0, 0),
-            SetWinEventHook(3, 3, 0, onEvent, process, 0, 0),
-            SetWinEventHook(0x16, 0x16, 0, onEvent, process, 0, 0),
+            // Keep foreground and minimize events in one out-of-context notification queue.
+            SetWinEventHook(3, 0x16, 0, onEvent, process, 0, 0),
         ];
     }
 
@@ -51,6 +51,8 @@ internal sealed class Observations : IDisposable
     internal void StopInput() => input?.Stop();
 
     internal bool RecoverRelease() => input?.RecoverRelease() != false;
+
+    internal bool DismissalAdmitted(nint window) => input?.AdmittedDismissal == window;
 
     internal void RecoverSwitcher(nint switcher)
     {
@@ -72,7 +74,8 @@ internal sealed class Observations : IDisposable
         started = Environment.TickCount;
         startingMonitor = gesture.Drag ? MonitorFromWindow(window, 0) : 0;
         crossedMonitor = false;
-        switchedAt = minimizedAt = 0;
+        minimizedAt = 0;
+        switchedBeforeMinimize = false;
         locations = closes = switches = recipientLocations = minimizes = 0;
         input = new(target, gesture);
         return mouse != 0 && keys != 0;
@@ -101,9 +104,7 @@ internal sealed class Observations : IDisposable
             minimizes,
             closes,
             switches,
-            switchedBeforeMinimize = switchedAt != 0
-                && minimizedAt != 0
-                && unchecked((int)(minimizedAt - switchedAt)) >= 0,
+            switchedBeforeMinimize,
         };
 
     private nint ObserveMouse(int code, nint message, nint data)
@@ -166,10 +167,13 @@ internal sealed class Observations : IDisposable
 
     private void ObserveRecipientSwitch(uint time)
     {
-        if (input?.AcceptedPressAt is > 0 and var press && unchecked((int)(time - press)) >= 0)
-            switchedAt = time;
+        if (minimizedAt == 0 && InputPreceded(time))
+            switchedBeforeMinimize = true;
         switches = Math.Min(100, switches + 1);
     }
+
+    private bool InputPreceded(uint time) =>
+        input?.AcceptedPressAt is > 0 and var press && unchecked((int)(time - press)) >= 0;
 
     public void Dispose()
     {

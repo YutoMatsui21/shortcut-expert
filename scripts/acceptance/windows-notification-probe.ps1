@@ -51,6 +51,7 @@ $child = $null
 $centerWindow = 0
 $centerConfirmed = $false
 $centerClosed = $false
+$centerInputSent = $false
 $workCreated = $false
 $profileRemoved = $false
 $anchor = $null
@@ -60,6 +61,7 @@ $previousData = $env:COACH_TEST_DATA_DIR
 $previousId = $env:COACH_E2E_NOTIFICATION_ID
 $previousTelemetry = $env:WINAPP_CLI_TELEMETRY_OPTOUT
 $previousEncoding = [Console]::OutputEncoding
+$stage = 'notification-registration-failed'
 
 function Get-VisibleText($root) {
     foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree,
@@ -111,7 +113,7 @@ function Find-WinAppText($element, [string]$name) {
 }
 
 function Test-CenterTree($element) {
-    if ($element.automationId -match '^(NotificationCenter|ActionCenter)(View|Root|Panel)?$') { return $true }
+    if ($element.automationId -ceq 'NotificationCenterGrid') { return $true }
     foreach ($childElement in $element.children) {
         if (Test-CenterTree $childElement) { return $true }
     }
@@ -123,7 +125,11 @@ function Remove-ProbeProfile {
     $resolved = (Resolve-Path -LiteralPath $work).ProviderPath
     $parent = (Resolve-Path -LiteralPath $workRoot).ProviderPath
     if ($resolved -ine [IO.Path]::Combine($parent, "notice-$nonce")) { return $false }
-    if ((Get-Item -LiteralPath $resolved).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $directory = Get-Item -LiteralPath $resolved
+    while ($directory) {
+        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $directory = $directory.Parent
+    }
     Remove-Item -LiteralPath $resolved -Recurse -Force
     return !(Test-Path -LiteralPath $resolved)
 }
@@ -141,6 +147,7 @@ try {
     $env:WINAPP_CLI_TELEMETRY_OPTOUT = '1'
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     $log = Join-Path $work 'stdout.txt'
+    $stage = 'notification-fixture-observation-failed'
     $child = Start-Process -FilePath $exe -ArgumentList '--os-notification-acceptance','--isolated-notification-probe' `
         -RedirectStandardOutput $log -WindowStyle Hidden -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -168,21 +175,28 @@ try {
             if ($down -cin $text -and $downBody -cin $text) { $result.history += 'W04' }
         }
     } catch { $result.errors += 'history-unavailable' }
+    $stage = 'notification-center-open-failed'
     $anchor = [System.Windows.Forms.Form]::new()
     $anchor.Text = 'Shortcut Expert notification probe'
     $anchor.ShowInTaskbar = $false
     $anchor.Show()
     [System.Windows.Forms.Application]::DoEvents()
     if (![ShortcutExpert.ProbeWindow]::Activate($anchor.Handle)) { throw 'fixture-foreground-unconfirmed' }
+    $centerInputSent = $true
     $null = & $WinApp ui send-keys win+n --via send-input --allow-system-keys -w $anchor.Handle.ToInt64() --json
     if ($LASTEXITCODE -ne 0) { throw 'center-open-input-failed' }
     $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
     $deadline = [DateTime]::UtcNow.AddSeconds(4)
     $candidateCenter = 0
+    $stage = 'notification-center-inspection-failed'
     do {
         $foreground = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
-        $owner = [System.Windows.Automation.AutomationElement]::FromHandle($foreground).Current.ProcessId
-        if ($owner -in $shell) { $candidateCenter = $foreground.ToInt64() }
+        if ($foreground -ne [IntPtr]::Zero) {
+            try {
+                $owner = [System.Windows.Automation.AutomationElement]::FromHandle($foreground).Current.ProcessId
+                if ($owner -in $shell) { $candidateCenter = $foreground.ToInt64() }
+            } catch [System.Windows.Automation.ElementNotAvailableException] { }
+        }
         $surface = Find-ToastSurface | Where-Object { $_.window -eq $candidateCenter } | Select-Object -First 1
         if ($surface) { break }
         Start-Sleep -Milliseconds 200
@@ -200,14 +214,14 @@ try {
         if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
     }
 } catch {
-    $result.errors += 'probe-step-failed'
+    $result.errors += $stage
 } finally {
     try {
         if ($centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $centerWindow) {
             $null = & $WinApp ui send-keys win+n --via send-input --allow-system-keys -w $centerWindow --json
             Start-Sleep -Milliseconds 250
         }
-        $centerClosed = !$centerWindow -or [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $centerWindow
+        $centerClosed = !$centerInputSent -or ($centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $centerWindow)
         if (!$centerClosed) { $result.errors += 'center-close-unconfirmed' }
     } catch { $result.errors += 'center-close-failed' }
     try { if ($anchor) { $anchor.Dispose() } }

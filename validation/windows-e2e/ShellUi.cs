@@ -33,7 +33,21 @@ internal static class ShellUi
         var item = elements[0].Current;
         if (!item.IsEnabled || item.IsOffscreen)
             return false;
-        return item.BoundingRectangle.Contains(position.X, position.Y);
+        if (!item.BoundingRectangle.Contains(position.X, position.Y))
+            return false;
+        return HitsElement(position, elements[0]);
+    }
+
+    private static bool HitsElement(Point position, AutomationElement expected)
+    {
+        var hit = AutomationElement.FromPoint(new System.Windows.Point(position.X, position.Y));
+        for (int depth = 0; hit is not null && depth < 4; depth++)
+        {
+            if (Automation.Compare(hit, expected))
+                return true;
+            hit = TreeWalker.ControlViewWalker.GetParent(hit);
+        }
+        return false;
     }
 
     private static PropertyCondition TaskbarId(string id) =>

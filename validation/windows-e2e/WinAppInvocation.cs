@@ -8,7 +8,7 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
     private Task<uint>? drag;
     private readonly CancellationTokenSource dragCancellation = new();
     private bool? childStopped;
-    private bool escapeSent;
+    private long nextEscape;
 
     internal bool Start(string executable, nint window, FixtureGesture gesture)
     {
@@ -108,17 +108,20 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
         observations.RecoverSwitcher(shell is null ? 0 : foreground);
         if (shell is null)
             return true;
-        if (!escapeSent)
-            escapeSent = SendEscape();
+        long now = Environment.TickCount64;
+        if (now >= nextEscape && !observations.DismissalAdmitted(foreground))
+        {
+            nextEscape = now + 150;
+            SendEscape();
+        }
         return false;
     }
 
-    private static bool SendEscape()
+    private static void SendEscape()
     {
         int sent = E2EWin32.SendKeySequence([0x1b, -0x1b]);
         if (sent == 1)
             E2EWin32.SendKeySequence([-0x1b]);
-        return sent > 0;
     }
 }
 

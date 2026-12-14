@@ -26,6 +26,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal bool DragEndpointReached { get; private set; }
     internal string? Switcher { get; private set; }
     internal nint DismissingSwitcher { get; set; }
+    internal nint AdmittedDismissal { get; private set; }
     internal bool RecoveringAlt { get; set; }
     internal uint AcceptedPressAt { get; private set; }
     internal bool Complete => observed == gesture.Events.Length;
@@ -135,8 +136,12 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool BlockDismissal(int key)
     {
-        nint foreground = GetForegroundWindow();
-        return key > 0 && foreground != DismissingSwitcher;
+        if (key < 0)
+            return false;
+        if (GetForegroundWindow() != DismissingSwitcher)
+            return true;
+        AdmittedDismissal = DismissingSwitcher;
+        return false;
     }
 
     private bool CanReleaseAlt()
