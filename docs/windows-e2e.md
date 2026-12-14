@@ -64,7 +64,7 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 同じビルドを使い、対話デスクトップで以下を単独で実行する。試験ごとの通知 ID と保存先を作成して `--os-notification-acceptance` を起動する。固定の W03／W04 通知タイトルに実行ごとの識別子を付け、要求、Electron の結果、Windows 通知履歴、通知センターの UI Automation、バナーの UI Automation を個別に報告する。通知センターでは Shell の対象ウィンドウを確認したうえで、公式 CLI に `NotificationCenterGrid` の待機と探索を任せる。画面掲載はその範囲にある可視要素のタイトルと本文で判定する。試験後は試験 ID の履歴だけをクリアし、試験 ID の登録を削除する。
 
-通知センターの開閉コマンドは、Windows PowerShell 5.1 で CLI の終了コードを取得できる起動方法を使う。終了コードが成功しても、センターの識別と可視要素の照合が必要となる。
+通知センターの開閉コマンドは、Windows PowerShell 5.1 で CLI の終了コードを取得できる起動方法を使う。終了コードが成功しても、センターの識別と可視要素の照合が必要となる。Windowsが通知を折りたたんでいる場合は、この実行の表示名と一致するグループのUI Automation要素を直接展開し、WinApp CLIで可視要素を読み直す。
 
 ```powershell
 powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source

@@ -119,32 +119,124 @@ function Get-WinAppVisibleText($element) {
     }
 }
 
+function Find-TestNotificationGroup($element) {
+    if ($element.type -ceq 'Group' -and $element.className -ceq 'ListViewHeaderItem' -and
+        $element.isOffscreen -eq $false) {
+        $header = @($element.children | Where-Object {
+            $_.type -ceq 'Text' -and $_.automationId -ceq 'Title' -and $_.name -ceq $marker
+        })
+        if ($header.Count -eq 1) { $element; return }
+    }
+    foreach ($childElement in $element.children) { Find-TestNotificationGroup $childElement }
+}
+
+function Read-CenterGrid([long]$window, [string]$grid) {
+    try {
+        $response = Invoke-ProbeCommand $WinApp "ui inspect $grid -w $window --depth 15 --json"
+        if ($response.ExitCode -ne 0) { return }
+        $tree = $response.Output | ConvertFrom-Json
+        $tree.windows.elements | Where-Object automationId -ceq $grid
+    } catch { }
+}
+
+$expandGroupWorker = {
+    param([long]$Window, [string]$Nonce, [string]$Action)
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $subtree = [System.Windows.Automation.TreeScope]::Descendants
+    $children = [System.Windows.Automation.TreeScope]::Children
+    function Match-Property($property, $value) {
+        [System.Windows.Automation.PropertyCondition]::new($property, $value)
+    }
+    try {
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Window)
+        $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+        $grids = $root.FindAll($subtree, (Match-Property $id 'NotificationCenterGrid'))
+        if ($grids.Count -ne 1 -or $grids[0].Current.IsOffscreen) { exit 2 }
+        if ($Action -eq 'verify') { exit 0 }
+        $class = [System.Windows.Automation.AutomationElement]::ClassNameProperty
+        $name = [System.Windows.Automation.AutomationElement]::NameProperty
+        $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
+        $groupClass = [System.Windows.Automation.AndCondition]::new(
+            (Match-Property $class 'ListViewHeaderItem'),
+            (Match-Property $type ([System.Windows.Automation.ControlType]::Group))
+        )
+        $testTitle = [System.Windows.Automation.AndCondition]::new(
+            (Match-Property $id 'Title'),
+            (Match-Property $name "Shortcut Expert E2E $Nonce"),
+            (Match-Property $type ([System.Windows.Automation.ControlType]::Text))
+        )
+        $matches = @($grids[0].FindAll($subtree, $groupClass) | Where-Object {
+            !$_.Current.IsOffscreen -and $_.FindAll($children, $testTitle).Count -eq 1
+        })
+        if ($matches.Count -ne 1) { exit 2 }
+        $group = $matches[0]
+        $expand = $group.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -eq 'Expanded') { exit 0 }
+        if ($expand.Current.ExpandCollapseState -notin 'Collapsed','PartiallyExpanded' -or
+            $group.FindAll($children, $testTitle).Count -ne 1) { exit 2 }
+        $expand.Expand()
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            if ($expand.Current.ExpandCollapseState -eq 'Expanded') { exit 0 }
+            Start-Sleep -Milliseconds 50
+        } until ($clock.ElapsedMilliseconds -ge 1000)
+        exit 2
+    } catch { exit 2 }
+}
+
+function Invoke-CenterWorker([long]$window, [ValidateSet('verify','expand')][string]$action) {
+    # Bind the action to the verified UIA object. CLI selectors can resolve again after the tree changes.
+    $script = "& {`n$expandGroupWorker`n} $window '$nonce' '$action'"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $shell = Join-Path $PSHOME 'powershell.exe'
+    (Invoke-ProbeCommand $shell "-NoProfile -NonInteractive -STA -EncodedCommand $encoded").ExitCode -eq 0
+}
+
+function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
+    $visible = @(Get-NoticeMatches @(Get-WinAppVisibleText $root))
+    if ($visible.Count -eq 2 -or @(Find-TestNotificationGroup $root).Count -ne 1) { return $visible }
+    if ([ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $window -or
+        !(Invoke-CenterWorker $window expand)) { return $visible }
+    $expanded = @(Read-CenterGrid $window $grid)
+    if ($expanded.Count -ne 1) { return $visible }
+    $confirmed = @(Find-TestNotificationGroup $expanded[0])
+    if ($confirmed.Count -ne 1 -or $confirmed[0].expandState -ne 'Expanded') { return $visible }
+    Get-NoticeMatches @(Get-WinAppVisibleText $confirmed[0])
+}
+
 function Wait-CenterGrid([long]$window, [string]$grid) {
     try {
-        $wait = & $WinApp ui wait-for $grid -w $window --timeout 1000 --json | ConvertFrom-Json
-        return $LASTEXITCODE -eq 0 -and $wait.found -eq $true
+        $response = Invoke-ProbeCommand $WinApp "ui wait-for $grid -w $window --timeout 1000 --json"
+        if ($response.ExitCode -ne 0) { return $false }
+        $wait = $response.Output | ConvertFrom-Json
+        return $wait.found -eq $true
     } catch { return $false }
 }
 
-function Send-CenterChord([long]$window) {
-    $arguments = "ui send-keys win+n --via send-input --allow-system-keys -w $window --json"
+function Invoke-ProbeCommand([string]$executable, [string]$arguments) {
     # Windows PowerShell can lose the process handle returned by Start-Process -PassThru.
-    $start = [Diagnostics.ProcessStartInfo]::new($WinApp, $arguments)
+    $start = [Diagnostics.ProcessStartInfo]::new($executable, $arguments)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $process = [Diagnostics.Process]::Start($start)
     try {
-        $null = $process.StandardOutput.ReadToEndAsync()
+        $output = $process.StandardOutput.ReadToEndAsync()
         $null = $process.StandardError.ReadToEndAsync()
         if (!$process.WaitForExit(5000)) {
             $process.Kill()
-            $process.WaitForExit()
-            return $false
+            [void]$process.WaitForExit(1000)
+            return
         }
-        return $process.ExitCode -eq 0
+        if (!$output.Wait(500)) { return }
+        [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output.Result }
     } finally { $process.Dispose() }
+}
+
+function Send-CenterChord([long]$window) {
+    (Invoke-ProbeCommand $WinApp "ui send-keys win+n --via send-input --allow-system-keys -w $window --json").ExitCode -eq 0
 }
 
 function Remove-ProbeProfile {
@@ -231,14 +323,14 @@ try {
         $grid = 'NotificationCenterGrid'
         $gridReady = Wait-CenterGrid $candidateCenter $grid
         # Identify the center for cleanup even when the display wait failed.
-        $tree = & $WinApp ui inspect $grid -w $candidateCenter --depth 15 --json | ConvertFrom-Json
-        $roots = @($tree.windows.elements | Where-Object automationId -ceq $grid)
-        if ($roots.Count -eq 1) {
-            $centerWindow = $candidateCenter
-            $centerConfirmed = $true
-            if ($gridReady) {
-                $result.centerWinApp += @(Get-NoticeMatches @(Get-WinAppVisibleText $roots[0]))
-            }
+        $roots = @(Read-CenterGrid $candidateCenter $grid)
+        $centerWindow = $candidateCenter
+        $centerConfirmed = $roots.Count -eq 1
+        if (!$centerConfirmed -and [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $candidateCenter) {
+            $centerConfirmed = Invoke-CenterWorker $candidateCenter verify
+        }
+        if ($roots.Count -eq 1 -and $gridReady) {
+            $result.centerWinApp += @(Get-VisibleCenterNotices $roots[0] $candidateCenter $grid)
         }
         if (!$gridReady) { $result.errors += 'center-wait-unconfirmed' }
         if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
