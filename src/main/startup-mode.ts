@@ -66,6 +66,8 @@ function displayMode(
 // Secondary smoke flags only select a runner after a fixture entry was requested.
 export function startupMode(argv: readonly string[]) {
   const { osAcceptance, uiAcceptance, migration, fixture } = fixtureMode(argv);
+  const isolatedNotificationProbe =
+    osAcceptance && argv.includes("--isolated-notification-probe");
   const naturalOperation = naturalInputOperation(argv);
   const activation = activationMode(argv, fixture);
   const isolatedAutomation =
@@ -85,6 +87,7 @@ export function startupMode(argv: readonly string[]) {
       isolatedAutomation ||
       backgroundMode(argv, fixture, activation.activation),
     isolatedAutomation,
+    isolatedNotificationProbe,
     fixture,
     osAcceptance,
     uiAcceptance,
@@ -95,6 +98,7 @@ export function startupMode(argv: readonly string[]) {
     settings: argv.includes("--settings-smoke"),
     uiExit: argv.includes("--ui-acceptance-exit"),
     ...display,
+    showTray: display.showTray && !isolatedNotificationProbe,
   };
 }
 

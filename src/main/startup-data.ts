@@ -1,5 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
-import { join, basename } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+} from "node:fs";
+import { join, basename, dirname, isAbsolute } from "node:path";
 import { app } from "electron";
 import type { StartupMode } from "./startup-mode.ts";
 
@@ -10,6 +16,34 @@ function validateStartupData(mode: StartupMode): void {
   }
   if (mode.naturalOperation !== null)
     requireIsolatedNaturalAcceptanceData(mode.fixture);
+  if (mode.isolatedNotificationProbe) {
+    if (!isolatedNotificationDirectory())
+      throw new Error(
+        "V01 probe requires a new isolated directory and a test notification identity",
+      );
+  }
+}
+
+function isolatedNotificationDirectory(): boolean {
+  const id = notificationProbeId();
+  const path = process.env.COACH_TEST_DATA_DIR;
+  if (!id || !path || !isAbsolute(path) || !emptyValidationDirectory())
+    return false;
+  const resolved = realpathSync(path);
+  const normalPath = app.getPath("userData");
+  const normal = existsSync(normalPath) ? realpathSync(normalPath) : normalPath;
+  if (resolved.toLowerCase() === normal.toLowerCase()) return false;
+  return (
+    basename(resolved) === "data" &&
+    basename(dirname(resolved)) === `notice-${id.slice(-32)}`
+  );
+}
+
+export function notificationProbeId(): string | undefined {
+  const id = process.env.COACH_E2E_NOTIFICATION_ID;
+  return id && /^local\.shortcut-expert-e2e\.[0-9a-f]{32}$/.test(id)
+    ? id
+    : undefined;
 }
 
 function requireIsolatedNaturalAcceptanceData(fixture: boolean): void {

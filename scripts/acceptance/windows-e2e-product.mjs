@@ -99,12 +99,17 @@ const confirmation = {
   equivalence: "not-tested",
 };
 
-const resultWait = { close: 16_100, taskbar: 2900 };
+const resultWait = { close: 16_100, taskbar: 2900, "taskbar-click": 2900 };
 
-async function matchingTaskbarSlot({ winapp, observer, signal }, target) {
-  const cli = await winAppTaskbarSlot(winapp, target, signal);
+async function matchingTaskbarSlot(
+  { winapp, observer, signal },
+  target,
+  pointer,
+) {
+  const cli = await winAppTaskbarSlot(winapp, { ...target, pointer }, signal);
   const native = await observerTaskbarSlot(observer, target, signal);
-  return cli === native ? cli : 0;
+  if (!cli || (pointer ? cli.slot : cli) !== native) return null;
+  return pointer ? cli : { slot: cli };
 }
 
 async function prepareTrial(session, action) {
@@ -113,16 +118,23 @@ async function prepareTrial(session, action) {
   if (!target.taskbar) return { ...target, slot: 1 };
   // Let the product's independent polling observe the newly added taskbar button.
   await delay(1000, undefined, { signal });
-  const slot = await matchingTaskbarSlot(session, target.taskbar);
-  return slot
-    ? { ...target, slot }
+  const button = await matchingTaskbarSlot(
+    session,
+    target.taskbar,
+    action === "taskbar-click",
+  );
+  return button
+    ? { ...target, ...button }
     : { unavailable: "taskbar-slot-unconfirmed" };
 }
 
 async function captureTrial(session, action, progress) {
   const { driver, control, signal } = session;
   progress.stage = "prepare";
-  const { unavailable, taskbar, slot } = await prepareTrial(session, action);
+  const { unavailable, taskbar, slot, x, y } = await prepareTrial(
+    session,
+    action,
+  );
   if (unavailable) return { action, unavailable };
   progress.stage = "arm";
   await control.send(
@@ -141,11 +153,21 @@ async function captureTrial(session, action, progress) {
     "ARMED",
   );
   // The close policy resamples neutral key state on its 50ms timer.
-  await delay(250, undefined, { signal });
+  await delay(taskbar ? 1500 : 250, undefined, { signal });
   progress.stage = "input";
-  if (taskbar && (await matchingTaskbarSlot(session, taskbar)) !== slot)
-    throw new ValidationFailure("taskbar-slot-changed");
-  await driver.expect("injected", taskbar ? `act-${slot}` : "act");
+  if (taskbar) {
+    const next = await matchingTaskbarSlot(
+      session,
+      taskbar,
+      action === "taskbar-click",
+    );
+    if (next?.slot !== slot || next?.x !== x || next?.y !== y)
+      throw new ValidationFailure("taskbar-slot-changed");
+  }
+  await driver.expect(
+    "injected",
+    x !== undefined ? `act-${x},${y}` : taskbar ? `act-${slot}` : "act",
+  );
   // The close policy accepts up to 15s for the result and 1s for event delivery.
   progress.stage = "observe";
   await delay(resultWait[action] ?? 1750, undefined, { signal });
@@ -204,16 +226,18 @@ async function stopProduct({ control, driver, signal }) {
   await driver.expect("app-exit", "quit");
 }
 
-async function executeTrials(session, report, normalBuild, extended) {
+async function executeTrials(session, report, normalBuild) {
   report.inProgress = { stage: "startup" };
   await session.driver.expect("awaiting-activation");
   await session.driver.expect("started", "activate");
   const ready = await session.control.status(15_000);
   requireProductStatus(ready, "IDLE", report.inProgress);
-  const actions = normalBuild
-    ? ["close", "maximize"]
-    : ["close", "maximize", "right", "double"];
-  if (extended)
+  const actions =
+    session.advanced ??
+    (normalBuild
+      ? ["close", "maximize"]
+      : ["close", "maximize", "right", "double"]);
+  if (session.extended)
     actions.push(
       "switch",
       "restore",
@@ -239,19 +263,14 @@ async function executeTrials(session, report, normalBuild, extended) {
 }
 
 export async function runBuild(config, { normalBuild, data, report }) {
-  const { signal, extended } = config;
+  const { signal } = config;
   await mkdir(data);
   signal.throwIfAborted();
   const driver = new DesktopDriver(config, isolatedEnvironment(data));
   const control = productControl(data, driver, signal);
   let failure;
   try {
-    await executeTrials(
-      { ...config, driver, control },
-      report,
-      normalBuild,
-      extended,
-    );
+    await executeTrials({ ...config, driver, control }, report, normalBuild);
   } catch (error) {
     failure = error;
   } finally {
@@ -259,7 +278,13 @@ export async function runBuild(config, { normalBuild, data, report }) {
   }
   if (report.cleanup.reason) throw new ValidationFailure(report.cleanup.reason);
   if (failure) throw failure;
-  return verifyBuild(data, report, normalBuild);
+  const reason = verifyBuild(data, report, normalBuild);
+  return (
+    reason ??
+    (config.advanced && report.unavailable?.length
+      ? "advanced-case-unavailable"
+      : null)
+  );
 }
 
 function verifyBuild(data, report, normalBuild) {

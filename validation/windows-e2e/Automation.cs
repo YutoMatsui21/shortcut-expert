@@ -1,6 +1,7 @@
 using System.Windows.Forms;
 using static E2EWin32;
 using static Program;
+using Point = E2EWin32.Point;
 
 internal sealed class Automation(
     DesktopProcess product,
@@ -24,14 +25,27 @@ internal sealed class Automation(
         ["move-right"] = FixtureAction.MoveRight,
         ["move-unaligned"] = FixtureAction.MoveUnaligned,
         ["taskbar"] = FixtureAction.Taskbar,
+        ["quarter-key"] = FixtureAction.QuarterKey,
+        ["switch-twice"] = FixtureAction.SwitchTwice,
+        ["switch-escape"] = FixtureAction.SwitchEscape,
+        ["background-click"] = FixtureAction.BackgroundClick,
+        ["background-max"] = FixtureAction.BackgroundMax,
+        ["background-min"] = FixtureAction.BackgroundMin,
+        ["taskbar-click"] = FixtureAction.TaskbarClick,
+        ["compound-max"] = FixtureAction.CompoundMax,
+        ["compound-quarter"] = FixtureAction.CompoundQuarter,
+        ["drag-return"] = FixtureAction.DragReturn,
+        ["drag-cancel"] = FixtureAction.DragCancel,
     };
 
     private Target? target,
-        alternate;
+        alternate,
+        third;
     private FixtureAction action;
     private nint window;
     private WinAppInvocation? input;
     private bool inputTerminated = true;
+    private long inputRecoveryDeadline;
     private bool acted,
         success,
         taskbarIdentity;
@@ -70,7 +84,7 @@ internal sealed class Automation(
     {
         if (input is not null)
             inputTerminated = input.Stop();
-        bool released = inputTerminated && Released(observations);
+        bool released = Released(observations) && inputTerminated;
         if (!released)
             Write("input-release-unconfirmed");
         bool restore = released && observations.Interruption is null;
@@ -78,6 +92,7 @@ internal sealed class Automation(
             desktop.Restore();
         target?.Dispose();
         alternate?.Dispose();
+        third?.Dispose();
         Write(
             "cleanup",
             new { foregroundRestored = desktop.IsForeground, winAppTerminated = inputTerminated }
@@ -91,7 +106,7 @@ internal sealed class Automation(
     {
         using var context = new ApplicationContext();
         using var timer = new System.Windows.Forms.Timer { Interval = 25 };
-        deadline = Environment.TickCount64 + 90_000;
+        deadline = Environment.TickCount64 + 125_000;
         timer.Tick += (_, _) => Poll(observations, context);
         timer.Start();
         Write("started");
@@ -130,14 +145,19 @@ internal sealed class Automation(
             input!.Cancel(stop);
         if (input!.Poll() is not { } result)
             return;
+        if (inputRecoveryDeadline == 0)
+            inputRecoveryDeadline = Environment.TickCount64 + 2000;
         inputTerminated = input.Stop();
-        input = null;
         if (!inputTerminated)
         {
+            if (Environment.TickCount64 < inputRecoveryDeadline)
+                return;
             Write("winapp-shutdown-unconfirmed");
             context.ExitThread();
             return;
         }
+        input = null;
+        inputRecoveryDeadline = 0;
         Write(result.State, result.ExitCode);
         if (result.State != "injected")
             context.ExitThread();
@@ -178,7 +198,7 @@ internal sealed class Automation(
         {
             Write(
                 "measured",
-                new { os = target!.Result(window, AlternateHandle), events = observations.Report() }
+                new { os = target!.Result(window, ResultHandle), events = observations.Report() }
             );
             observations.StopMonitoring();
             return;
@@ -194,13 +214,30 @@ internal sealed class Automation(
             return;
         }
         if (ReadSlot(command) is { } slot)
-            StartInput(observations, slot);
+            StartInput(observations, slot, null);
+        else if (action == FixtureAction.TaskbarClick && ReadTaskbarPoint(command) is { } point)
+            StartInput(observations, 0, point);
         else
             Write("invalid-command");
     }
 
+    private static Point? ReadTaskbarPoint(string command)
+    {
+        if (!command.StartsWith("act-", StringComparison.Ordinal))
+            return null;
+        var coordinate = command[4..].Split(',');
+        return
+            coordinate.Length == 2
+            && int.TryParse(coordinate[0], out int x)
+            && int.TryParse(coordinate[1], out int y)
+            ? new(x, y)
+            : null;
+    }
+
     private int? ReadSlot(string command)
     {
+        if (action == FixtureAction.TaskbarClick)
+            return null;
         if (action != FixtureAction.Taskbar)
             return command == "act" ? 0 : null;
         if (!command.StartsWith("act-", StringComparison.Ordinal))
@@ -211,6 +248,7 @@ internal sealed class Automation(
     }
 
     private nint AlternateHandle => alternate?.Handle ?? 0;
+    private nint ResultHandle => third?.Handle ?? AlternateHandle;
 
     private void CreateTarget(FixtureAction requested)
     {
@@ -223,9 +261,26 @@ internal sealed class Automation(
         // Keep the supported fixture in the foreground until its replacement is ready.
         target?.Dispose();
         alternate?.Dispose();
+        third?.Dispose();
         alternate = null;
-        if (requested is FixtureAction.Switch or FixtureAction.Taskbar)
-            CreateAlternate();
+        third = null;
+        if (requested == FixtureAction.SwitchTwice)
+        {
+            third = CreateAlternate();
+            third.Text = "Shortcut Expert E2E " + appId;
+        }
+        if (
+            requested
+                is FixtureAction.Switch
+                    or FixtureAction.SwitchTwice
+                    or FixtureAction.SwitchEscape
+                    or FixtureAction.Taskbar
+                    or FixtureAction.TaskbarClick
+            || IsBackground(requested)
+        )
+            alternate = CreateAlternate();
+        if (IsBackground(requested))
+            fixture.PositionForBackgroundClick(alternate!);
         target = fixture;
         window = ShowFixture(fixture);
         action = requested;
@@ -236,7 +291,7 @@ internal sealed class Automation(
     private bool TryPrepareFixture(Target fixture, FixtureAction requested, out nint bar)
     {
         bar = 0;
-        if (requested == FixtureAction.Taskbar)
+        if (requested is FixtureAction.Taskbar or FixtureAction.TaskbarClick)
         {
             bar = taskbarIdentity ? FindWindowW("Shell_TrayWnd", null) : 0;
             if (!HorizontalTaskbar(bar))
@@ -253,11 +308,18 @@ internal sealed class Automation(
         return true;
     }
 
-    private void CreateAlternate()
+    private static bool IsBackground(FixtureAction requested) =>
+        requested
+            is FixtureAction.BackgroundClick
+                or FixtureAction.BackgroundMax
+                or FixtureAction.BackgroundMin;
+
+    private static Target CreateAlternate()
     {
-        alternate = new Target(FixtureAction.Close);
-        ShowFixture(alternate);
-        alternate.Prepare();
+        var form = new Target(FixtureAction.Close);
+        ShowFixture(form);
+        form.Prepare();
+        return form;
     }
 
     private static nint ShowFixture(Target form)
@@ -271,7 +333,7 @@ internal sealed class Automation(
         return handle;
     }
 
-    private void StartInput(Observations observations, int slot)
+    private void StartInput(Observations observations, int slot, Point? point)
     {
         acted = true;
         if (!SwitchPrepared())
@@ -279,13 +341,17 @@ internal sealed class Automation(
             Write("switch-fixture-order-unconfirmed");
             return;
         }
-        string? issue = target!.Plan(slot, out var gesture);
+        string? issue = target!.Plan(slot, alternate, point, out var gesture);
         if (issue is not null)
         {
             Write(issue);
             return;
         }
-        if (!observations.Begin(window, AlternateHandle, gesture!))
+        if (action == FixtureAction.TaskbarClick)
+            gesture!.TaskbarAppId = appId;
+        if (action == FixtureAction.SwitchTwice)
+            gesture!.SwitchSelection = third!.Text;
+        if (!observations.Begin(window, ResultHandle, gesture!))
         {
             Write("input-hooks-unavailable");
             return;
@@ -299,7 +365,19 @@ internal sealed class Automation(
     }
 
     private bool SwitchPrepared() =>
-        action != FixtureAction.Switch || ForegroundSnapshot.SwitchPair(window, AlternateHandle);
+        action switch
+        {
+            FixtureAction.Switch or FixtureAction.SwitchEscape => ForegroundSnapshot.SwitchOrder(
+                window,
+                AlternateHandle
+            ),
+            FixtureAction.SwitchTwice => ForegroundSnapshot.SwitchOrder(
+                window,
+                AlternateHandle,
+                ResultHandle
+            ),
+            _ => true,
+        };
 
     private static bool HorizontalTaskbar(nint bar)
     {

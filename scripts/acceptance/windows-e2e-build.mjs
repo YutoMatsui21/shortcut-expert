@@ -93,7 +93,7 @@ export async function winAppVersion(executable, signal) {
 
 export async function winAppTaskbarSlot(
   executable,
-  { taskbar, appId },
+  { taskbar, appId, pointer },
   signal,
 ) {
   try {
@@ -109,7 +109,7 @@ export async function winAppTaskbarSlot(
     );
     const { windows } = JSON.parse(stdout);
     const window = windows.find(({ hwnd }) => Number(hwnd) === taskbar);
-    return fixtureTaskbarSlot(window?.elements, appId);
+    return fixtureTaskbarSlot(window?.elements, appId, pointer);
   } catch {
     signal.throwIfAborted();
     return 0;

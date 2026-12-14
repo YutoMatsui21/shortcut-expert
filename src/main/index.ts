@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { app, dialog, Notification, type BrowserWindow } from "electron";
 import { runCoach, showCoach } from "./coach-app.ts";
-import { configureStartupData } from "./startup-data.ts";
+import { configureStartupData, notificationProbeId } from "./startup-data.ts";
 import { startupMode } from "./startup-mode.ts";
 
 const mode = startupMode(process.argv);
@@ -29,7 +29,11 @@ else {
     .whenReady()
     .then(() => {
       if (mode.systemNotifications) {
-        app.setAppUserModelId("local.window-shortcut-coach");
+        app.setAppUserModelId(
+          mode.isolatedNotificationProbe
+            ? notificationProbeId()!
+            : "local.window-shortcut-coach",
+        );
         Notification.handleActivation(() => {
           if (mode.osAcceptance) console.log("V01_ACTIVATION global");
           showCoach();

@@ -13,14 +13,19 @@ internal enum MouseMessage
 internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 {
     private int observed;
+    private int buttons,
+        keys;
     private int stoppingIndex;
     private bool injecting = true;
     private bool stopping;
     private bool leftPressed,
         physicalButton;
     private bool mouse => gesture.Start is not null;
-    internal int MouseCount => mouse ? observed : 0;
-    internal int KeyCount => mouse ? 0 : observed;
+    internal int MouseCount => buttons;
+    internal int KeyCount => keys;
+    internal bool DragEndpointReached { get; private set; }
+    internal string? Switcher { get; private set; }
+    internal bool RecoveringSwitcher { get; set; }
     internal bool Complete => observed == gesture.Events.Length;
     internal string? Interruption { get; private set; }
 
@@ -49,7 +54,10 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             leftPressed = false;
         bool release = message is MouseMessage.LeftUp or MouseMessage.RightUp;
         bool capture = MatchesButton(message, position, release);
+        int before = observed;
         bool blocked = Observe(new(capture, release));
+        if (observed > before)
+            buttons++;
         if (blocked)
             return true;
         if (capture && message == MouseMessage.LeftDown)
@@ -64,7 +72,11 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     {
         // SetCursorPos can generate an unflagged move to the requested start point.
         if (injecting && ExpectedMotion(motion))
+        {
+            if (leftPressed && gesture.Destination is { } end && Near(motion.Point, end))
+                DragEndpointReached = true;
             return false;
+        }
         Interruption ??= "unexpected-pointer-motion";
         return false;
     }
@@ -80,12 +92,16 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     }
 
     private bool PointerHitsFixture(Point position) =>
-        AtStart(position) && GetAncestor(WindowFromPhysicalPoint(position), 2) == target;
+        AtStart(position)
+        && GetAncestor(WindowFromPhysicalPoint(position), 2) == PointerWindow
+        && (gesture.TaskbarAppId is not { } appId || ShellUi.TaskbarButton(position, appId));
 
-    private bool AtStart(Point position) =>
-        gesture.Start is { } start
-        && Math.Abs(start.X - position.X) <= 1
-        && Math.Abs(start.Y - position.Y) <= 1;
+    private nint PointerWindow => gesture.PointerWindow == 0 ? target : gesture.PointerWindow;
+
+    private bool AtStart(Point position) => gesture.Start is { } start && Near(start, position);
+
+    private static bool Near(Point start, Point position) =>
+        Math.Abs(start.X - position.X) <= 1 && Math.Abs(start.Y - position.Y) <= 1;
 
     internal bool BlockKey(KeyData input)
     {
@@ -94,7 +110,27 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             Interruption ??= "unexpected-key-input";
             return false;
         }
-        return Observe(new(!mouse && Next(input.OrderedCode), input.Released));
+        if (
+            RecoveringSwitcher
+            && Math.Abs(input.OrderedCode) == 0x1b
+            && E2EWin32.ShellSwitcher(GetForegroundWindow()) is not null
+        )
+            return false;
+        if (
+            !RecoveringSwitcher
+            && input.OrderedCode == -0x12
+            && gesture.SwitchSelection is { } title
+            && !ShellUi.SelectedFixture(title)
+        )
+        {
+            Interruption ??= "switch-selection-unconfirmed";
+            return true;
+        }
+        int before = observed;
+        bool blocked = Observe(new(Next(input.OrderedCode), input.Released));
+        if (observed > before)
+            keys++;
+        return blocked;
     }
 
     private bool Next(int value)
@@ -142,7 +178,18 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return input.KeyCount == 0 && input.Interruption is null;
     }
 
-    private bool CanPress() => !stopping && Interruption is null && GetForegroundWindow() == target;
+    private bool CanPress() => !stopping && Interruption is null && SafeForeground();
+
+    private bool SafeForeground()
+    {
+        nint window = GetForegroundWindow();
+        if (window == target)
+            return true;
+        if (!gesture.Switcher)
+            return false;
+        Switcher = E2EWin32.ShellSwitcher(window);
+        return Switcher is not null;
+    }
 
     internal bool RecoverRelease()
     {

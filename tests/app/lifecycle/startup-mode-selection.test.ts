@@ -19,6 +19,16 @@ void test("isolated automation suppresses desktop UI only in final validation", 
   );
 });
 
+void test("the isolated notification probe requires the real V01 runner", () => {
+  const flag = "--isolated-notification-probe";
+  assert.equal(startupMode([flag]).isolatedNotificationProbe, false);
+  assert.equal(startupMode([flag, "--coach-smoke"]).systemNotifications, false);
+  const probe = startupMode([flag, "--os-notification-acceptance"]);
+  assert.equal(probe.isolatedNotificationProbe, true);
+  assert.equal(probe.systemNotifications, true);
+  assert.equal(probe.showTray, false);
+});
+
 test("sign-in startup is an explicit background route; fixture and manual entries remain separate", () => {
   assert.equal(startupMode([]).background, false);
   assert.equal(startupMode(["--login-startup"]).background, true);

@@ -1,6 +1,6 @@
 import type { LearningState } from "../shared/coach.ts";
 import { isLearningState } from "../shared/learning.ts";
-import { finalInputCases } from "./final-input-cases.ts";
+import { automationInputCases, finalInputCases } from "./final-input-cases.ts";
 
 export type Plan = {
   caseId: string;
@@ -20,16 +20,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object";
 }
 
-function readCase(plan: Record<string, unknown>) {
-  const definition = finalInputCases.find((item) => item.id === plan.caseId);
+function readCase(plan: Record<string, unknown>, automation: boolean) {
+  const matches = (item: { id: string }) => item.id === plan.caseId;
+  const definition =
+    finalInputCases.find(matches) ??
+    (automation ? automationInputCases.find(matches) : undefined);
   if (!definition || !hasPlanFields(plan)) throw new Error("invalid-plan");
   return definition;
 }
 
-export function readFinalPlan(value: unknown) {
+export function readFinalPlan(value: unknown, automation = false) {
   if (!isRecord(value)) throw new Error("invalid-plan");
   const p = value;
-  const definition = readCase(p);
+  const definition = readCase(p, automation);
   const { state, secondaryState } = learningStates(p);
   const { paused, stopped } = observationSettings(p);
   if (!validSlot(p.slot)) throw new Error("invalid-plan");

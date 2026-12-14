@@ -46,6 +46,62 @@ void test("taskbar input requires a unique visible fixture slot in a fully order
     0,
   );
   assert.equal(fixtureTaskbarSlot([first], "fixture"), 0);
+  assert.equal(fixtureTaskbarSlot([fixture], "fixture", true), 0);
+  assert.deepEqual(
+    fixtureTaskbarSlot(
+      [first, { ...fixture, y: 100, height: 20 }],
+      "fixture",
+      true,
+    ),
+    { slot: 2, x: 65, y: 110 },
+  );
+});
+
+void test("compound and canceled trials require their own Windows and product evidence", () => {
+  const compound = {
+    ...maximize,
+    events: { ...maximize.events, recipientLocations: 1 },
+  };
+  const result = {
+    ...detected,
+    caseId: "I152-WinForms-normal-maximize",
+    classified: { W01: 1, W03: 1 },
+  };
+  assert.equal(compareTrial("background-max", compound, result, false), null);
+  assert.equal(
+    compareTrial(
+      "background-max",
+      compound,
+      { ...result, classified: { W03: 1 } },
+      false,
+    ),
+    "detection-mismatch",
+  );
+  assert.equal(
+    persistedCountsMatch(
+      [
+        { operation: "W01", mouse: 1, key: 0 },
+        { operation: "W03", mouse: 1, key: 0 },
+      ],
+      false,
+      ["background-max"],
+    ),
+    true,
+  );
+  const canceled = { ...excluded, caseId: "N02-return" };
+  assert.equal(
+    compareTrial("drag-return", maximize, canceled, false),
+    "os-evidence-mismatch",
+  );
+  const moved = {
+    ...maximize,
+    events: {
+      ...maximize.events,
+      dragEndpointReached: true,
+      crossedMonitor: true,
+    },
+  };
+  assert.equal(compareTrial("drag-return", moved, canceled, false), null);
 });
 
 const maximize = {

@@ -14,6 +14,17 @@ internal enum FixtureAction
     MoveRight,
     MoveUnaligned,
     Taskbar,
+    QuarterKey,
+    SwitchTwice,
+    SwitchEscape,
+    BackgroundClick,
+    BackgroundMax,
+    BackgroundMin,
+    TaskbarClick,
+    CompoundMax,
+    CompoundQuarter,
+    DragReturn,
+    DragCancel,
 }
 
 internal sealed class FixtureGesture(
@@ -27,6 +38,13 @@ internal sealed class FixtureGesture(
     internal int[] Events { get; } = events;
     internal Point? Start { get; } = start;
     internal bool Drag { get; } = drag;
+    internal int[]? KeyBatches { get; init; }
+    internal nint PointerWindow { get; init; }
+    internal bool Switcher { get; init; }
+    internal string? TaskbarAppId { get; set; }
+    internal string? SwitchSelection { get; set; }
+    internal Point? Destination { get; init; }
+    internal FixtureAction? MultiStageDrag { get; init; }
     private static readonly Dictionary<FixtureAction, (string Chord, int[] Keys)> shortcuts = new()
     {
         [FixtureAction.Close] = ("alt+f4", [0x12, 0x73]),
@@ -40,10 +58,35 @@ internal sealed class FixtureGesture(
 
     internal static FixtureGesture? Keyboard(FixtureAction action, int slot)
     {
+        if (HeldKeys(action) is { } held)
+            return held;
         if (action == FixtureAction.Taskbar)
             return Shortcut($"win+{slot % 10}", [0x5b, 0x30 + slot % 10]);
         return shortcuts.TryGetValue(action, out var keys) ? Shortcut(keys.Chord, keys.Keys) : null;
     }
+
+    private static FixtureGesture? HeldKeys(FixtureAction action) =>
+        action switch
+        {
+            FixtureAction.QuarterKey => new("", [0x5B, 0x25, -0x25, 0x26, -0x26, -0x5B])
+            {
+                KeyBatches = [3, 2, 1],
+            },
+            FixtureAction.SwitchTwice => new("", [0x12, 9, -9, 9, -9, -0x12])
+            {
+                KeyBatches = [3, 2, 1],
+                Switcher = true,
+            },
+            FixtureAction.SwitchEscape => new("", [0x12, 9, -9, 0x1B, -0x1B, -0x12])
+            {
+                KeyBatches = [3, 2, 1],
+                Switcher = true,
+            },
+            _ => null,
+        };
+
+    internal static FixtureGesture ClickOther(Point point, nint recipient) =>
+        new($"click --at {point.X},{point.Y}", [0x201, 0x202], point) { PointerWindow = recipient };
 
     private static FixtureGesture Shortcut(string chord, int[] keys) =>
         new(
@@ -68,5 +111,20 @@ internal sealed class FixtureGesture(
             [0x201, 0x202],
             start,
             true
-        );
+        )
+        {
+            Destination = end,
+        };
+
+    internal static FixtureGesture DragSequence(FixtureAction action, Point start, Point end) =>
+        new(
+            "",
+            action == FixtureAction.DragCancel ? [0x201, 0x1b, -0x1b, 0x202] : [0x201, 0x202],
+            start,
+            true
+        )
+        {
+            Destination = end,
+            MultiStageDrag = action,
+        };
 }

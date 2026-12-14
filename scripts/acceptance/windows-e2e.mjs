@@ -10,6 +10,7 @@ import {
 } from "./windows-e2e-build.mjs";
 import { ValidationFailure } from "./windows-e2e-driver.mjs";
 import { runBuild } from "./windows-e2e-product.mjs";
+import { advancedCases } from "./windows-e2e-result.mjs";
 
 const interruption = new AbortController();
 const { signal } = interruption;
@@ -20,17 +21,29 @@ function options([mode, option, path, cliOption, cliPath, ...rest]) {
   if (option === undefined && ["--check", "--compile-only"].includes(mode))
     return { mode };
   if (mode === "--run-consented" && option === "--package-dir") {
+    const [selection] = rest;
+    const selected = selection?.startsWith("--case=")
+      ? selection.slice(7).split(",")
+      : undefined;
+    const advanced =
+      selection === "--advanced"
+        ? Object.keys(advancedCases)
+        : selected?.every((action) => Object.hasOwn(advancedCases, action))
+          ? selected
+          : null;
     if (
       path &&
       cliOption === "--winapp" &&
       cliPath &&
-      (rest.length === 0 || (rest.length === 1 && rest[0] === "--extended"))
+      (rest.length === 0 ||
+        (rest.length === 1 && (selection === "--extended" || advanced)))
     )
       return {
         mode,
         packageDir: resolve(path, "win-unpacked"),
         winapp: resolve(cliPath),
-        extended: rest.length === 1,
+        extended: selection === "--extended",
+        advanced,
       };
   }
   throw new ValidationFailure(
@@ -41,7 +54,7 @@ function options([mode, option, path, cliOption, cliPath, ...rest]) {
 
 async function runPackage(
   driverPath,
-  { packageDir, winapp, extended },
+  { packageDir, winapp, extended, advanced },
   work,
   report,
 ) {
@@ -57,6 +70,7 @@ async function runPackage(
     observer: join(helper, "WindowObserver.exe"),
     signal,
     extended,
+    advanced,
   };
   report.test = { trials: [] };
   const testReason = await runBuild(desktop, {

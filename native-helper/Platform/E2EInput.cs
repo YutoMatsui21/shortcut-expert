@@ -127,8 +127,29 @@ internal static class E2EInput
         // The validated gesture may release after the fixture loses foreground.
         if (input.Release)
             return pressed.Remove(input.Token);
-        GetWindowThreadProcessId(GetForegroundWindow(), out uint foreground);
-        return foreground == fixtureProcess && (input.Token == 0 || pressed.Add(input.Token));
+        nint window = GetForegroundWindow();
+        GetWindowThreadProcessId(window, out uint foreground);
+        bool expected =
+            foreground == fixtureProcess || IsSwitcherContinuation(input.Token, window, foreground);
+        return expected && (input.Token == 0 || pressed.Add(input.Token));
+    }
+
+    private static bool IsSwitcherContinuation(uint token, nint window, uint process)
+    {
+        const uint LeftAlt = 256 + 0xA4;
+        const uint Tab = 256 + 9;
+        const uint Escape = 256 + 0x1B;
+        if (token is not (Tab or Escape) || !pressed.Contains(LeftAlt) || process == 0)
+            return false;
+        GetWindowThreadProcessId(GetShellWindow(), out uint shell);
+        if (shell != process)
+            return false;
+        var name = new StringBuilder(80);
+        GetClassNameW(window, name, name.Capacity);
+        return name.ToString()
+            is "MultitaskingViewFrame"
+                or "XamlExplorerHostIslandWindow"
+                or "ForegroundStaging";
     }
 
     private static int SelfTest() =>

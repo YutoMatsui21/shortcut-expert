@@ -45,4 +45,6 @@ API根拠：[Electron Notification](https://github.com/electron/electron/blob/v4
 
 **本人の明示的な同意後**、通常版をトレイから終了し、専用Windows user／VMでNSIS導入版を`--os-notification-acceptance`付きで起動する。隔離SQLite・人工候補から**本物のWindows通知API**に要求し、実入力hookは使わない。`V01_DELIVERY`等のログは要求・API結果・fixture保存の証拠であり、画面上の表示成功は別途目視確認する。
 
+同じ V01 の発行経路は、通常デスクトップ上で試験専用の通知 ID と隔離 SQLite を使っても実行できる。[自動表示プローブ](../windows-e2e.md#windows-通知の実表示)は、Windows の履歴、通知センター、バナーを個別に確認する。
+
 実機では、clean installでの通知表示・AUMID／CLSID／LocalServer32、稼働中／停止中の履歴click、60秒後・長時間後のclick、完全終了後のcold起動、更新・アンインストール・再導入後の互換を確認する。**これらは自動fixtureだけでは合格しない**。手順とログの範囲は[開発ガイド](../development.md)・[製品受入条件](../ui-requirements.md#release-acceptance)を参照。

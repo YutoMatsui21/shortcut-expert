@@ -13,9 +13,13 @@ internal sealed class Observations : IDisposable
         alternate;
     private int started,
         locations,
+        recipientLocations,
+        minimizes,
         closes,
         switches;
     private FixtureInput? input;
+    private nint startingMonitor;
+    private bool crossedMonitor;
 
     internal Observations()
     {
@@ -32,6 +36,7 @@ internal sealed class Observations : IDisposable
             SetWinEventHook(0x800b, 0x800b, 0, onEvent, process, 0, 0),
             SetWinEventHook(0x8001, 0x8003, 0, onEvent, process, 0, 0),
             SetWinEventHook(3, 3, 0, onEvent, process, 0, 0),
+            SetWinEventHook(0x16, 0x16, 0, onEvent, process, 0, 0),
         ];
     }
 
@@ -45,6 +50,12 @@ internal sealed class Observations : IDisposable
 
     internal bool RecoverRelease() => input?.RecoverRelease() != false;
 
+    internal void RecoverSwitcher()
+    {
+        if (input is not null)
+            input.RecoveringSwitcher = true;
+    }
+
     internal bool Begin(nint target, nint switchTarget, FixtureGesture gesture)
     {
         // Install after the product arms, so the verifier sees the chain before the product.
@@ -55,7 +66,9 @@ internal sealed class Observations : IDisposable
         window = target;
         alternate = switchTarget;
         started = Environment.TickCount;
-        locations = closes = switches = 0;
+        startingMonitor = gesture.Drag ? MonitorFromWindow(window, 0) : 0;
+        crossedMonitor = false;
+        locations = closes = switches = recipientLocations = minimizes = 0;
         input = new(target, gesture);
         return mouse != 0 && keys != 0;
     }
@@ -75,7 +88,12 @@ internal sealed class Observations : IDisposable
         {
             mouseCount = input?.MouseCount ?? 0,
             keyCount = input?.KeyCount ?? 0,
+            dragEndpointReached = input?.DragEndpointReached == true,
+            crossedMonitor,
+            switcher = input?.Switcher,
             locations,
+            recipientLocations,
+            minimizes,
             closes,
             switches,
         };
@@ -104,10 +122,23 @@ internal sealed class Observations : IDisposable
             return;
         if (kind == 3 && hwnd == alternate)
             switches = Math.Min(100, switches + 1);
+        if (hwnd == alternate && kind == 0x800b)
+            recipientLocations = Math.Min(100, recipientLocations + 1);
+        if (hwnd == alternate && kind == 0x16)
+            minimizes = Math.Min(100, minimizes + 1);
         if (hwnd != window)
             return;
         if (kind == 0x800b)
+        {
             locations = Math.Min(100, locations + 1);
+            if (
+                startingMonitor != 0
+                && MonitorFromWindow(window, 0) is var monitor
+                && monitor != 0
+                && monitor != startingMonitor
+            )
+                crossedMonitor = true;
+        }
         if (kind is 0x8001 or 0x8003)
             closes = Math.Min(100, closes + 1);
     }

@@ -26,15 +26,31 @@ internal readonly record struct ForegroundSnapshot(nint Window, uint Process, Po
             SetCursorPos(cursor.X, cursor.Y);
     }
 
-    internal static bool SwitchPair(nint source, nint expected)
+    internal static bool SwitchOrder(nint source, params nint[] expected)
     {
         if (GetForegroundWindow() != source)
             return false;
+        int index = 0;
         for (nint next = GetWindow(source, 2); next != 0; next = GetWindow(next, 2))
         {
-            if (IsWindowVisible(next))
-                return next == expected;
+            if (!AppearsInSwitcher(next))
+                continue;
+            if (next != expected[index++])
+                return false;
+            if (index == expected.Length)
+                return true;
         }
         return false;
+    }
+
+    private static bool AppearsInSwitcher(nint window)
+    {
+        const long toolWindow = 0x80;
+        const long appWindow = 0x40000;
+        long style = GetWindowLongPtrW(window, -20);
+        return IsWindowVisible(window)
+            && (style & toolWindow) == 0
+            && !Cloaked(window)
+            && (GetWindow(window, 4) == 0 || (style & appWindow) != 0);
     }
 }

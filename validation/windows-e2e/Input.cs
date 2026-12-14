@@ -166,6 +166,9 @@ internal static partial class E2EWin32
     internal static extern bool GetWindowRect(nint window, out Rect rect);
 
     [DllImport("user32.dll")]
+    internal static extern nint MonitorFromWindow(nint window, uint flags);
+
+    [DllImport("user32.dll")]
     internal static extern uint GetDpiForWindow(nint window);
 
     [DllImport("user32.dll")]
@@ -191,6 +194,12 @@ internal static partial class E2EWin32
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     private struct MouseReleaseInput
     {
+        [FieldOffset(8)]
+        internal int X;
+
+        [FieldOffset(12)]
+        internal int Y;
+
         [FieldOffset(20)]
         internal uint Flags;
     }
@@ -202,5 +211,94 @@ internal static partial class E2EWin32
     {
         var input = new MouseReleaseInput { Flags = 4 };
         return SendInput(1, ref input, Marshal.SizeOf<MouseReleaseInput>()) == 1;
+    }
+
+    internal static bool SendPointer(Point? point, uint flags)
+    {
+        var packet = new MouseReleaseInput { Flags = flags };
+        if (point is { } target)
+        {
+            var area = System.Windows.Forms.SystemInformation.VirtualScreen;
+            if (!area.Contains(target.X, target.Y))
+                return false;
+            packet.X = AbsoluteCoordinate(target.X - area.Left, area.Width);
+            packet.Y = AbsoluteCoordinate(target.Y - area.Top, area.Height);
+            packet.Flags |= 0xc001; // MOVE | VIRTUALDESK | ABSOLUTE
+        }
+        return SendInput(1, ref packet, Marshal.SizeOf<MouseReleaseInput>()) == 1;
+    }
+
+    private static int AbsoluteCoordinate(int value, int length) =>
+        (int)((value * 65536L + length / 2L) / length);
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct KeyboardInput
+    {
+        [FieldOffset(0)]
+        internal uint Type;
+
+        [FieldOffset(8)]
+        internal ushort Key;
+
+        [FieldOffset(12)]
+        internal uint Flags;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendInput")]
+    private static extern uint SendKeys(uint count, KeyboardInput[] input, int size);
+
+    internal static int SendKeySequence(IEnumerable<int> sequence)
+    {
+        var inputs = sequence
+            .Select(key => new KeyboardInput
+            {
+                Type = 1,
+                Key = (ushort)Math.Abs(key),
+                Flags = KeyFlags(key),
+            })
+            .ToArray();
+        return (int)SendKeys((uint)inputs.Length, inputs, Marshal.SizeOf<KeyboardInput>());
+    }
+
+    private static uint KeyFlags(int key) =>
+        (key < 0 ? 2u : 0u) | (Math.Abs(key) is 0x5B or >= 0x25 and <= 0x28 ? 1u : 0u);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetShellWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetClassNameW(
+        nint window,
+        System.Text.StringBuilder name,
+        int capacity
+    );
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(
+        nint window,
+        uint attribute,
+        out uint value,
+        uint bytes
+    );
+
+    internal static bool Cloaked(nint window) =>
+        DwmGetWindowAttribute(window, 14, out uint value, 4) == 0 && value != 0;
+
+    internal static string? ShellSwitcher(nint window)
+    {
+        GetWindowThreadProcessId(window, out uint owner);
+        GetWindowThreadProcessId(GetShellWindow(), out uint shell);
+        if (owner == 0 || owner != shell)
+            return null;
+        var name = new System.Text.StringBuilder(80);
+        GetClassNameW(window, name, name.Capacity);
+        string value = name.ToString();
+        return
+            value
+                is "MultitaskingViewFrame"
+                    or "XamlExplorerHostIslandWindow"
+                    or "ForegroundStaging"
+            ? value
+            : null;
     }
 }

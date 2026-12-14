@@ -20,7 +20,7 @@ internal sealed class DriverCommands
     {
         try
         {
-            while (Console.ReadLine() is { } line && line.Length <= 16)
+            while (Console.ReadLine() is { } line && line.Length <= 32)
                 if (!commands.TryAdd(line))
                     break;
         }
