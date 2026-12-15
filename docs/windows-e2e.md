@@ -18,15 +18,21 @@ Win＋数字でWindows上の切り替えだけが成立した場合は、隔離�
 
 x64 Windows 11、ロック解除済みのローカルコンソール、Node・.NET SDK・Electron と、公式の [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。動作確認には v0.8.0 を使用した。デスクトップにアクセスできない実行環境では通常の Windows ユーザー環境で実行する。`--compile-only` はデスクトップなしでビルドとテスト版ヘルパーの自己試験を実行する。
 
-最初に入力を送らない `--check` を実行する。`default-input-desktop-required` や `default-thread-desktop-required` が出る場合は、操作を再試行する前に同じチェックを通常の対話セッションで比較する。両方のデスクトップと前面ウィンドウを確認できた実行環境で、試験範囲の同意を得てから `--run-consented` を使う。
+最初にデスクトップと前面ウィンドウだけを確認する `--check` を実行する。`default-input-desktop-required` や `default-thread-desktop-required` が出る場合は、同じチェックを通常の対話セッションで比較する。入力状態の読み取りに同意を得た後、`--check-input-consented` で中立状態を確認する。`input-media-key-not-neutral` は Windows がメディアキーの押下だけを報告している状態を示す。ほかのキーやボタンも押されていれば `input-not-neutral` になる。試験対象外の押下の解放は自動送信しない。`--run-consented` でもパッケージ準備の前と入力前に中立状態を確認する。
 
 ```powershell
 node scripts/acceptance/windows-e2e.mjs --check
+if ($LASTEXITCODE -ne 0) { throw 'desktop-check-failed' }
+# Run the following commands after consent to read input state.
+node scripts/acceptance/windows-e2e.mjs --check-input-consented
+if ($LASTEXITCODE -ne 0) { throw 'input-check-failed' }
 npm.cmd run build
 npm.cmd run package:dir -- --config.directories.output=.tools/validation/windows-e2e/package
 ```
 
 本人の同意を得て、試験中はマウス・キーボード操作がない状態で実行する。試験ウィンドウが一時的に前面になり、ポインターが移動する。試験対象の前面化を確認できない場合は入力を送らない。
+
+別プロセスの試験窓へ前面を引き渡す調査では、現在前面を持つ**試験プロセス**から相手のPIDだけに `AllowSetForegroundWindow` で許可を渡し、受け手の `SetForegroundWindow` 後に `GetForegroundWindow` と所有PIDを照合する。この方法で試験窓の切り替えと復元を2回確認した。未起動アプリのタスクバー試験では、起動済みの試験窓が前面を持っているうちに独立した起点へ引き渡せるかを確認し、その後に起動済みのアプリを停止する。停止・コールドクリック・記録を通した確認は未完了。 [Windows の前面権限](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow)
 
 ```powershell
 node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/validation/windows-e2e/package --winapp (Get-Command winapp.exe).Source
@@ -74,7 +80,9 @@ powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps
 
 画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下をキャプチャし、メモリ内の画素をWindows OCRへ直接渡す。通知センターを開く前に観測を止める。`visualMarkerObserved` は試験識別子、`visualTitleOperations` はその識別子とタイトル、`visualBannerOperations` は同じ画面内の隣接する本文も一致した操作を示す。本文照合には日本語の Windows OCR が必要で、利用可否は `visualJapaneseOcr` に出る。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。
 
-表示間隔を比べる場合は、追加で `-PacedVisualDiagnostic` を指定する。隔離試験の2件目以降を9秒間隔にし、判定結果と区別するため終了コードは2になる。間隔の比較には `pacedCadenceConfirmed` が真の試行を使う。画面観測が期限までに完了しなかった場合は `visual-observation-incomplete` が出る。通常の3秒間隔と UI Automation による W03・W04 のタイトル・本文照合は、受入の合格条件として維持する。
+画面だけを調べる場合は `-VisualDiagnosticOnly` を使う。通常の3秒間隔で通知を送り、通知センターを開く入力を送らず、終了コード2を返す。通常間隔の画面取得は開始から最大30秒とし、親と観測ワーカーは同じ単調時計の締切を使う。タイトル候補、本文の一致、通知履歴はそれぞれ別の証拠として扱う。
+
+表示間隔を比べる場合は、追加で `-PacedVisualDiagnostic` を指定する。隔離試験の2件目以降を9秒間隔にし、判定結果と区別するため終了コードは2になる。間隔の比較には `pacedCadenceConfirmed` が真の試行を使う。画面観測が期限までに完了しなかった場合は `visual-observation-incomplete` が出る。通知の受入試験では、通常の3秒間隔と UI Automation による W03・W04 のタイトル・本文照合を使う。
 
 WinApp CLI v0.8.0 でスタート・検索ボタンを調べる際は、要素を発見できた場合も操作パターンの対応を確認する。今回の Windows 11 では両ボタンの明示的な `--action invoke` は `InvokePattern` 非対応で失敗した。検索面を開く操作は `--action toggle` と SearchHost の前面化を照合できた。
 

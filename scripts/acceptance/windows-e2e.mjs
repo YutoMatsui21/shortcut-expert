@@ -18,7 +18,10 @@ const interrupt = () => interruption.abort();
 const root = resolve(".tools/validation/windows-e2e");
 
 function options([mode, option, path, cliOption, cliPath, ...rest]) {
-  if (option === undefined && ["--check", "--compile-only"].includes(mode))
+  if (
+    option === undefined &&
+    ["--check", "--check-input-consented", "--compile-only"].includes(mode)
+  )
     return { mode };
   if (mode === "--run-consented" && option === "--package-dir") {
     const [selection] = rest;
@@ -112,7 +115,11 @@ async function run(report, work, config) {
     await buildTestHelper(work, signal);
     return;
   }
-  await preflight(driver.executable, signal);
+  await preflight(
+    driver.executable,
+    signal,
+    mode === "--check-input-consented" || Boolean(packageDir),
+  );
   if (packageDir) {
     report.winappVersion = await winAppVersion(winapp, signal);
     await runPackage(driver.executable, config, work, report);

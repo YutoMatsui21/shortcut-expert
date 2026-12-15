@@ -19,6 +19,7 @@ const unavailable = new Set([
   "default-thread-desktop-required",
   "foreground-window-unavailable",
   "input-not-neutral",
+  "input-media-key-not-neutral",
   "input-not-neutral-or-interrupted",
   "hooks-or-app-launch-unavailable",
   "target-focus-timeout",

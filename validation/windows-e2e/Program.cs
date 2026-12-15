@@ -11,17 +11,19 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args is ["--input-self-test"])
-            return FixtureInput.TestCancellation() ? 0 : 1;
+            return FixtureInput.TestCancellation() && TestInputReadiness() ? 0 : 1;
         if (InteractiveIssue() is { } issue)
         {
             Write(issue);
             return 2;
         }
-        if (args is ["--check"])
-        {
-            Write("ready");
-            return 0;
-        }
+        return RunInteractive(args);
+    }
+
+    private static int RunInteractive(string[] args)
+    {
+        if (args is ["--check"] or ["--check-input-consented"])
+            return CheckReadiness(args[0] == "--check-input-consented");
         if (
             args is [TaskbarPointReader.WorkerMode, var parent]
             && int.TryParse(parent, out int parentId)
@@ -30,6 +32,13 @@ internal static class Program
         return args is ["--run-consented", var executable, var winapp]
             ? RunConsented(executable, winapp)
             : 2;
+    }
+
+    private static int CheckReadiness(bool checkInput)
+    {
+        string? issue = checkInput ? NonNeutralInputIssue(GetAsyncKeyState) : null;
+        Write(issue ?? "ready");
+        return issue is null ? 0 : 2;
     }
 
     private static int RunConsented(string executable, string winapp)
@@ -57,9 +66,9 @@ internal static class Program
         var commands = new DriverCommands();
         if (!commands.WaitForPermission())
             return 2;
-        if (!Neutral())
+        if (NonNeutralInputIssue(GetAsyncKeyState) is { } issue)
         {
-            Write("input-not-neutral-or-interrupted");
+            Write(issue);
             return 2;
         }
         using var process = new DesktopProcess();
@@ -82,6 +91,11 @@ internal static class Program
             return "input-desktop-unavailable";
         if (input != "Default")
             return "default-input-desktop-required";
+        return InteractiveThreadIssue();
+    }
+
+    private static string? InteractiveThreadIssue()
+    {
         string thread = DesktopName(GetThreadDesktop(GetCurrentThreadId()));
         if (thread.Length == 0)
             return "thread-desktop-unavailable";

@@ -2,11 +2,18 @@ param(
     [Parameter(Mandatory = $true)][string]$PackageDir,
     [Parameter(Mandatory = $true)][string]$WinApp,
     [switch]$ObserveBannerVisually,
-    [switch]$PacedVisualDiagnostic
+    [switch]$PacedVisualDiagnostic,
+    [switch]$VisualDiagnosticOnly
 )
 
 # Run in Windows PowerShell 5.1 on the interactive desktop.
 $ErrorActionPreference = 'Stop'
+if ($VisualDiagnosticOnly) {
+    if ($PSBoundParameters.ContainsKey('ObserveBannerVisually') -and !$ObserveBannerVisually) {
+        throw 'conflicting-visual-observation-options'
+    }
+    $ObserveBannerVisually = $true
+}
 if ($PacedVisualDiagnostic -and !$ObserveBannerVisually) { throw 'paced-diagnostic-requires-visual-observation' }
 $probeDirectory = $PSScriptRoot
 $WinApp = (Resolve-Path -LiteralPath $WinApp).Path
@@ -271,10 +278,14 @@ function Stop-VisualObservation($process) {
     return $status
 }
 
-function Complete-VisualObservation($process, [bool]$fixtureCommitted) {
+function Complete-VisualObservation($process, $fixture, [bool]$fixtureCommitted) {
     if (!$process) { return }
     # Request a complete display sweep after the final notification and before opening the center.
-    if ($fixtureCommitted) {
+    if ($VisualDiagnosticOnly) {
+        # The worker stops starting captures at the shared deadline. Allow an in-flight OCR to return.
+        if (!$fixtureCommitted -or $fixture.HasExited) { New-Item -ItemType File -Path $finalSweepSignal | Out-Null }
+        $null = $process.WaitForExit(4500)
+    } elseif ($fixtureCommitted) {
         New-Item -ItemType File -Path $finalSweepSignal | Out-Null
         $null = $process.WaitForExit(8000)
     }
@@ -303,13 +314,18 @@ function Read-VisualReport($readings) {
     elseif ($readings -contains 'japanese-ocr-unavailable') { $result.visualJapaneseOcr = $false }
 }
 
-function Start-VisualObservation {
+function Start-VisualObservation([long]$diagnosticDeadline, $fixture) {
     if (!$ObserveBannerVisually) { return }
     try {
         $visualScript = Join-Path $probeDirectory 'windows-notification-visual.ps1'
         $parentStarted = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
+        $arguments = @('-NoProfile', '-NonInteractive', '-File', ('"' + $visualScript + '"'),
+            $nonce, $PID, $parentStarted, ('"' + $finalSweepSignal + '"'), $diagnosticDeadline)
+        if ($fixture) {
+            $arguments += @($fixture.Id, $fixture.StartTime.ToUniversalTime().Ticks)
+        }
         $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru `
-            -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $visualScript + '"'), $nonce, $PID, $parentStarted, ('"' + $finalSweepSignal + '"') `
+            -ArgumentList $arguments `
             -RedirectStandardOutput $visualLog
         $null = $process.Handle
         $process
@@ -317,7 +333,7 @@ function Start-VisualObservation {
 }
 
 function Get-NotificationProbeStatus {
-    if ($PacedVisualDiagnostic) { return 2 }
+    if ($PacedVisualDiagnostic -or $VisualDiagnosticOnly) { return 2 }
     $observed = [ordered]@{
         fixture = $result.fixtureCommitted
         cleanup = $result.cleanup
@@ -348,6 +364,23 @@ function Get-NotificationProbeStatus {
     return 0
 }
 
+function Get-NoticeDeadline([int]$seconds) {
+    [Diagnostics.Stopwatch]::GetTimestamp() + $seconds * [Diagnostics.Stopwatch]::Frequency
+}
+
+function Watch-NotificationFixture($process, [string]$log, [long]$deadline, [int]$postCommitSeconds) {
+    $committed = $false
+    do {
+        if (!$VisualDiagnosticOnly) { $result.banner += @(Find-VisibleBanners) }
+        if (!$committed -and (Select-String -LiteralPath $log -SimpleMatch 'V01_FIXTURE_COMMITTED ')) {
+            $committed = $true
+            $deadline = [Math]::Min($deadline, (Get-NoticeDeadline $postCommitSeconds))
+        }
+        Start-Sleep -Milliseconds 250
+    } until ([Diagnostics.Stopwatch]::GetTimestamp() -ge $deadline -or $process.HasExited)
+    return $committed
+}
+
 try {
     if (Test-Path -LiteralPath $key) { throw 'notification-id-already-exists' }
     if (Test-Path -LiteralPath $work) { throw 'probe-directory-already-exists' }
@@ -361,23 +394,21 @@ try {
     $env:WINAPP_CLI_TELEMETRY_OPTOUT = '1'
     $env:COACH_E2E_VISUAL_BANNERS = if ($PacedVisualDiagnostic) { '1' } else { $null }
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
-    $visualChild = Start-VisualObservation
+    $observationSeconds = if ($PacedVisualDiagnostic) { 36 } else { 30 }
+    $diagnosticDeadline = if ($VisualDiagnosticOnly) { Get-NoticeDeadline $observationSeconds } else { 0L }
+    if (!$VisualDiagnosticOnly) { $visualChild = Start-VisualObservation }
     $log = Join-Path $work 'stdout.txt'
     $stage = 'notification-fixture-observation-failed'
     $child = Start-Process -FilePath $exe -ArgumentList '--os-notification-acceptance','--isolated-notification-probe' `
         -RedirectStandardOutput $log -WindowStyle Hidden -PassThru
-    $observationSeconds = if ($PacedVisualDiagnostic) { 36 } else { 30 }
-    $deadline = [DateTime]::UtcNow.AddSeconds($observationSeconds)
-    $committed = $null
-    do {
-        $result.banner += @(Find-VisibleBanners)
-        if (!$committed -and (Select-String -LiteralPath $log -SimpleMatch 'V01_FIXTURE_COMMITTED ')) {
-            $committed = [DateTime]::UtcNow
-        }
-        Start-Sleep -Milliseconds 250
-    } until (($committed -and [DateTime]::UtcNow -ge $committed.AddSeconds(2)) -or [DateTime]::UtcNow -ge $deadline -or $child.HasExited)
+    if ($VisualDiagnosticOnly) { $visualChild = Start-VisualObservation $diagnosticDeadline $child }
+    $observationDeadline = if ($diagnosticDeadline) { $diagnosticDeadline } else {
+        Get-NoticeDeadline $observationSeconds
+    }
+    $postCommitSeconds = if ($VisualDiagnosticOnly) { $observationSeconds } else { 2 }
+    $committed = Watch-NotificationFixture $child $log $observationDeadline $postCommitSeconds
     $stage = 'visual-observer-stop-unconfirmed'
-    Complete-VisualObservation $visualChild ([bool]$committed)
+    Complete-VisualObservation $visualChild $child $committed
     $visualChild = $null
     $stage = 'notification-fixture-observation-failed'
     $result.banner = @($result.banner | Sort-Object -Unique)
@@ -386,7 +417,7 @@ try {
     }
     $delivery = @(Get-Content -LiteralPath $log | Where-Object { $_.StartsWith('V01_DELIVERY ') } |
         ForEach-Object { $_.Substring(13) | ConvertFrom-Json })
-    $result.fixtureCommitted = [bool]$committed
+    $result.fixtureCommitted = $committed
     $result.requested = @($delivery | Where-Object status -eq 'requested').Count
     $result.apiReturned = @($delivery | Where-Object status -eq 'api-returned').Count
     $result.electronShow = @($delivery | Where-Object status -eq 'show-event').Count
@@ -399,43 +430,45 @@ try {
             if ($down -cin $text -and $downBody -cin $text) { $result.history += 'W04' }
         }
     } catch { $result.errors += 'history-unavailable' }
-    $stage = 'notification-center-open-failed'
-    $anchor = [System.Windows.Forms.Form]::new()
-    $anchor.Text = 'Shortcut Expert notification probe'
-    $anchor.ShowInTaskbar = $false
-    $anchor.Show()
-    [System.Windows.Forms.Application]::DoEvents()
-    $stage = 'notification-anchor-foreground-unconfirmed'
-    if (![ShortcutExpert.ProbeWindow]::Activate($anchor.Handle)) { throw 'fixture-foreground-unconfirmed' }
-    $stage = 'notification-center-input-failed'
-    $centerInputSent = $true
-    if (!(Send-CenterChord $anchor.Handle.ToInt64())) { throw 'center-open-input-failed' }
-    $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
-    $deadline = [DateTime]::UtcNow.AddSeconds(4)
-    $candidateCenter = 0
-    $stage = 'notification-center-inspection-failed'
-    do {
-        $foreground = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
-        if ($foreground -ne [IntPtr]::Zero) {
-            try {
-                $owner = [System.Windows.Automation.AutomationElement]::FromHandle($foreground).Current.ProcessId
-                if ($owner -in $shell) { $candidateCenter = $foreground.ToInt64() }
-            } catch [System.Windows.Automation.ElementNotAvailableException] { }
+    if (!$VisualDiagnosticOnly) {
+        $stage = 'notification-center-open-failed'
+        $anchor = [System.Windows.Forms.Form]::new()
+        $anchor.Text = 'Shortcut Expert notification probe'
+        $anchor.ShowInTaskbar = $false
+        $anchor.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        $stage = 'notification-anchor-foreground-unconfirmed'
+        if (![ShortcutExpert.ProbeWindow]::Activate($anchor.Handle)) { throw 'fixture-foreground-unconfirmed' }
+        $stage = 'notification-center-input-failed'
+        $centerInputSent = $true
+        if (!(Send-CenterChord $anchor.Handle.ToInt64())) { throw 'center-open-input-failed' }
+        $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $deadline = [DateTime]::UtcNow.AddSeconds(4)
+        $candidateCenter = 0
+        $stage = 'notification-center-inspection-failed'
+        do {
+            $foreground = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
+            if ($foreground -ne [IntPtr]::Zero) {
+                try {
+                    $owner = [System.Windows.Automation.AutomationElement]::FromHandle($foreground).Current.ProcessId
+                    if ($owner -in $shell) { $candidateCenter = $foreground.ToInt64() }
+                } catch [System.Windows.Automation.ElementNotAvailableException] { }
+            }
+            Start-Sleep -Milliseconds 200
+        } until ([DateTime]::UtcNow -ge $deadline)
+        if ($candidateCenter) {
+            $grid = 'NotificationCenterGrid'
+            $gridReady = Wait-CenterGrid $candidateCenter $grid
+            # Identify the center for cleanup even when the display wait failed.
+            $roots = @(Read-CenterGrid $candidateCenter $grid)
+            $centerWindow = $candidateCenter
+            $centerConfirmed = Confirm-CenterWindow $candidateCenter $roots
+            if ($roots.Count -eq 1 -and $gridReady) {
+                $result.centerWinApp += @(Get-VisibleCenterNotices $roots[0] $candidateCenter $grid)
+            }
+            if (!$gridReady) { $result.errors += 'center-wait-unconfirmed' }
+            if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
         }
-        Start-Sleep -Milliseconds 200
-    } until ([DateTime]::UtcNow -ge $deadline)
-    if ($candidateCenter) {
-        $grid = 'NotificationCenterGrid'
-        $gridReady = Wait-CenterGrid $candidateCenter $grid
-        # Identify the center for cleanup even when the display wait failed.
-        $roots = @(Read-CenterGrid $candidateCenter $grid)
-        $centerWindow = $candidateCenter
-        $centerConfirmed = Confirm-CenterWindow $candidateCenter $roots
-        if ($roots.Count -eq 1 -and $gridReady) {
-            $result.centerWinApp += @(Get-VisibleCenterNotices $roots[0] $candidateCenter $grid)
-        }
-        if (!$gridReady) { $result.errors += 'center-wait-unconfirmed' }
-        if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
     }
 } catch {
     $result.errors += $stage

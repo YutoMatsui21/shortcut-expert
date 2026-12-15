@@ -147,9 +147,10 @@ export async function observerTaskbarSlot(
   }
 }
 
-export async function preflight(driver, signal) {
+export async function preflight(driver, signal, checkInput = false) {
   await verifyDriverInput(driver, signal);
-  const result = await exitCode(driver, ["--check"], signal);
+  const argument = checkInput ? "--check-input-consented" : "--check";
+  const result = await exitCode(driver, [argument], signal);
   if (result.code === 0) return;
   let message;
   try {

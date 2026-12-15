@@ -2,7 +2,10 @@ param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[a-f0-9]{32}$')][string]$Marker,
     [Parameter(Mandatory = $true)][int]$ParentId,
     [Parameter(Mandatory = $true)][long]$ParentStarted,
-    [Parameter(Mandatory = $true)][string]$FinalSweepSignal
+    [Parameter(Mandatory = $true)][string]$FinalSweepSignal,
+    [long]$DiagnosticDeadline,
+    [int]$FixturePid,
+    [long]$FixtureStarted
 )
 
 # Run independently of the exact notification UI Automation poll.
@@ -10,6 +13,15 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-notification-text.ps1')
 $probeParent = Get-Process -Id $ParentId
 if ($probeParent.StartTime.ToUniversalTime().Ticks -ne $ParentStarted) { exit 2 }
+
+function Open-NotificationFixture {
+    if (!$DiagnosticDeadline) { return }
+    $process = Get-Process -Id $FixturePid
+    $null = $process.Handle
+    if ($process.StartTime.ToUniversalTime().Ticks -ne $FixtureStarted) { throw 'notification-fixture-identity-unconfirmed' }
+    return $process
+}
+$fixture = Open-NotificationFixture
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing, System.Runtime.WindowsRuntime
 $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
@@ -144,16 +156,28 @@ function Read-NoticeBitmap([Drawing.Bitmap]$bitmap) {
     finally { $pixels.Dispose() }
 }
 
-function Test-NoticeRegion([Drawing.Rectangle]$work, [string]$marker) {
+function Test-NoticeCaptureAllowed {
+    if (!$DiagnosticDeadline) { return $true }
+    return !(Test-Path -LiteralPath $FinalSweepSignal) -and !$fixture.HasExited -and
+        [Diagnostics.Stopwatch]::GetTimestamp() -lt $DiagnosticDeadline
+}
+
+function Test-NoticeRegion([Drawing.Rectangle]$work, [string]$marker, $checked) {
     $width = [Math]::Min(750, $work.Width)
     $height = [Math]::Min(640, $work.Height)
     $bitmap = New-Object Drawing.Bitmap $width,$height
     try {
         $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        try { $graphics.CopyFromScreen($work.Right-$width,$work.Bottom-$height,0,0,$bitmap.Size) }
+        try {
+            if (!(Test-NoticeCaptureAllowed)) { return $false }
+            $graphics.CopyFromScreen($work.Right-$width,$work.Bottom-$height,0,0,$bitmap.Size)
+            if (!(Test-NoticeCaptureAllowed)) { return $false }
+        }
         finally { $graphics.Dispose() }
         $result = Read-NoticeBitmap $bitmap
-        Read-VisualNoticeEvidence @($result.Lines | ForEach-Object { $_ }) $marker
+        $readings = @(Read-VisualNoticeEvidence @($result.Lines | ForEach-Object { $_ }) $marker)
+        Publish-NoticeFrame $readings $checked
+        return $true
     } finally {
         $bitmap.Dispose()
     }
@@ -171,22 +195,26 @@ function Publish-NoticeFrame($readings, $checked) {
 
 function Measure-NoticeDisplays([string]$marker, $checked) {
     foreach ($screen in [Windows.Forms.Screen]::AllScreens) {
-        if ($probeParent.HasExited) { return }
-        $readings = @(Test-NoticeRegion $screen.WorkingArea $marker)
-        Publish-NoticeFrame $readings $checked
+        if ($probeParent.HasExited -or !(Test-NoticeRegion $screen.WorkingArea $marker $checked)) {
+            return $false
+        }
     }
+    return $true
 }
 
 function Watch-NoticeFrames([string]$marker) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(48)
+    # A diagnostic stops at its own deadline before capture; this is an overall worker watchdog.
+    $deadline = [Diagnostics.Stopwatch]::GetTimestamp() + 48 * [Diagnostics.Stopwatch]::Frequency
     $checked = @{}
-    while (!$probeParent.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+    while (!$probeParent.HasExited -and [Diagnostics.Stopwatch]::GetTimestamp() -lt $deadline) {
         $finalSweep = Test-Path -LiteralPath $FinalSweepSignal
-        Measure-NoticeDisplays $marker $checked
+        if (!(Measure-NoticeDisplays $marker $checked)) { return $true }
         if ($finalSweep) { return $true }
         Start-Sleep -Milliseconds 90
     }
     return $false
 }
-if (Watch-NoticeFrames $Marker) { [Console]::WriteLine('observation-complete') }
+if ((Watch-NoticeFrames $Marker) -and (!$DiagnosticDeadline -or (!$fixture.HasExited -and !(Test-Path -LiteralPath $FinalSweepSignal)))) {
+    [Console]::WriteLine('observation-complete')
+}
 exit 0

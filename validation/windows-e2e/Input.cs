@@ -190,6 +190,24 @@ internal static partial class E2EWin32
 
     internal static bool Neutral() => neutralKeys.All(key => GetAsyncKeyState(key) >= 0);
 
+    internal static string? NonNeutralInputIssue(Func<int, short> readKey)
+    {
+        int[] down = neutralKeys.Where(key => readKey(key) < 0).ToArray();
+        if (down.Length == 0)
+            return null;
+        return down.All(key => key is >= 0xB0 and <= 0xB3)
+            ? "input-media-key-not-neutral"
+            : "input-not-neutral";
+    }
+
+    internal static bool TestInputReadiness() =>
+        NonNeutralInputIssue(_ => 0) is null
+        && NonNeutralInputIssue(key => key == 0xB3 ? (short)-1 : (short)0)
+            == "input-media-key-not-neutral"
+        && NonNeutralInputIssue(key => key is 0xB3 or 0x5B ? (short)-1 : (short)0)
+            == "input-not-neutral"
+        && NonNeutralInputIssue(key => key == 1 ? (short)-1 : (short)0) == "input-not-neutral";
+
     // Emergency release for an observed test drag after WinApp CLI has stopped. x64 INPUT layout.
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     private struct MouseReleaseInput
