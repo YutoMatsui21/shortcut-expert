@@ -417,6 +417,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             TestDelayedPress,
             TestLateClicks,
             TestOtherDragButton,
+            TestMissingRelease,
             TestButtonDuringKeys,
             () => TestRejectedPair(key: false),
             () => TestRejectedPair(key: true),
@@ -514,6 +515,33 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && input.OwnsLeft
             && !input.BlockMouse(MouseMessage.LeftUp, new MouseData { Flags = 1 })
             && !input.OwnsLeft;
+    }
+
+    private static bool TestMissingRelease()
+    {
+        var gesture = FixtureGesture.DragSequence(
+            FixtureAction.DragReturn,
+            new(4, 6),
+            new(210, 90)
+        );
+        var input = new FixtureInput(0, gesture) { observed = 1 };
+        var packet = new MouseData { Point = new(4, 6), Flags = 1 };
+        input.RecordPress(MouseMessage.LeftDown, packet);
+        if (!input.BlockMouse(MouseMessage.RightDown, packet) || input.RefusalsSettled())
+            return false;
+
+        // No RightUp. Simulate our own tagged LeftUp without any OS input.
+        bool ReleaseLeft() =>
+            !input.BlockMouse(
+                MouseMessage.LeftUp,
+                packet with
+                {
+                    Extra = input.ownership.RecoveryTag,
+                }
+            );
+        bool keysChecked = false;
+        bool clean = input.FinishRecovery(false, ReleaseLeft, () => keysChecked = true);
+        return !clean && !input.OwnsLeft && keysChecked && input.missingRelease;
     }
 
     private static bool TestButtonDuringKeys()
@@ -664,13 +692,22 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return false;
         // Killing the CLI does not flush the low-level hook queue. Let an
         // already submitted up reach this hook before we remove it.
-        if (ownership.WaitingForRejectedRelease)
-            missingRelease |= !WaitForRelease(() => !ownership.WaitingForRejectedRelease);
-        if (rejected.HasValue && !WaitForRelease(() => !rejected.HasValue))
+        bool drained = RefusalsSettled() || WaitForRelease(RefusalsSettled);
+        if (InputDesktopName() != "Default")
             return false;
-        bool button = ReleaseOwnedButton();
-        bool keys = RecoverKeys();
-        return button && keys && !missingRelease;
+        return FinishRecovery(drained, ReleaseOwnedButton, RecoverKeys);
+    }
+
+    private bool RefusalsSettled() => !rejected.HasValue && !ownership.WaitingForRejectedRelease;
+
+    private bool FinishRecovery(bool drained, Func<bool> releaseButton, Func<bool> releaseKeys)
+    {
+        // A missing release fails the trial. It must never strand an
+        // independently owned button or modifier on the desktop.
+        missingRelease |= !drained;
+        bool button = releaseButton();
+        bool keys = releaseKeys();
+        return button && keys && !missingRelease && RefusalsSettled();
     }
 
     private bool RecoverKeys()
