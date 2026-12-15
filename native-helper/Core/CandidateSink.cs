@@ -61,12 +61,12 @@ internal sealed partial class CandidateSink(Action<object> emit)
     }
 
     // Keep generation validation, numbering and delivery in the same critical section.
-    internal void Submit(CandidateDraft draft)
+    internal bool Submit(CandidateDraft draft)
     {
         lock (gate)
         {
             if (generation == 0 || draft.Generation != generation)
-                return;
+                return false;
             emit(
                 new CandidateEnvelope(
                     "candidate",
@@ -82,6 +82,7 @@ internal sealed partial class CandidateSink(Action<object> emit)
                     draft.Evidence
                 )
             );
+            return true;
         }
     }
 }

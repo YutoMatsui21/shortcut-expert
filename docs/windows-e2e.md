@@ -12,6 +12,8 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 
 WPF UI Automation では、同じタスクバーに対して Button の一覧や座標からのアイコン取得に失敗する環境がある。製品の一覧照会と試験用の座標照会は、いずれもネイティブ UI Automation を使う別プロセスで行う。`taskbar-native-point-resolved-to-root` は、Win32 の照会でタスクバーの HWND が得られても、ネイティブ UI Automation が個別のアイコンを返さなかったことを示す。この場合はクリックを中断する。
 
+Win＋数字でWindows上の切り替えだけが成立した場合は、隔離試験の `nativeDiagnostics` でキーの組み合わせ、入力時の一覧、結果の照合の順に `W12` の固定カウンターを確認する。カウンターにキーの値やアプリアイコンのIDは含めない。
+
 ## 実行手順
 
 x64 Windows 11、ロック解除済みのローカルコンソール、Node・.NET SDK・Electron と、公式の [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。動作確認には v0.8.0 を使用した。デスクトップにアクセスできない実行環境では通常の Windows ユーザー環境で実行する。`--compile-only` はデスクトップなしでビルドとテスト版ヘルパーの自己試験を実行する。
@@ -50,7 +52,7 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 
 ## 入力とデータの分離
 
-パッケージを作業領域にコピーし、現行ソースでビルドした通常版とテスト専用ヘルパーを順に同梱する。通常の疑似入力除外は通常版に残る。各実行は新規の `COACH_TEST_DATA_DIR` を使い、既存の受入ランタイムで通知要求まで照合する。Job Object が試験用アプリ・ヘルパー・CLI を片付ける。終了後に作業コピーと隔離データを削除し、固定項目の JSON レポートをローカルに残す。
+パッケージを作業領域にコピーし、現行ソースでビルドした通常版とテスト専用ヘルパーを順に同梱する。操作前に、同梱アプリが現行ヘルパーの診断項目に対応することを確認する。`current-development-package-required` が出た場合は現行ソースからパッケージを作り直す。通常の疑似入力除外は通常版に残る。各実行は新規の `COACH_TEST_DATA_DIR` を使い、既存の受入ランタイムで通知要求まで照合する。Job Object が試験用アプリ・ヘルパー・CLI を片付ける。終了後に作業コピーと隔離データを削除し、固定項目の JSON レポートをローカルに残す。
 
 テスト版は専用ビルド、`Default` デスクトップ、隔離データの指定、ドライバーが作る実行ごとのイベントを要求する。イベントは操作の送信期間中だけ有効で、同じ権限からのマーカーなし疑似入力を試験ウィンドウの前面化と合わせて受け入れる。試験中に保持した Alt に続く Tab または Esc は、既知の Windows 切り替え画面でも受け入れる。対象が閉じたり前面から外れたりする操作では、解放イベントまで照合する。ドライバーは期待するキーまたはボタンの列とクリック先を確認し、別の入力を観測した試行を中断する。マーカーなしの入力では送信元を識別できないため、同じ形の注入が同じ時間帯に重なった場合の出所は保証できない。
 
@@ -70,7 +72,7 @@ node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/val
 powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source
 ```
 
-画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下を Windows OCR で照合し、通知センターを開く前に観測を止める。`visualMarkerObserved` は試験識別子、`visualTitleOperations` はその識別子とタイトル、`visualBannerOperations` は同じ画面内の隣接する本文も一致した操作を示す。本文照合には日本語の Windows OCR が必要で、利用可否は `visualJapaneseOcr` に出る。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。
+画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下をキャプチャし、メモリ内の画素をWindows OCRへ直接渡す。通知センターを開く前に観測を止める。`visualMarkerObserved` は試験識別子、`visualTitleOperations` はその識別子とタイトル、`visualBannerOperations` は同じ画面内の隣接する本文も一致した操作を示す。本文照合には日本語の Windows OCR が必要で、利用可否は `visualJapaneseOcr` に出る。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。
 
 表示間隔を比べる場合は、追加で `-PacedVisualDiagnostic` を指定する。隔離試験の2件目以降を9秒間隔にし、判定結果と区別するため終了コードは2になる。間隔の比較には `pacedCadenceConfirmed` が真の試行を使う。画面観測が期限までに完了しなかった場合は `visual-observation-incomplete` が出る。通常の3秒間隔と UI Automation による W03・W04 のタイトル・本文照合は、受入の合格条件として維持する。
 

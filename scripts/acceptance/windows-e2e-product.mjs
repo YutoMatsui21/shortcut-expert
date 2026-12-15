@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { matchesWindowDiagnosticKeys } from "../../src/shared/window-diagnostics.ts";
 import { developmentEnvironment } from "../dev/dev-environment.mjs";
 import {
   observerTaskbarSlot,
@@ -233,6 +234,11 @@ async function executeTrials(session, report, normalBuild) {
   await session.driver.expect("started", "activate");
   const ready = await session.control.status(15_000);
   requireProductStatus(ready, "IDLE", report.inProgress);
+  if (!matchesWindowDiagnosticKeys(ready.diagnosticKeys))
+    throw new ValidationFailure(
+      "current-development-package-required",
+      "unavailable",
+    );
   const actions =
     session.selectedCases ??
     (normalBuild

@@ -6,7 +6,10 @@ import type {
   ObserverCandidate,
   ShortcutNoticeItem,
 } from "../shared/coach.ts";
-import type { WindowDiagnosticCounts } from "../shared/window-diagnostics.ts";
+import {
+  windowDiagnosticKeys,
+  type WindowDiagnosticCounts,
+} from "../shared/window-diagnostics.ts";
 
 async function readControlFile(directory: string, filename: string) {
   try {
@@ -67,6 +70,13 @@ export function runTrialControl(
   let trialRetry: NodeJS.Timeout | undefined,
     shutdownRetry: NodeJS.Timeout | undefined;
   let lastPublished = -1;
+  const statusMetadata = (error?: unknown) => {
+    if (!numberedStatus) return {};
+    return {
+      diagnosticKeys: sequence === 0 ? windowDiagnosticKeys : undefined,
+      errorReason: error === undefined ? undefined : controlErrorReason(error),
+    };
+  };
   const status = async (error?: unknown) => {
     if (numberedStatus && lastPublished === sequence) return;
     const filename = numberedStatus ? `status-${sequence}.json` : "status.json";
@@ -74,9 +84,7 @@ export function runTrialControl(
       sequence,
       state: trials.armed ? "ARMED" : expired ? "CLOSED" : "IDLE",
       error: error !== undefined,
-      ...(numberedStatus && error !== undefined
-        ? { errorReason: controlErrorReason(error) }
-        : {}),
+      ...statusMetadata(error),
       results: trials.results,
       visibleNotification:
         "unverified; API requests are not visible OS delivery",

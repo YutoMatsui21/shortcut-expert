@@ -75,16 +75,16 @@ internal sealed class Observer : IDisposable
         captionHit = new(windowDiagnostic);
         tracker.Diagnostic = windowDiagnostic;
         captionClick.Diagnostic = windowDiagnostic;
-        taskbar = new(
-            TaskbarDetector.Register(
-                router,
-                session,
-                protocol,
-                () => clock.ElapsedMilliseconds,
-                displayTopology.Capture
-            ),
-            () => clock.ElapsedMilliseconds
-        );
+        var taskbarDetector = new TaskbarDetector(
+            session,
+            protocol,
+            () => clock.ElapsedMilliseconds,
+            displayTopology.Capture
+        )
+        {
+            Diagnostic = windowDiagnostic,
+        };
+        taskbar = new(taskbarDetector.Register(router), () => clock.ElapsedMilliseconds);
         closing = new(
             new WindowCloseDetector(
                 session,

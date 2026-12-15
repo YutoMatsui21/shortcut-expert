@@ -11,6 +11,23 @@ import {
   persistedCountsMatch,
   selectWindowsE2ECases,
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
+import {
+  matchesWindowDiagnosticKeys,
+  windowDiagnosticKeys,
+} from "../../src/shared/window-diagnostics.ts";
+
+void test("Windows E2E requires the packaged app to support the helper's diagnostic keys", () => {
+  assert.equal(matchesWindowDiagnosticKeys(windowDiagnosticKeys), true);
+  assert.equal(
+    matchesWindowDiagnosticKeys(windowDiagnosticKeys.slice(1)),
+    false,
+  );
+  assert.equal(
+    matchesWindowDiagnosticKeys([...windowDiagnosticKeys, "FutureCounter"]),
+    false,
+  );
+  assert.equal(matchesWindowDiagnosticKeys(undefined), false);
+});
 
 void test("individual Windows E2E reruns can select any registered case", () => {
   assert.deepEqual(selectWindowsE2ECases("move-unaligned"), ["move-unaligned"]);

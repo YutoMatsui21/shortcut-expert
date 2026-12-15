@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { runTrialControl } from "../../src/main/trial-control.ts";
+import { windowDiagnosticKeys } from "../../src/shared/window-diagnostics.ts";
 import { deferred } from "../support/fixtures.ts";
 
 async function acknowledgment(directory: string, sequence: number) {
@@ -57,7 +58,9 @@ void test(
       return acknowledgment(dir, sequence);
     };
     try {
-      assert.equal((await acknowledgment(dir, 0)).state, "IDLE");
+      const ready = await acknowledgment(dir, 0);
+      assert.equal(ready.state, "IDLE");
+      assert.deepEqual(ready.diagnosticKeys, [...windowDiagnosticKeys]);
       assert.equal((await send(1, "arm")).state, "ARMED");
       await writeFile(join(dir, "control-2.json"), "{");
       assert.equal((await acknowledgment(dir, 2)).error, true);

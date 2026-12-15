@@ -10,7 +10,15 @@ internal sealed class TaskbarDetector(
     Func<string>? date = null
 )
 {
-    internal sealed record KeyFacts(uint Key, bool Down, bool Injected, bool Modifiers);
+    internal const int NeutralPollMilliseconds = 50;
+
+    internal sealed record KeyFacts(uint Key, bool Down, bool Injected, bool Modifiers)
+    {
+        internal bool WinDown { get; init; }
+        internal bool IsDigitPress => Down && Key is >= 0x30 and <= 0x39;
+        internal bool IsWinPress => Down && !Injected && Key is VK_LWIN or VK_RWIN;
+        internal bool IsWinChord => WinDown && !Modifiers;
+    }
 
     internal sealed record MouseFacts(
         nint Message,
@@ -54,28 +62,20 @@ internal sealed class TaskbarDetector(
     private (int Slot, TaskbarSnapshot Snapshot, long At, uint Process)? mouse;
     private int generation;
     private long revision;
+    private long neutralAfterWinPress;
+    internal Action<WindowDiagnosticReason>? Diagnostic { get; set; }
 
-    internal static TaskbarDetector Register(
-        DetectionRouter router,
-        DetectionSession session,
-        CandidateSink sink,
-        Func<long> now,
-        Func<string?> displayTopology,
-        Func<string>? date = null
-    )
+    internal TaskbarDetector Register(DetectionRouter router)
     {
-        var detector = new TaskbarDetector(session, sink, now, displayTopology, date);
-        router.Subscribe(
-            new[] { ObservedKind.DisplayInvalidated },
-            (_, _) => detector.ResetInput()
-        );
-        return detector;
+        router.Subscribe(new[] { ObservedKind.DisplayInvalidated }, (_, _) => ResetInput());
+        return this;
     }
 
     internal void Start(int epoch)
     {
         Stop();
         generation = epoch;
+        neutralAfterWinPress = 0;
     }
 
     internal void Stop()
@@ -104,23 +104,44 @@ internal sealed class TaskbarDetector(
         pending.Clear();
     }
 
-    internal void Neutral(bool released) => keys.Neutral(released);
+    internal void Neutral(bool released)
+    {
+        if (keys.ProtectsWinPress && now() < neutralAfterWinPress)
+            return;
+        if (keys.Neutral(released))
+            Diagnostic?.Invoke(WindowDiagnosticReason.W12NeutralClearedHeldKeys);
+    }
 
     internal void Key(KeyFacts facts)
     {
-        var (key, down, injected, modifiers) = facts;
         if (generation == 0)
             return;
-        if (down)
+        if (facts.Down)
             mouse = null;
-        int slot = keys.Step(key, down, injected);
-        if (injected)
+        int slot = ReadSlot(facts);
+        bool accepted = slot != 0 && facts.IsWinChord;
+        if (facts.IsDigitPress)
+            Diagnostic?.Invoke(
+                accepted
+                    ? WindowDiagnosticReason.W12KeyChordAccepted
+                    : WindowDiagnosticReason.W12KeyChordRejected
+            );
+        if (accepted)
+            Add(new("key", slot, snapshot, snapshotAt, snapshotProcess));
+    }
+
+    private int ReadSlot(KeyFacts facts)
+    {
+        // A low-level Win key press reaches the hook before GetAsyncKeyState changes.
+        if (facts.IsWinPress)
+            neutralAfterWinPress = now() + NeutralPollMilliseconds;
+        int slot = keys.Step(facts.Key, facts.Down, facts.Injected);
+        if (facts.Injected)
         {
             Cancel();
             mouse = null;
         }
-        if (slot != 0 && !modifiers)
-            Add(new("key", slot, snapshot, snapshotAt, snapshotProcess));
+        return slot;
     }
 
     internal void Mouse(MouseFacts facts)
@@ -177,7 +198,10 @@ internal sealed class TaskbarDetector(
         var (origin, slot, snapshot, snapshotAt, process) = admission;
         long at = now();
         if (!Admissible(admission))
+        {
+            Diagnostic?.Invoke(WindowDiagnosticReason.W12SnapshotRejected);
             return;
+        }
         var fact = new TaskbarPending(
             session.Allocator(generation)(),
             (date ?? (() => DateTime.Now.ToString("yyyy-MM-dd")))(),
@@ -188,7 +212,10 @@ internal sealed class TaskbarDetector(
             snapshot
         );
         if (!TaskbarConfirmation.Valid(fact))
+        {
+            Diagnostic?.Invoke(WindowDiagnosticReason.W12SnapshotRejected);
             return;
+        }
         if (pending.Count >= 16)
         {
             Cancel();
@@ -254,30 +281,32 @@ internal sealed class TaskbarDetector(
 
     private void Resolve(Pending item, Completion completed)
     {
-        var (query, snapshot, process, monitor) = completed;
-        if (!MatchingResult(item, snapshot, process))
+        if (!MatchingResult(item, completed))
         {
+            Diagnostic?.Invoke(WindowDiagnosticReason.W12ResultRejected);
             item.Result.Cancel();
             item.Manager.Reset(0);
         }
-        else if (query.At > item.Fact.At)
-            Confirm(item, now(), monitor);
+        else if (completed.Query.At > item.Fact.At)
+            Confirm(item, completed);
         else
             return;
         pending.Remove(item);
     }
 
-    private bool MatchingResult(Pending item, TaskbarSnapshot snapshot, uint process) =>
-        process == item.Process
-        && item.Fact.Snapshot.Same(snapshot)
+    private bool MatchingResult(Pending item, Completion completed) =>
+        completed.Process == item.Process
+        && item.Fact.Snapshot.Same(completed.Snapshot)
         && now() - item.Fact.At is >= 0 and <= 2500;
 
-    private void Confirm(Pending item, long at, MonitorBounds? monitor)
+    private void Confirm(Pending item, Completion completed)
     {
+        long at = now();
         var input = item.Input;
         if (!item.Manager.Complete(input.Gesture, new(input.Window, new(at, input.Before))))
         {
             item.Result.Cancel();
+            Diagnostic?.Invoke(WindowDiagnosticReason.W12ResultRejected);
             return;
         }
         item.Result.Confirm(
@@ -292,9 +321,14 @@ internal sealed class TaskbarDetector(
                 true,
                 item.Fact.At - item.Fact.SnapshotAt,
                 at - item.Fact.At,
-                monitor
+                completed.Monitor
             )
         );
         item.Result.Seal();
+        Diagnostic?.Invoke(
+            item.Result.Published
+                ? WindowDiagnosticReason.W12ResultConfirmed
+                : WindowDiagnosticReason.W12ResultRejected
+        );
     }
 }

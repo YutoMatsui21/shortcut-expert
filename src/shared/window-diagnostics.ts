@@ -43,6 +43,12 @@ export const windowDiagnosticKeys = [
   "W01ReadFailed",
   "W01ShellHostChanged",
   "W01SwitcherUnknownType",
+  "W12KeyChordAccepted",
+  "W12KeyChordRejected",
+  "W12NeutralClearedHeldKeys",
+  "W12SnapshotRejected",
+  "W12ResultRejected",
+  "W12ResultConfirmed",
   "MaxDockThresholdChanged",
   "MouseDown",
   "CaptionInactivePress",
@@ -214,6 +220,15 @@ export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],
   number
 >;
+
+export function matchesWindowDiagnosticKeys(keys: unknown): boolean {
+  return (
+    Array.isArray(keys) &&
+    keys.length === windowDiagnosticKeys.length &&
+    windowDiagnosticKeys.every((key) => keys.includes(key))
+  );
+}
+
 function isDiagnosticObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }

@@ -17,10 +17,9 @@ $null = [Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRunti
 $null = [Windows.Media.Ocr.OcrLine,Windows.Foundation,ContentType=WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrWord,Windows.Foundation,ContentType=WindowsRuntime]
 $null = [Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]
-$null = [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
-$null = [Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]
-$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
 $null = [Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapPixelFormat,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapAlphaMode,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
 
 Add-Type -Namespace ShortcutExpert -Name VisualProbe -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -129,25 +128,20 @@ function Read-VisualNoticeEvidence([object[]]$lines, [string]$marker) {
 }
 
 function Read-NoticeBitmap([Drawing.Bitmap]$bitmap) {
-    $encoded = New-Object IO.MemoryStream
-    $memory = [Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
+    $rect = [Drawing.Rectangle]::new(0, 0, $bitmap.Width, $bitmap.Height)
+    $locked = $bitmap.LockBits($rect, [Drawing.Imaging.ImageLockMode]::ReadOnly, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
     try {
-        $bitmap.Save($encoded, [Drawing.Imaging.ImageFormat]::Png)
-        $writer = [Windows.Storage.Streams.DataWriter]::new($memory)
-        try {
-            $writer.WriteBytes($encoded.ToArray())
-            $null = Wait-VisualOperation ($writer.StoreAsync()) ([uint32])
-            $null = $writer.DetachStream()
-        } finally { $writer.Dispose() }
-        $memory.Seek(0)
-        $decoder = Wait-VisualOperation ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($memory)) ([Windows.Graphics.Imaging.BitmapDecoder])
-        $pixels = Wait-VisualOperation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-        try { Wait-VisualOperation ($noticeOcr.RecognizeAsync($pixels)) ([Windows.Media.Ocr.OcrResult]) }
-        finally { $pixels.Dispose() }
+        if ($locked.Stride -ne $bitmap.Width * 4) { throw 'visual-unexpected-stride' }
+        $bytes = New-Object byte[] ($locked.Stride * $locked.Height)
+        [Runtime.InteropServices.Marshal]::Copy($locked.Scan0, $bytes, 0, $bytes.Length)
     } finally {
-        $memory.Dispose()
-        $encoded.Dispose()
+        $bitmap.UnlockBits($locked)
     }
+    # OCR reads the in-memory BGRA rows without PNG encoding or decoding.
+    $buffer = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($bytes)
+    $pixels = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer($buffer, 'Bgra8', $bitmap.Width, $bitmap.Height, 'Ignore')
+    try { Wait-VisualOperation ($noticeOcr.RecognizeAsync($pixels)) ([Windows.Media.Ocr.OcrResult]) }
+    finally { $pixels.Dispose() }
 }
 
 function Test-NoticeRegion([Drawing.Rectangle]$work, [string]$marker) {
@@ -190,7 +184,7 @@ function Watch-NoticeFrames([string]$marker) {
         $finalSweep = Test-Path -LiteralPath $FinalSweepSignal
         Measure-NoticeDisplays $marker $checked
         if ($finalSweep) { return $true }
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 90
     }
     return $false
 }
