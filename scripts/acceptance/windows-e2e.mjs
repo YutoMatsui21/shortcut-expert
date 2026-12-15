@@ -278,6 +278,7 @@ async function run(report, work, config) {
       driver.executable,
       signal,
       config.mode === "--check-input-consented",
+      report,
     );
   report.winappVersion = await winAppVersion(config.winapp, signal);
   report.driverSha256 = createHash("sha256")

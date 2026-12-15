@@ -50,6 +50,8 @@ internal static class Program
             return ShellFixture.RunLaunched();
         if (args is ["--shell-consented", var route, var cli])
             return Path.IsPathFullyQualified(cli) ? ShellTrial.Run(route, cli) : 2;
+        if (args is ["--check-input-consented", "--routes"])
+            return CheckReadiness(true, routes: true);
         if (args is ["--check"] or ["--check-input-consented"])
             return CheckReadiness(args[0] == "--check-input-consented");
         if (args is [TaskbarPointReader.WorkerMode, var parent])
@@ -80,10 +82,12 @@ internal static class Program
         return fixture.IsWaiting() ? RunConsented(files, fixture) : 2;
     }
 
-    private static int CheckReadiness(bool checkInput)
+    private static int CheckReadiness(bool checkInput, bool routes = false)
     {
+        var blockedTools = routes ? WindowsTool.Blockers() : null;
         string? issue = checkInput ? ShellSurface.ActivationProblem() : null;
-        Write(issue ?? "ready");
+        var inventory = routes ? new { displays = Target.MonitorSummary(), blockedTools } : null;
+        Write(issue ?? "ready", inventory);
         return issue is null ? 0 : 2;
     }
 

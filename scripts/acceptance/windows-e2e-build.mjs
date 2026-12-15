@@ -148,18 +148,35 @@ export async function observerTaskbarSlot(
   }
 }
 
-export async function preflight(driver, signal, checkInput = false) {
+export async function preflight(driver, signal, checkInput, report) {
   await verifyDriverInput(driver, signal);
-  const argument = checkInput ? "--check-input-consented" : "--check";
-  const result = await exitCode(driver, [argument], signal);
-  if (result.code === 0) return;
+  const args = [checkInput ? "--check-input-consented" : "--check"];
+  if (checkInput && report) args.push("--routes");
+  const result = await exitCode(driver, args, signal);
+  checkReadiness(result, report);
+}
+
+function readDriverStatus(stdout) {
   let message;
   try {
-    message = JSON.parse(result.stdout);
+    message = JSON.parse(stdout);
   } catch {
     throw new ValidationFailure("driver-start-unavailable", "unavailable");
   }
-  throw driverFailure(message.state, message.data);
+  if (typeof message?.state !== "string")
+    throw new ValidationFailure("driver-start-unavailable", "unavailable");
+  return message;
+}
+
+export function checkReadiness({ code, stdout }, report) {
+  const { state, data } = readDriverStatus(stdout);
+  if (report && data?.displays) {
+    report.displays = data.displays;
+    report.blockedTools = data.blockedTools;
+  }
+  if (state !== "ready") throw driverFailure(state, data);
+  if (code !== 0)
+    throw new ValidationFailure("driver-start-unavailable", "unavailable");
 }
 
 export async function verifyDriverInput(driver, signal) {

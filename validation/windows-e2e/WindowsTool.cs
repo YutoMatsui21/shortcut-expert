@@ -11,8 +11,33 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
     private bool opened,
         closed;
 
-    internal static bool Supports(string name) =>
-        name is "settings" or "explorer" or "task-manager";
+    private static readonly string[] Tools = ["settings", "explorer", "task-manager"];
+
+    internal static bool Supports(string name) => Tools.Contains(name);
+
+    // Planning never grants permission. Re-read the same conditions at execution.
+    internal static Dictionary<string, string> Blockers()
+    {
+        var blocked = new Dictionary<string, string>();
+        foreach (string tool in Tools)
+            if (Blocker(tool) is { } reason)
+                blocked.Add(tool, reason);
+        return blocked;
+    }
+
+    private static string? Blocker(string tool)
+    {
+        try
+        {
+            if (tool == "task-manager" && !CanManageTaskManager())
+                return "task-manager-elevation-boundary";
+            return HasExisting(tool) ? "existing-system-window" : null;
+        }
+        catch (Exception)
+        {
+            return "system-query-unavailable";
+        }
+    }
 
     internal object Report =>
         new
@@ -24,10 +49,11 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
 
     internal async Task Run()
     {
-        if (route == "task-manager")
-            CheckTaskManagerAccess();
-        trial.Stage = "existing-system-window";
-        Require(!HasExisting());
+        if (Blocker(route) is { } reason)
+        {
+            trial.Stage = reason;
+            throw new InvalidOperationException();
+        }
         var key = route switch
         {
             "settings" => FixtureGesture.Shortcut("win+i", [0x5B, 0x49]),
@@ -44,11 +70,10 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         opened = true;
     }
 
-    private void CheckTaskManagerAccess()
+    private static bool CanManageTaskManager()
     {
         // A medium integrity runner cannot close a high integrity Task Manager.
         // Never request elevation or leave a newly launched task behind.
-        trial.Stage = "task-manager-elevation-boundary";
         using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
         const int tokenElevationType = 18;
         Require(
@@ -58,8 +83,9 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
                 out var token,
                 sizeof(int),
                 out _
-            ) && token is 1 or 2
+            ) && token is 1 or 2 or 3
         );
+        return token is 1 or 2;
     }
 
     internal async Task Restore()
@@ -76,11 +102,11 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         closed = true;
     }
 
-    private bool HasExisting()
+    private static bool HasExisting(string tool)
     {
-        if (route == "explorer")
+        if (tool == "explorer")
             return FindWindowW("CabinetWClass", null) != 0;
-        if (route == "task-manager")
+        if (tool == "task-manager")
             return TaskManagerRunning();
         // A suspended host may outlive normal closure. Do not reactivate
         // a live Settings window hidden by the shell on another desktop.

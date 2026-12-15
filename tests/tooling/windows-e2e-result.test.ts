@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { checkReadiness } from "../../scripts/acceptance/windows-e2e-build.mjs";
 import {
   readPersistedCounts,
   shellPassed,
@@ -834,4 +835,34 @@ void test("production exclusion needs evidence at the input hook before filterin
       observed === 2 ? null : "helper-input-mismatch",
     );
   }
+});
+
+void test("a read-only route inventory is never evidence of a successful action", () => {
+  const displays = {
+    count: 2,
+    aligned: false,
+    available: ["move-unaligned"],
+    unavailable: ["move-left"],
+  };
+  const blockedTools = { "task-manager": "task-manager-elevation-boundary" };
+  const report = {};
+  const data = { displays, blockedTools };
+  const stdout = JSON.stringify({ state: "preexisting-shell-surface", data });
+  assert.throws(
+    () => checkReadiness({ code: 2, stdout }, report),
+    /preexisting-shell-surface/,
+  );
+  assert.deepEqual(report, data);
+  const clear = {};
+  checkReadiness(
+    { code: 0, stdout: JSON.stringify({ state: "ready", data }) },
+    clear,
+  );
+  assert.deepEqual(clear, data);
+  for (const broken of [
+    { code: 1, stdout: JSON.stringify({ state: "ready", data }) },
+    { code: 0, stdout: "invalid" },
+    { code: 0, stdout },
+  ])
+    assert.throws(() => checkReadiness(broken, {}));
 });

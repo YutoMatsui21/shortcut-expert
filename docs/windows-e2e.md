@@ -16,6 +16,8 @@ x64 Windows 11 のロック解除済みローカルコンソールで、通常�
 2. `--compile-only` は入力なしでビルド、ドライバーと試験専用ヘルパーの自己試験を行う。`--check` は対話セッションと前面窓を確認する。デスクトップを取得できないときは同じチェックを本人の通常セッションで比較する。
 3. `--check-input-consented` でキーとボタンの中立、既存のシェル画面の有無を確認する。前面化だけでもスタートや検索が閉じるため、試験窓を作る前にも同じ検査を行う。`preexisting-shell-surface` では画面を操作せずに停止する。`input-media-key-not-neutral` はメディアキーだけの押下状態を、`input-not-neutral` はその他の押下を表す。[GetAsyncKeyState](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate) で押下元を特定することはできない。新しい入力が届かなくても試験外のキーは解放せず、操作を中断する。
 
+単独の `--check-input-consented` は窓を表示せず、`report.json` に画面構成から選べる別画面経路（`displays.available`）と選べない経路（`displays.unavailable`）、標準アプリの起動を見送る理由（`blockedTools`）も出力する。既存のShell画面などで中断した場合にも、取得できた範囲を残す。これは試験計画用の情報で、操作の成功や次回の安全を保証しない。実行直前にも条件を確認する。
+
 ```powershell
 $runner = 'scripts/acceptance/windows-e2e.mjs'
 $package = '.tools/validation/windows-e2e/package'

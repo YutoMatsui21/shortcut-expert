@@ -24,6 +24,7 @@ const unavailable = new Set([
   "input-not-neutral-or-interrupted",
   "hooks-or-app-launch-unavailable",
   "existing-system-window",
+  "system-query-unavailable",
   "task-manager-elevation-boundary",
   "browser-fixture-unavailable",
   "target-focus-timeout",
