@@ -350,6 +350,7 @@ export async function runBuild(config, options) {
 export async function runShell(config, shellRoute, report, measure) {
   const driver = new DesktopDriver({ ...config, shellRoute }, process.env);
   let reason;
+  let failure;
   try {
     await driver.expect("awaiting-activation");
     const activation = await config.grant(driver.pid);
@@ -363,12 +364,18 @@ export async function runShell(config, shellRoute, report, measure) {
         resume: (command) => driver.expect("shell-passed", command, 35_000),
       });
     }
+  } catch (error) {
+    failure = error;
   } finally {
     report.shell = await driver.close(40_000);
   }
+  // An existing system window can preclude an action without interrupting
+  // the safe return to standby. Never convert that return into a pass.
+  if (returnedSafely(report.shell))
+    await config.resume(driver.handoff("resume"));
+  if (failure) throw failure;
   if (!shellPassed(shellRoute, report.shell))
     throw new ValidationFailure("shell-evidence-mismatch");
-  await config.resume(driver.handoff("resume"));
   return reason;
 }
 
@@ -405,10 +412,9 @@ function rejectedClick(route, guard) {
   );
 }
 
-function shellRestored(proof) {
+function returnedSafely(proof) {
   return (
-    proof?.code === 0 &&
-    proof.interrupted === false &&
+    proof?.interrupted === false &&
     proof.releaseUnconfirmed === false &&
     confirmed(proof, "foregroundRestored", "shellRestored")
   );
@@ -434,7 +440,7 @@ function launchPassed(route, proof) {
 }
 
 export function shellPassed(route, proof) {
-  if (!shellRestored(proof)) return false;
+  if (proof?.code !== 0 || !returnedSafely(proof)) return false;
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
   if (["settings", "explorer", "task-manager"].includes(route))
     return (

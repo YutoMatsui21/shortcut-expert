@@ -103,6 +103,8 @@ internal sealed class Observations : IDisposable
             input.ConfirmSwitchSelection(selected, deadline);
     }
 
+    internal bool RecoverOnSource() => input?.RecoverOnSource() == true;
+
     internal void RecoverSwitcher(nint switcher)
     {
         if (input is null)

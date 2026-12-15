@@ -155,8 +155,13 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
                 ObserveDrag(motion.Point);
             return false;
         }
+        return RejectUnexpectedMotion(motion);
+    }
+
+    private bool RejectUnexpectedMotion(MouseData motion)
+    {
         Interruption ??= "unexpected-pointer-motion";
-        return motion.UnmarkedInjection && gesture.MultiStageDrag != null;
+        return injecting && motion.UnmarkedInjection && gesture.MultiStageDrag != null;
     }
 
     private bool BlockDragMotion(MouseData motion) =>
@@ -237,9 +242,29 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return ownership.BlockRecovery(input);
     }
 
+    private SwitchAbsence absence;
+    private bool sourceRequired;
+
+    private bool AtSource(nint foreground) =>
+        gesture.Switcher && SwitchAbsence.AtSource(foreground, target);
+
+    internal bool RecoverOnSource()
+    {
+        nint foreground = GetForegroundWindow();
+        bool source =
+            AtSource(foreground)
+            && SwitchSelection.NoSwitcher(foreground, ShellSwitcher(foreground));
+        if (!absence.Confirmed(source, LastInputTick(), Environment.TickCount64))
+            return false;
+        sourceRequired = RecoveringAlt = true;
+        return true;
+    }
+
     private bool AltRecoverySafe()
     {
         nint foreground = GetForegroundWindow();
+        if (sourceRequired && !AtSource(foreground))
+            return false;
         return RecoveringAlt && SwitchSelection.NoSwitcher(foreground, ShellSwitcher(foreground));
     }
 
@@ -427,8 +452,12 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         input.RecordPress(MouseMessage.LeftDown, new MouseData { Flags = 1 });
         var unexpected = new MouseData { Point = new(210, 90), Flags = 1 };
         // A correct coordinate at the wrong time is still an unrelated move.
+        var finished = new FixtureInput(0, gesture);
+        finished.Stop();
         return input.BlockMouse(MouseMessage.Move, unexpected)
-            && input.Interruption == "unexpected-pointer-motion";
+            && input.Interruption == "unexpected-pointer-motion"
+            && !finished.BlockMouse(MouseMessage.Move, unexpected)
+            && finished.Interruption == "unexpected-pointer-motion";
     }
 
     private static bool TestDragStop()

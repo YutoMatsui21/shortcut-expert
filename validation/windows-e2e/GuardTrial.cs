@@ -148,6 +148,8 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             SwitchSelection = other.Preview,
         };
         Require(observations.Begin(anchor, other.Handle, hold));
+        trial.PauseWaiting();
+        trial.Guard(anchor);
         await AbortSwitcher(observations, commands, hold, cli);
         trial.Guard(anchor);
         Require(stopped && switchCancelled && !Interrupted);
@@ -178,6 +180,7 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             stopped = await command.StopWhilePumping();
             Interrupted = !stopped || observations.Interruption != null;
             switchCancelled = host != 0 && observations.DismissalAdmitted(host);
+            trial.ObserveWaiting();
         }
     }
 
@@ -200,6 +203,8 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         trial.Guard(anchor);
         Require(!commands.Disconnected && observations.Interruption == null);
         Require(GetAncestor(WindowFromPhysicalPoint(point), 2) == anchor);
+        trial.PauseWaiting();
+        trial.Guard(anchor);
         await Challenge(cli, commands, observations, gesture);
         await Task.Delay(150);
         trial.Stage = "guard-result";
@@ -256,6 +261,7 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             command.Cancel("guard-stop");
             stopped = command.Stop();
             Interrupted = !stopped || (observations.Interruption != null && !rejected);
+            trial.ObserveWaiting();
             observations.StopMonitoring();
         }
     }

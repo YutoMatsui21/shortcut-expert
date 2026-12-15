@@ -14,7 +14,7 @@ const { runShell } =
 const { DesktopDriver } =
   await import("../../scripts/acceptance/windows-e2e-driver.mjs");
 
-function pinDriver() {
+function pinDriver(rejected?: { interrupted: boolean }) {
   const child = Object.assign(new EventEmitter(), {
     pid: 27,
     stdin: new PassThrough(),
@@ -44,6 +44,12 @@ function pinDriver() {
     const command = data.trim();
     requests.push(command);
     if (command === "activate-121") {
+      if (rejected) {
+        send("handoff", 456);
+        send("cleanup", { ...cleanup, ...rejected });
+        send("existing-system-window");
+        return;
+      }
       send("handoff", 234);
       send("pinned", { token: "test-only" });
     } else if (command === "resume-345") {
@@ -54,7 +60,7 @@ function pinDriver() {
   });
   child.stdin.once("end", () => {
     child.stdout.end();
-    child.emit("close", 0);
+    child.emit("close", rejected ? 1 : 0);
   });
   return { child, requests, send };
 }
@@ -65,8 +71,8 @@ type Transfer = {
   resume(command: string): Promise<unknown>;
 };
 
-function setup() {
-  peer = pinDriver();
+function setup(rejected?: { interrupted: boolean }) {
+  peer = pinDriver(rejected);
   const returned: string[] = [];
   const config = {
     app: undefined,
@@ -129,3 +135,15 @@ void test("only a fresh DWORD can authorize an input handoff", async () => {
   }
   await driver.close();
 });
+
+for (const interrupted of [false, true]) {
+  void test(`a protected system window only returns safe control (interrupted=${interrupted})`, async () => {
+    const { config, returned, report } = setup({ interrupted });
+    await assert.rejects(
+      runShell(config, "settings", report, undefined),
+      /existing-system-window/,
+    );
+    assert.deepEqual(peer.requests, ["activate-121"]);
+    assert.deepEqual(returned, interrupted ? [] : ["resume-456"]);
+  });
+}

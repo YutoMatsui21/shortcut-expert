@@ -204,7 +204,7 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         // Stop may run between the first SendInput and the next PollKeys.
         // Re-establish the same proof here, before either Esc or Alt-up.
         if (!RememberSwitcher())
-            return false;
+            return observations.RecoverOnSource();
         nint foreground = E2EWin32.GetForegroundWindow();
         string? shell = E2EWin32.ShellSwitcher(foreground);
         if (SwitchSelection.NoSwitcher(foreground, shell))

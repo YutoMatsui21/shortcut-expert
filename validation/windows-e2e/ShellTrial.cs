@@ -18,12 +18,17 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         ObserveWaiting(commands.Source.InitialInput);
     }
 
-    private void ObserveWaiting(uint? baseline = null)
+    internal void ObserveWaiting(uint? baseline = null)
     {
-        if (idle == null)
-            return;
         menuIdle = baseline ?? LastInputTick();
-        Require(idle.WatchIdle(menuIdle.Value));
+        if (idle != null)
+            Require(idle.WatchIdle(menuIdle.Value));
+    }
+
+    internal void PauseWaiting()
+    {
+        CheckWaiting();
+        idle?.StopMonitoring();
     }
 
     private string? focusIssue;
@@ -133,6 +138,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         var probe = new GuardTrial(this, route);
         try
         {
+            StartWaitingGuard();
             await probe.Run(cli, commands);
             shellRestored = true;
             return null;
@@ -143,7 +149,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         }
         finally
         {
-            interrupted = probe.Interrupted;
+            interrupted |= probe.Interrupted;
             guard = probe.Report;
         }
     }
@@ -256,8 +262,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         {
             try
             {
-                await Input(Anchor.Handle, gesture);
-                returning = LastInputTick();
+                Require(menuIdle == returning);
+                returning = await FocusClick(gesture);
                 restoration = desktop.Restore();
             }
             catch (Exception)
@@ -266,6 +272,15 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             }
         }
         return restoration;
+    }
+
+    internal async Task<uint> FocusClick(FixtureGesture gesture)
+    {
+        Require(menuIdle != null);
+        await Input(Anchor.Handle, gesture);
+        uint current = LastInputTick();
+        Require(menuIdle == current);
+        return current;
     }
 
     private async Task WaitForTests()
@@ -354,7 +369,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     private bool OtherInput() =>
         idle?.Interruption != null || (menuIdle is { } sample && LastInputTick() != sample);
 
-    internal void Guard(nint window)
+    private void CheckWaiting()
     {
         if (OtherInput())
         {
@@ -364,6 +379,11 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             Stage = "menu-other-input";
         }
         Require(!interrupted && InputDesktopName() == "Default");
+    }
+
+    internal void Guard(nint window)
+    {
+        CheckWaiting();
         Require(Neutral() && window != 0 && GetForegroundWindow() == window);
     }
 
@@ -381,12 +401,14 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     internal async Task Input(nint window, FixtureGesture gesture, bool recovery = false)
     {
         BeforeInvoke(window, recovery);
-        idle?.StopMonitoring();
         using var observations = new Observations();
         var command = new WinAppInvocation(null, observations);
         try
         {
-            Require(observations.Begin(window, 0, gesture) && command.Start(cli, window, gesture));
+            Require(observations.Begin(window, 0, gesture));
+            PauseWaiting();
+            Guard(window);
+            Require(command.Start(cli, window, gesture));
             await PollInput(command, observations, recovery);
         }
         finally

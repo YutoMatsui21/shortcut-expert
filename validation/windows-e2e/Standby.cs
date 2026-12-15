@@ -197,8 +197,8 @@ internal sealed class Standby(
             return "standby-panel-covered";
         try
         {
-            await trial.Input(Anchor.Handle, gesture);
-            verified = LastInputTick();
+            trial.ObserveWaiting(verified.Value);
+            verified = await trial.FocusClick(gesture);
             clicked = true;
             return CommandProblem(request);
         }

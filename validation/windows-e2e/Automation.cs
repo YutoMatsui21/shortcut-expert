@@ -102,8 +102,8 @@ internal sealed class Automation(
 
     private string ReturnToDriver()
     {
-        returning = LastInputTick();
-        return desktop.Restore();
+        returning ??= LastInputTick();
+        return returning == LastInputTick() ? desktop.Restore() : "restore-interrupted";
     }
 
     private void ReportCleanup(Observations observations, bool browserStopped)
@@ -256,6 +256,7 @@ internal sealed class Automation(
         }
         if (focusClick)
         {
+            returning = LastInputTick();
             observations.StopMonitoring();
             Write("app-exit", product.ExitCode);
             context.ExitThread();
@@ -314,8 +315,10 @@ internal sealed class Automation(
 
     private bool TryReturnFocus(Observations observations)
     {
+        var current = LastInputTick();
         if (!CanRestore(observations))
             return false;
+        returning = current;
         observations.StopMonitoring();
         restoration = ReturnToDriver();
         if (restoration != "restore-denied")
@@ -333,7 +336,9 @@ internal sealed class Automation(
 
     private bool BeginFocusClick(Target form, FixtureGesture gesture, Observations observations)
     {
-        if (!observations.Begin(form.Handle, 0, gesture))
+        if (returning != LastInputTick() || !observations.Begin(form.Handle, 0, gesture))
+            return false;
+        if (returning != LastInputTick())
             return false;
         focusClick = true;
         restoration = null;

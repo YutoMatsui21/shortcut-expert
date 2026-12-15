@@ -202,3 +202,32 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
         }
     }
 }
+
+// A later hook can swallow Tab. Keep checking for a late switcher before
+// releasing just our Alt on the original fixture. Never send Esc here.
+internal struct SwitchAbsence
+{
+    private (uint Input, long Since)? first;
+
+    internal static bool AtSource(nint foreground, nint target) =>
+        foreground == target
+        && ForegroundSnapshot.Owns(target)
+        && IsWindowVisible(target)
+        && !Cloaked(target)
+        && OnlyLeftAlt();
+
+    internal bool Confirmed(bool onSource, uint input, long now)
+    {
+        if (!onSource)
+        {
+            first = null;
+            return false;
+        }
+        if (first is not { } start || start.Input != input)
+        {
+            first = (input, now);
+            return false;
+        }
+        return now - start.Since >= 800;
+    }
+}

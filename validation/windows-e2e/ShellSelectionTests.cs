@@ -27,8 +27,20 @@ internal static class ShellSelectionTests
             InputCommands,
             Overlays,
             Switches,
+            SuppressedTab,
         ];
         return controls.All(check => check());
+    }
+
+    private static bool SuppressedTab()
+    {
+        var absent = new SwitchAbsence();
+        return !absent.Confirmed(true, 3, 0)
+            && !absent.Confirmed(true, 3, 799)
+            && !absent.Confirmed(false, 3, 800)
+            && !absent.Confirmed(true, 3, 801)
+            && !absent.Confirmed(true, 4, 1601)
+            && absent.Confirmed(true, 4, 2401);
     }
 
     private static bool Switches()
