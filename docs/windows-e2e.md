@@ -10,7 +10,7 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 
 タスクバーの探索には WinApp CLI を使う。W12 のキー試行とクリック試行では、製品側観測と番号を照合する。クリック試行では独立したネイティブ UI Automation で押下時にもアイコンを確認する。複数 Tab の選択確認は Alt の解放前に行う。CLI の UI 待機は UI に現れる条件に使い、試行制御・押下と解放・WinEvent・記録確定・後片付けの判定はランナーが扱う。
 
-同じ座標でも、WPF UI Automation を呼んだプロセスではネイティブ照会がタスクバーのボタンを返さなくなることがある。クリックの照会は WPF UI Automation を使わない子プロセスで行う。`taskbar-native-point-resolved-to-root` は、Win32 の照会でタスクバーの HWND が得られても、ネイティブ UI Automation が個別のアイコンを返さなかったことを示す。この場合はクリックを中断する。
+WPF UI Automation では、同じタスクバーに対して Button の一覧や座標からのアイコン取得に失敗する環境がある。製品の一覧照会と試験用の座標照会は、いずれもネイティブ UI Automation を使う別プロセスで行う。`taskbar-native-point-resolved-to-root` は、Win32 の照会でタスクバーの HWND が得られても、ネイティブ UI Automation が個別のアイコンを返さなかったことを示す。この場合はクリックを中断する。
 
 ## 実行手順
 

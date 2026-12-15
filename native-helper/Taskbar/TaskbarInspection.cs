@@ -1,34 +1,28 @@
-using System.Windows.Automation;
 using static NativeMethods;
+using static ShortcutExpert.Detection.NativeUia;
+using Rect = System.Windows.Rect;
 
 namespace ShortcutExpert.Detection;
 
 // The UIA worker reads geometry and button ordering without changing shell state.
 internal static class TaskbarInspection
 {
-    internal static TaskbarSnapshot Read()
+    internal static TaskbarSnapshot Read(nint client)
     {
         nint bar = FindWindowW("Shell_TrayWnd", null);
         if (!IsVisibleTaskbar(bar))
             return TaskbarSnapshot.Unknown;
-        var root = AutomationElement.FromHandle(bar);
-        var bounds = root.Current.BoundingRectangle;
+        using var root = FromWindow(client, bar);
+        var bounds = NativeTaskbarButtons.Bounds(root.Value, cached: false);
         if (!ValidTaskbarBounds(bar, bounds))
             return TaskbarSnapshot.Unknown;
-        var buttons = root.FindAll(
-            TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)
-        );
+        var buttons = NativeTaskbarButtons.Find(client, root.Value);
         return Snapshot(bar, bounds, ReadItems(buttons, bounds));
     }
 
     private static bool IsVisibleTaskbar(nint bar) => bar != 0 && IsWindowVisible(bar);
 
-    private static TaskbarSnapshot Snapshot(
-        nint bar,
-        System.Windows.Rect bounds,
-        List<TaskbarItem>? items
-    )
+    private static TaskbarSnapshot Snapshot(nint bar, Rect bounds, List<TaskbarItem>? items)
     {
         if (items is not { Count: > 0 })
             return TaskbarSnapshot.Unknown;
@@ -47,21 +41,18 @@ internal static class TaskbarInspection
     }
 
     // RTL and vertical layouts have no verified slot ordering.
-    private static bool ValidTaskbarBounds(nint bar, System.Windows.Rect bounds) =>
+    private static bool ValidTaskbarBounds(nint bar, Rect bounds) =>
         !bounds.IsEmpty
-        && !(bounds.Width <= bounds.Height)
+        && bounds.Width > bounds.Height
         && (GetWindowStyle(bar, -20).ToInt64() & 0x00400000) == 0;
 
-    private static List<TaskbarItem>? ReadItems(
-        AutomationElementCollection buttons,
-        System.Windows.Rect bounds
-    )
+    private static List<TaskbarItem>? ReadItems(IEnumerable<nint> buttons, Rect bounds)
     {
         var items = new List<TaskbarItem>();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (AutomationElement button in buttons)
+        foreach (nint button in buttons)
         {
-            var item = ReadItem(button.Current, bounds);
+            var item = ReadItem(button, bounds);
             if (!item.Valid)
                 return null;
             if (item.Value is not { } value)
@@ -80,42 +71,28 @@ internal static class TaskbarInspection
         return true;
     }
 
-    private static (bool Valid, TaskbarItem? Value) ReadItem(
-        AutomationElement.AutomationElementInformation current,
-        System.Windows.Rect bounds
-    )
+    private static (bool Valid, TaskbarItem? Value) ReadItem(nint element, Rect bounds)
     {
-        string id = current.AutomationId,
-            cls = current.ClassName;
-        if (VisibleOverflow(current, id))
+        string id = Text(element, CachedId),
+            cls = Text(element, CachedClass);
+        bool offscreen = Int(element, CachedOffscreen) != 0;
+        if (id.Contains("Overflow", StringComparison.OrdinalIgnoreCase) && !offscreen)
             return (false, null);
         bool appId = id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase);
         bool appClass = cls.Contains("TaskListButton", StringComparison.OrdinalIgnoreCase);
         if ((appId, appClass) is (false, false))
             return (true, null);
-        var rect = current.BoundingRectangle;
         if ((appId, appClass) is not (true, true))
             return (false, null);
-        return UsableItem(current, rect, bounds)
+        var rect = NativeTaskbarButtons.Bounds(element, cached: true);
+        bool enabled = Int(element, CachedEnabled) != 0;
+        return !offscreen && enabled && InsideTaskbar(rect, bounds)
             ? (true, new(id, rect.X, rect.Y, rect.Width, rect.Height))
             : (false, null);
     }
 
-    private static bool VisibleOverflow(
-        AutomationElement.AutomationElementInformation current,
-        string id
-    ) => id.Contains("Overflow", StringComparison.OrdinalIgnoreCase) && !current.IsOffscreen;
-
-    private static bool UsableItem(
-        AutomationElement.AutomationElementInformation current,
-        System.Windows.Rect rect,
-        System.Windows.Rect bounds
-    ) => !current.IsOffscreen && current.IsEnabled && ValidItemBounds(rect, bounds);
-
-    private static bool ValidItemBounds(System.Windows.Rect rect, System.Windows.Rect bounds) =>
-        !rect.IsEmpty && HasArea(rect) && bounds.Contains(rect);
-
-    private static bool HasArea(System.Windows.Rect rect) => !(rect.Width <= 0 || rect.Height <= 0);
+    private static bool InsideTaskbar(Rect rect, Rect bounds) =>
+        !rect.IsEmpty && bounds.Contains(rect);
 
     private static bool HasOverlap(List<TaskbarItem> items)
     {

@@ -1,35 +1,32 @@
 using System.Runtime.InteropServices;
-using Rect = E2EWin32.Rect;
+using static ShortcutExpert.Detection.NativeUia;
 
 internal sealed partial class NativeTaskbarPoint
 {
     private nint FindUniqueButton(nint tray, string appId)
     {
-        Marshal.ThrowExceptionForHR(
-            Method<ElementFromHandle>(client, 6)(client, tray, out nint root)
-        );
-        using var source = new ComReference(root);
+        using var source = FromWindow(Client, tray);
+        nint root = source.Value;
         using var compact = IdCondition("Appid:" + appId);
         using var spaced = IdCondition("Appid: " + appId);
         Marshal.ThrowExceptionForHR(
-            Method<JoinConditions>(client, 28)(
-                client,
+            Method<JoinConditions>(Client, 28)(
+                Client,
                 compact.Value,
                 spaced.Value,
                 out nint condition
             )
         );
-        using var criteria = new ComReference(condition);
+        using var criteria = new Reference(condition);
         Marshal.ThrowExceptionForHR(Method<FindAll>(root, 6)(root, 4, condition, out nint array));
-        using var matches = new ComReference(array);
-        Marshal.ThrowExceptionForHR(Method<ReadBool>(array, 3)(array, out int count));
-        if (count != 1)
+        using var matches = new Reference(array);
+        if (Int(array, 3) != 1)
             return 0;
         Marshal.ThrowExceptionForHR(Method<ArrayElement>(array, 4)(array, 0, out nint element));
         return element;
     }
 
-    private ComReference IdCondition(string id)
+    private Reference IdCondition(string id)
     {
         nint bstr = Marshal.StringToBSTR(id);
         try
@@ -37,7 +34,7 @@ internal sealed partial class NativeTaskbarPoint
             NativeVariant value = new() { Type = 8, Bstr = bstr }; // VT_BSTR
             // CreatePropertyConditionEx, AutomationIdProperty, IgnoreCase.
             Marshal.ThrowExceptionForHR(
-                Method<IdPropertyCondition>(client, 24)(client, 30011, value, 1, out nint condition)
+                Method<IdPropertyCondition>(Client, 24)(Client, 30011, value, 1, out nint condition)
             );
             return new(condition);
         }
@@ -47,35 +44,11 @@ internal sealed partial class NativeTaskbarPoint
         }
     }
 
-    private static Rect Bounds(nint element, int slot)
-    {
-        Marshal.ThrowExceptionForHR(Method<ReadBounds>(element, slot)(element, out Rect rect));
-        return rect;
-    }
-
-    private readonly record struct ComReference(nint Value) : IDisposable
-    {
-        public void Dispose()
-        {
-            if (Value != 0)
-                Marshal.Release(Value);
-        }
-    }
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int ElementFromHandle(nint automation, nint window, out nint element);
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int CreateCondition(nint automation, out nint condition);
-
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int FindAll(nint element, int scope, nint condition, out nint array);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ArrayElement(nint array, int index, out nint element);
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int ReadBounds(nint element, out Rect rect);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int IdPropertyCondition(

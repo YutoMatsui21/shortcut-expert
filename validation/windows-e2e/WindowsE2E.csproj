@@ -9,6 +9,7 @@
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../native-helper/Core/NativeUia.cs" Link="NativeUia.cs" />
     <Compile Include="../../native-helper/Core/UiaWorker.cs" Link="UiaWorker.cs" />
   </ItemGroup>
 </Project>

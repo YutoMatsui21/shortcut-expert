@@ -14,27 +14,38 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
 
     public void Dispose() => worker.Dispose();
 
-    internal static int RunWorker(int parentId, bool fixture = false) =>
-        UiaWorker.Run(
+    internal static int RunWorker(int parentId, bool fixture = false)
+    {
+        NativeUia.Reference? client = null;
+        TaskbarSnapshot Read()
+        {
+            client ??= NativeUia.Connect();
+            return TaskbarInspection.Read(client.Value.Value);
+        }
+        return UiaWorker.Run(
             parentId,
             command =>
                 command switch
                 {
-                    "snapshot" => WorkerSnapshot(fixture, delay: false),
-                    "delay" when fixture => WorkerSnapshot(fixture, delay: true),
+                    "snapshot" => WorkerSnapshot(Read, fixture, delay: false),
+                    "delay" when fixture => WorkerSnapshot(Read, fixture, delay: true),
                     _ => null,
-                }
+                },
+            () => client?.Dispose()
         );
+    }
 
-    private static TaskbarSnapshot WorkerSnapshot(bool fixture, bool delay)
+    private static TaskbarSnapshot WorkerSnapshot(
+        Func<TaskbarSnapshot> read,
+        bool fixture,
+        bool delay
+    )
     {
         try
         {
             if (delay)
                 Thread.Sleep(10000);
-            return fixture
-                ? new(null, 1, 0, 0, 100, 20, [new("fixture", 0, 0, 20, 20)])
-                : TaskbarInspection.Read();
+            return fixture ? new(null, 1, 0, 0, 100, 20, [new("fixture", 0, 0, 20, 20)]) : read();
         }
         catch
         {
