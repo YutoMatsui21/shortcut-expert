@@ -15,6 +15,11 @@ void test(
         "-Command",
         String.raw`
           $ErrorActionPreference = 'Stop'
+          foreach ($script in Get-ChildItem -LiteralPath ./scripts/acceptance -Filter 'windows-notification-*.ps1') {
+              $parseErrors = $null
+              $null = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$parseErrors)
+              if ($parseErrors) { throw ('invalid Windows PowerShell script: ' + $script.Name) }
+          }
           . ./scripts/acceptance/windows-notification-text.ps1
           . ./scripts/acceptance/windows-notification-banner.ps1
           $nonce = 'fixture'

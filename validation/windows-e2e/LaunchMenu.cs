@@ -29,17 +29,20 @@ internal sealed class LaunchMenu(ShellTrial trial)
         await OpenMenu(search);
         var item = await ResolveItem(search);
         if (!search && item == null)
-        {
-            await Restore();
-            trial.Stage = "start-refresh";
-            Require(Closed() && trial.App.Stopped);
-            reopened = true;
-            await OpenMenu(false);
-            item = await ResolveItem(false);
-        }
+            item = await ReopenStart();
         if (item == null)
             throw new InvalidOperationException();
         await LaunchItem(search, item);
+    }
+
+    private async Task<ShellNode?> ReopenStart()
+    {
+        await Restore();
+        trial.Stage = "start-refresh";
+        Require(Closed() && trial.App.Stopped);
+        reopened = true;
+        await OpenMenu(false);
+        return await ResolveItem(false);
     }
 
     private async Task OpenMenu(bool search)
@@ -70,39 +73,45 @@ internal sealed class LaunchMenu(ShellTrial trial)
         Require(trial.App.Stopped && item.InWindow(host));
         trial.Stage = "menu-invoke";
         if (search)
-        {
-            await Task.Delay(700);
-            var refresh = FindSearch(await trial.Controls.Read(host), Label);
-            Require(
-                refresh != null
-                    && refresh.AutomationId == item.AutomationId
-                    && refresh.Name == item.Name
-                    && refresh.InWindow(host)
-            );
-            trial.BeforeInvoke(foreground);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            bool Permit() => !deadline.IsCancellationRequested && trial.CanSubmitSearch();
-            Require(
-                await Task.Run(() => SearchResult.Invoke(host, item, Label, Permit))
-                    .WaitAsync(deadline.Token)
-            );
-        }
+            await InvokeSearch(item);
         else
         {
-            var title = item.Tree().Single(n => n.Name == Label && n.Type == "Text" && n.Visible);
+            var title = item.Tree().Single(n => n.Name == Label && n.VisibleText);
             await ClickStart(title, ShellPoint.Start);
         }
-        trial.Stage = "menu-process";
-        await Until(() =>
-            trial.App.Window is var launched
-            && launched != 0
-            && IsWindowVisible(launched)
-            && !Cloaked(launched)
+        await ConfirmLaunch(search);
+    }
+
+    private async Task InvokeSearch(ShellNode item)
+    {
+        await Task.Delay(700);
+        var refresh = FindSearch(await trial.Controls.Read(host), Label);
+        Require(
+            refresh != null
+                && refresh.AutomationId == item.AutomationId
+                && refresh.Name == item.Name
+                && refresh.InWindow(host)
         );
+        trial.BeforeInvoke(foreground);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        bool Permit() => !deadline.IsCancellationRequested && trial.CanSubmitSearch();
+        Require(
+            await Task.Run(() => SearchResult.Invoke(host, item, Label, Permit))
+                .WaitAsync(deadline.Token)
+        );
+    }
+
+    private bool AppVisible(nint window) =>
+        window != 0 && IsWindowVisible(window) && !Cloaked(window);
+
+    private async Task ConfirmLaunch(bool search)
+    {
+        trial.Stage = "menu-process";
+        await Until(() => AppVisible(trial.App.Window));
         trial.Stage = "menu-visible";
         await Task.Delay(200);
         nint window = trial.App.Window;
-        Require(window != 0 && IsWindowVisible(window) && !Cloaked(window));
+        Require(AppVisible(window));
         var active = GetForegroundWindow();
         Require(active == window || active == trial.Anchor.Handle || active == foreground);
         trial.Guard(active);
@@ -144,45 +153,61 @@ internal sealed class LaunchMenu(ShellTrial trial)
                 == 1
         );
         Require(await SearchResult.CheckBox(host, "").WaitAsync(TimeSpan.FromSeconds(4)));
+        await SendQuery();
+        await Task.Delay(500);
+        trial.Stage = "search-value";
+        Require(await SearchResult.CheckBox(host, Label).WaitAsync(TimeSpan.FromSeconds(4)));
+    }
+
+    private async Task SendQuery()
+    {
         trial.Stage = "search-type";
         var packets = Label
             .ToUpperInvariant()
             .SelectMany(key => new[] { (int)key, -key })
             .ToArray();
         await trial.Input(host, new($"send-keys text={Label} --via send-input", packets));
-        await Task.Delay(500);
-        trial.Stage = "search-value";
-        Require(await SearchResult.CheckBox(host, Label).WaitAsync(TimeSpan.FromSeconds(4)));
+    }
+
+    private async Task<ShellNode[]> ReadItems(bool search)
+    {
+        trial.Stage = "item-guard";
+        trial.Guard(foreground);
+        trial.Stage = "item-read";
+        var nodes = await trial.Controls.Read(host);
+        trial.Stage = search ? "search-item" : "start-item";
+        matchingName |= nodes.Any(n =>
+            n.Name?.Contains(Label, StringComparison.OrdinalIgnoreCase) == true
+        );
+        clipped |= nodes.Any(n => n.HasMoreChildren);
+        return nodes;
     }
 
     private async Task<ShellNode?> ResolveItem(bool search)
     {
-        trial.Stage = search ? "search-item" : "start-item";
+        // Reopening Start closes the category. Only scope the lookup to a
+        // ListView if this particular menu was expanded by us.
+        bool expanded = false;
         for (int attempt = 0; attempt < 6; attempt++)
         {
-            trial.Stage = "item-guard";
-            trial.Guard(foreground);
-            trial.Stage = "item-read";
-            var nodes = await trial.Controls.Read(host);
-            trial.Stage = search ? "search-item" : "start-item";
-            matchingName |= nodes.Any(n =>
-                n.Name?.Contains(Label, StringComparison.OrdinalIgnoreCase) == true
-            );
-
-            clipped |= nodes.Any(n => n.HasMoreChildren);
-            var item = search
-                ? FindSearch(nodes, Label)
-                : FindStart(nodes, Label, categoryOpened && !reopened);
+            var nodes = await ReadItems(search);
+            var item = search ? FindSearch(nodes, Label) : FindStart(nodes, Label, expanded);
             if (item != null)
                 return item;
-            if (!search && attempt == 1 && !categoryOpened && FindOther(nodes) is { } category)
-            {
-                await ClickStart(category, ShellPoint.OtherCategory);
-                categoryOpened = true;
-            }
+            if (!search && attempt == 1)
+                expanded = await OpenOther(nodes);
             await Task.Delay(600);
         }
         return null;
+    }
+
+    private async Task<bool> OpenOther(ShellNode[] nodes)
+    {
+        if (FindOther(nodes) is not { } category)
+            return false;
+        await ClickStart(category, ShellPoint.OtherCategory);
+        categoryOpened = true;
+        return true;
     }
 
     internal static ShellNode? FindOther(ShellNode[] nodes)
@@ -215,14 +240,25 @@ internal sealed class LaunchMenu(ShellTrial trial)
     internal static ShellNode? FindSearch(ShellNode[] nodes, string label)
     {
         var hit = nodes.SingleOrDefault(n => n.IsSearchItem(label));
-        return
-            hit != null
-            && nodes.Any(n => n.Type == "Text" && n.Visible && n.Name == label)
-            && nodes.Any(n => n.Type == "Text" && n.Visible && n.Name is "アプリ" or "App")
-            && nodes.Count(n => n.AutomationId == hit.AutomationId) == 1
-            ? hit
-            : null;
+        if (hit == null)
+            return null;
+        var text = nodes.Where(n => n.VisibleText).Select(n => n.Name).ToArray();
+        if (!text.Contains(label) || !text.Any(t => t is "アプリ" or "App"))
+            return null;
+        return nodes.Count(n => n.AutomationId == hit.AutomationId) == 1 ? hit : null;
     }
+
+    private bool ActiveMenu(nint current) =>
+        current == foreground
+        && ShellSurface.Owner(current) is ShellSurface.Search or ShellSurface.Start;
+
+    private bool OriginalMenuOpen(nint current) =>
+        current == foreground
+        && host != 0
+        && (
+            host == ShellSurface.Menu(ShellSurface.Start)
+            || host == ShellSurface.Menu(ShellSurface.Search)
+        );
 
     internal async Task Restore()
     {
@@ -230,21 +266,9 @@ internal sealed class LaunchMenu(ShellTrial trial)
         var current = GetForegroundWindow();
         if (current == trial.Anchor.Handle && Closed())
             return;
-        Require(
-            trial.App.Owns(current)
-                || current == foreground
-                    && ShellSurface.Owner(current) is ShellSurface.Search or ShellSurface.Start
-        );
+        Require(trial.App.Owns(current) || ActiveMenu(current));
         trial.Guard(current);
-        if (
-            current == foreground
-            && host != 0
-            && !Closed()
-            && (
-                host == ShellSurface.Menu(ShellSurface.Start)
-                || host == ShellSurface.Menu(ShellSurface.Search)
-            )
-        )
+        if (OriginalMenuOpen(current))
         {
             await trial.Input(current, FixtureGesture.Shortcut("esc", [0x1B]), recovery: true);
             await Until(Closed);

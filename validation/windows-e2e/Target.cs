@@ -1,5 +1,5 @@
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using static CaptionSurface;
 using static E2EWin32;
 using Point = E2EWin32.Point;
 
@@ -43,19 +43,23 @@ internal sealed partial class Target : Form
         ShowInTaskbar = !action.IsTaskbar();
         if (action.InitiallyMaximized())
             WindowState = FormWindowState.Maximized;
-        surface.MouseClick += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Right)
-                rightClicks++;
-            if (e.Button == MouseButtons.Left)
-                leftClicks++;
-        };
-        surface.MouseDoubleClick += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left)
-                doubleClicks++;
-        };
+        surface.MouseClick += CountClick;
+        surface.MouseDoubleClick += CountDoubleClick;
         Controls.Add(surface);
+    }
+
+    private void CountClick(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Right)
+            rightClicks++;
+        if (e.Button == MouseButtons.Left)
+            leftClicks++;
+    }
+
+    private void CountDoubleClick(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+            doubleClicks++;
     }
 
     internal string Prepare()
@@ -66,6 +70,11 @@ internal sealed partial class Target : Form
             return issue;
         if (!action.FromCaption() && action.Caption() == null)
             return "target-ready";
+        return PrepareCaption(window);
+    }
+
+    private string PrepareCaption(nint window)
+    {
         if (PointerStart(window) is not { } point)
         {
             DelayedSurface = SurfaceProblem(window);
@@ -137,30 +146,28 @@ internal sealed partial class Target : Form
     {
         nint window = Handle;
         gesture = null;
+        if (PrepareFrame(window) is { } issue)
+            return issue;
+        gesture = FixtureGesture.Keyboard(action, slot);
+        if (gesture is not null)
+            return null;
+        if (action.IsBackground())
+            return PlanBackground(alternate!, out gesture);
+        if (action == FixtureAction.TaskbarClick)
+            return PlanOther(FindWindowW("Shell_TrayWnd", null), taskbar, out gesture);
+        return PlanPointer(window, out gesture);
+    }
+
+    private string? PrepareFrame(nint window)
+    {
         if (Issue(window) is { } issue)
             return issue;
         if (moveLayout is not null && !MonitorMatches(window, moveLayout[0].Id))
             return "monitor-layout-changed";
         workArea = Screen.FromHandle(window).WorkingArea;
-        if (
-            (OverlayKeys.Applies(action) || action == FixtureAction.TaskbarEmpty)
-            && !GetWindowRect(window, out beforeDrag)
-        )
+        if (action.NeedsInitialFrame() && !GetWindowRect(window, out beforeDrag))
             return "fixture-frame-unavailable";
-        gesture = FixtureGesture.Keyboard(action, slot);
-        if (gesture is not null)
-            return null;
-        if (
-            action
-            is FixtureAction.BackgroundClick
-                or FixtureAction.BackgroundMax
-                or FixtureAction.BackgroundMin
-                or FixtureAction.BackgroundMinMax
-        )
-            return PlanBackground(alternate!, out gesture);
-        if (action == FixtureAction.TaskbarClick)
-            return PlanOther(FindWindowW("Shell_TrayWnd", null), taskbar, out gesture);
-        return PlanPointer(window, out gesture);
+        return null;
     }
 
     private string? PlanBackground(Target other, out FixtureGesture? gesture)
@@ -187,12 +194,9 @@ internal sealed partial class Target : Form
 
     internal FixtureGesture? FocusClick()
     {
-        if (
-            !IsHandleCreated
-            || GetForegroundWindow() != Handle
-            || InputDesktopName() != "Default"
-            || !Neutral()
-        )
+        if (!IsHandleCreated || GetForegroundWindow() != Handle)
+            return null;
+        if (InputDesktopName() != "Default" || !Neutral())
             return null;
         return VisibleClientPoint() is { } point
             ? FixtureGesture.Click(FixtureAction.SameClick, point)
@@ -251,17 +255,7 @@ internal sealed partial class Target : Form
         {
             if (!GetWindowRect(window, out beforeDrag))
                 return "fixture-frame-unavailable";
-            var other = action == FixtureAction.SnapCancel ? workArea : moveLayout![1].WorkArea;
-            gesture = FixtureGesture.DragSequence(
-                action,
-                start,
-                new(
-                    action == FixtureAction.SnapCancel
-                        ? other.Left + 1
-                        : other.Left + other.Width / 2,
-                    other.Top + other.Height / 2
-                )
-            );
+            gesture = CancellationDrag(start);
         }
         else if (
             action
@@ -278,18 +272,31 @@ internal sealed partial class Target : Form
         }
         else if (action is FixtureAction.CompoundMax or FixtureAction.CompoundQuarter)
         {
-            workArea = moveLayout![1].WorkArea;
-            int x =
-                action == FixtureAction.CompoundMax
-                    ? workArea.Left + workArea.Width / 2
-                    : workArea.Left + 1;
-            gesture = FixtureGesture.DragTo(start, new(x, workArea.Top + 1));
+            gesture = CompoundDrag(start);
         }
         else if (DragDestination() is { } end)
             gesture = FixtureGesture.DragTo(start, end);
         else
             gesture = FixtureGesture.Click(action, start);
         return null;
+    }
+
+    private FixtureGesture CancellationDrag(Point start)
+    {
+        bool snap = action == FixtureAction.SnapCancel;
+        var other = snap ? workArea : moveLayout![1].WorkArea;
+        int x = snap ? other.Left + 1 : other.Left + other.Width / 2;
+        return FixtureGesture.DragSequence(action, start, new(x, other.Top + other.Height / 2));
+    }
+
+    private FixtureGesture CompoundDrag(Point start)
+    {
+        workArea = moveLayout![1].WorkArea;
+        int x =
+            action == FixtureAction.CompoundMax
+                ? workArea.Left + workArea.Width / 2
+                : workArea.Left + 1;
+        return FixtureGesture.DragTo(start, new(x, workArea.Top + 1));
     }
 
     private Point? DragDestination()
@@ -335,123 +342,10 @@ internal sealed partial class Target : Form
             : "fixture-in-unexpected-state";
     }
 
-    private string SurfaceProblem(nint window)
-    {
-        if (!action.FromCaption())
-            return "caption-button-unavailable";
-        if (!GetWindowRect(window, out var frame))
-            return "fixture-frame-unavailable";
-        Point middle = new(
-            (frame.Left + frame.Right) / 2,
-            frame.Top + 24 * (int)GetDpiForWindow(window) / 96
-        );
-        var root = GetAncestor(WindowFromPhysicalPoint(middle), 2);
-        if (root == window)
-            return "caption-hit-mismatch";
-        if (root == 0)
-            return "caption-no-surface";
-        if (ShellSwitcher(root) != null)
-            return "caption-covered-switcher";
-        if (ShellSurface.Owner(root) != null)
-            return "caption-covered-shell";
-        if ((GetWindowLongPtrW(root, -20).ToInt64() & 8) != 0)
-            return "caption-covered-topmost";
-        if (root == CoverReference)
-            return "caption-covered-anchor";
-        if (Cloaked(window))
-            return "caption-source-cloaked";
-        if (Cloaked(root))
-            return "caption-covered-cloaked";
-        if (!Screen.AllScreens.Any(s => s.Bounds.Contains(middle.X, middle.Y)))
-            return "caption-source-offscreen";
-        GetWindowThreadProcessId(root, out var pid);
-        return pid == Environment.ProcessId ? "caption-covered-fixture" : "caption-covered-other";
-    }
-
-    private static Point? CaptionPoint(nint window)
-    {
-        if (!GetWindowRect(window, out var frame))
-            return null;
-        int scale = (int)GetDpiForWindow(window);
-        foreach (int percent in new[] { 33, 50, 20, 40, 60 })
-            for (int offset = 20; offset <= 36; offset += 3)
-            {
-                int x = frame.Left + (frame.Right - frame.Left) * percent / 100;
-                Point candidate = new(x, frame.Top + offset * scale / 96);
-                if (ButtonAt(window, candidate, 2))
-                    return candidate;
-            }
-        return null;
-    }
-
-    private static Point? ButtonPoint(nint window, CaptionButton button) =>
-        ReadButtonBounds(window, button) is { } bounds
-            ? VisibleButtonPoint(window, bounds)
-            : HitTestButton(window, ButtonHit(button));
-
-    internal static bool CaptionButtonMatches(nint window, Point point, CaptionButton button) =>
-        ReadButtonBounds(window, button) is { } bounds
-            ? point.X >= bounds.Left
-                && point.X < bounds.Right
-                && point.Y >= bounds.Top
-                && point.Y < bounds.Bottom
-            : ButtonAt(window, point, ButtonHit(button));
-
-    private static int ButtonHit(CaptionButton button) =>
-        button switch
-        {
-            CaptionButton.Maximize => 9,
-            CaptionButton.Close => 20,
-            _ => 8,
-        };
-
-    private static Rect? ReadButtonBounds(nint window, CaptionButton caption)
-    {
-        var title = new TitleBarInfo
-        {
-            Size = (uint)Marshal.SizeOf<TitleBarInfo>(),
-            State = new uint[6],
-            Bounds = new Rect[6],
-        };
-        ReadTitleBar(window, 0x33f, 0, ref title);
-        int index = (int)caption;
-        Rect button = title.Bounds[index];
-        return (title.State[index] & 0x18001) == 0 && button.HasArea ? button : null;
-    }
-
-    private static Point? VisibleButtonPoint(nint window, Rect bounds)
-    {
-        int width = bounds.Right - bounds.Left;
-        int y = bounds.Top + (bounds.Bottom - bounds.Top) / 2;
-        int middle = bounds.Left + width / 2;
-        int inset = width / 4;
-        foreach (int x in new[] { middle, middle - inset, middle + inset })
-        {
-            Point point = new(x, y);
-            if (GetAncestor(WindowFromPhysicalPoint(point), 2) == window)
-                return point;
-        }
-        return null;
-    }
-
-    private static Point? HitTestButton(nint window, int location)
-    {
-        if (!GetWindowRect(window, out Rect frame))
-            return null;
-        int scale = (int)GetDpiForWindow(window);
-        for (int dipY = 14; dipY <= 28; dipY += 7)
-        for (int dipX = 10; dipX <= 180; dipX += 5)
-        {
-            Point candidate = new(frame.Right - dipX * scale / 96, frame.Top + dipY * scale / 96);
-            if (ButtonAt(window, candidate, location))
-                return candidate;
-        }
-        return null;
-    }
-
-    private static bool ButtonAt(nint window, Point point, int hit) =>
-        GetAncestor(WindowFromPhysicalPoint(point), 2) == window
-        && SendMessageW(window, 0x84, 0, (point.X & 65535) | (point.Y << 16)) == hit;
+    private string SurfaceProblem(nint window) =>
+        action.FromCaption()
+            ? CaptionSurface.Problem(window, CoverReference)
+            : "caption-button-unavailable";
 
     internal object Result(nint window, nint alternate) =>
         new
@@ -472,29 +366,30 @@ internal sealed partial class Target : Form
             or FixtureAction.MaximizeDrag => IsZoomed(window),
             FixtureAction.Minimize or FixtureAction.MinimizeMax or FixtureAction.MinimizeRepeat =>
                 IsIconic(window),
+            _ => MatchesInteraction(window, alternate),
+        };
+
+    private bool MatchesInteraction(nint window, nint alternate) =>
+        action switch
+        {
             FixtureAction.TaskView or FixtureAction.SnapLayout or FixtureAction.TaskbarEmpty =>
-                GetForegroundWindow() == window
-                    && Normal(window)
-                    && GetWindowRect(window, out var unchanged)
-                    && unchanged.IsNear(beforeDrag, 2),
-            FixtureAction.SameClick => GetForegroundWindow() == window
-                && Normal(window)
-                && leftClicks == 1,
-            FixtureAction.SnapCancel => Normal(window)
-                && GetWindowRect(window, out var current)
-                && current.IsNear(beforeDrag, 2),
+                GetForegroundWindow() == window && UnchangedFrame(window),
+            FixtureAction.SameClick => ActiveNormal(window) && leftClicks == 1,
+            FixtureAction.SnapCancel => UnchangedFrame(window),
+            FixtureAction.CloseDialog => dialogCancelled && ActiveNormal(window),
+            FixtureAction.SwitchEscape or FixtureAction.SwitchReturn => ActiveNormal(window),
+            _ => MatchesRecipient(window, alternate),
+        };
+
+    private bool MatchesRecipient(nint window, nint alternate) =>
+        action switch
+        {
             FixtureAction.Switch
             or FixtureAction.SwitchTwice
             or FixtureAction.BackgroundClick
             or FixtureAction.Taskbar
             or FixtureAction.TaskbarModifier
             or FixtureAction.TaskbarClick => GetForegroundWindow() == alternate,
-            FixtureAction.CloseDialog => dialogCancelled
-                && GetForegroundWindow() == window
-                && Normal(window),
-            FixtureAction.SwitchEscape or FixtureAction.SwitchReturn => GetForegroundWindow()
-                == window
-                && Normal(window),
             FixtureAction.BackgroundMax => GetForegroundWindow() == alternate
                 && IsZoomed(alternate),
             FixtureAction.BackgroundMin or FixtureAction.BackgroundMinMax => IsIconic(alternate)
@@ -536,29 +431,20 @@ internal sealed partial class Target : Form
             _ => Normal(window) && MonitorMatches(window, destinationMonitor),
         };
 
-    private bool RestoredDrag(nint window)
-    {
-        if (!Normal(window) || !MonitorMatches(window, moveLayout![0].Id))
-            return false;
-        return GetWindowRect(window, out var frame) && frame.IsNear(beforeDrag, 2);
-    }
+    private static bool ActiveNormal(nint window) =>
+        GetForegroundWindow() == window && Normal(window);
+
+    private bool UnchangedFrame(nint window) =>
+        Normal(window) && GetWindowRect(window, out var frame) && frame.IsNear(beforeDrag, 2);
+
+    private bool RestoredDrag(nint window) =>
+        UnchangedFrame(window) && MonitorMatches(window, moveLayout![0].Id);
 
     private static bool Normal(nint window) =>
         IsWindowVisible(window) && !IsZoomed(window) && !IsIconic(window);
 
     internal bool AllowsAssist(nint window) =>
-        (
-            action
-                is FixtureAction.SnapLeft
-                    or FixtureAction.SnapRight
-                    or FixtureAction.SnapDragLeft
-                    or FixtureAction.SnapDragRight
-                    or FixtureAction.CompoundQuarter
-            || action.TopCorner()
-            || action.BottomCorner()
-        )
-        && Normal(window)
-        && Snapped(window);
+        action.CanShowAssist() && Normal(window) && Snapped(window);
 
     private bool Snapped(nint window)
     {

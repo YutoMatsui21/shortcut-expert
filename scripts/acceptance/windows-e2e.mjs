@@ -45,62 +45,66 @@ const shellRoutes = [
   "guard-recipient",
   "guard-release",
 ];
-function options(args) {
-  const [mode, ...rest] = args;
-  if (runModes.has(mode) && rest.length === 0) return { mode };
-  const repeat = rest.at(-1) === "--repeat=2" ? 2 : 1;
-  if (repeat === 2) rest.pop();
-  if (
-    mode === "--shell-consented" &&
-    rest[0] === "--winapp" &&
-    rest[1] &&
-    rest.length <= 3
-  ) {
-    const routes = rest[2]?.startsWith("--case=")
-      ? rest[2].slice(7).split(",")
-      : rest.length === 2
-        ? menuRoutes
-        : [];
-    if (routes.length && routes.every((route) => shellRoutes.includes(route)))
-      return { mode, winapp: resolve(rest[1]), routes, repeat };
-  }
-  if (mode === "--run-consented" && rest.length >= 4 && rest.length <= 5) {
-    const [option, path, cliOption, cliPath, selection] = rest;
-    const selectedCases =
-      selection === "--advanced"
-        ? Object.keys(advancedCases)
-        : selection?.startsWith("--case=")
-          ? selectWindowsE2ECases(selection.slice(7))
-          : null;
-    if (
-      option === "--package-dir" &&
-      path &&
-      cliOption === "--winapp" &&
-      cliPath &&
-      (selection === undefined ||
-        selection === "--extended" ||
-        selection === "--regression" ||
-        selectedCases)
-    )
-      return {
-        mode,
-        packageDir: resolve(path, "win-unpacked"),
-        winapp: resolve(cliPath),
-        extended: selection === "--extended",
-        regression: selection === "--regression",
-        selectedCases,
-        repeat,
-      };
-  }
+function invalidOptions() {
   throw new ValidationFailure(
     "consent-or-required-arguments-missing",
     "unavailable",
   );
 }
 
+function cliPath(option, path) {
+  if (option !== "--winapp" || !path) invalidOptions();
+  return resolve(path);
+}
+
+function shellOptions([option, path, selection]) {
+  const winapp = cliPath(option, path);
+  if (selection === undefined) return { winapp, routes: menuRoutes };
+  if (!selection.startsWith("--case=")) invalidOptions();
+  const routes = selection.slice(7).split(",");
+  if (!routes.every((route) => shellRoutes.includes(route))) invalidOptions();
+  return { winapp, routes };
+}
+
+function selectProductCases(selection) {
+  if ([undefined, "--extended", "--regression"].includes(selection))
+    return null;
+  if (selection === "--advanced") return Object.keys(advancedCases);
+  if (!selection.startsWith("--case=")) invalidOptions();
+  return selectWindowsE2ECases(selection.slice(7)) ?? invalidOptions();
+}
+
+function packageOptions([option, path, cli, binary, selection]) {
+  if (option !== "--package-dir" || !path) invalidOptions();
+  return {
+    packageDir: resolve(path, "win-unpacked"),
+    winapp: cliPath(cli, binary),
+    extended: selection === "--extended",
+    regression: selection === "--regression",
+    selectedCases: selectProductCases(selection),
+  };
+}
+
+function options([mode, ...rest]) {
+  if (runModes.has(mode) && rest.length === 0) return { mode };
+  const repeat = rest.at(-1) === "--repeat=2" ? 2 : 1;
+  if (repeat === 2) rest.pop();
+  if (mode === "--shell-consented" && rest.length <= 3)
+    return { mode, repeat, ...shellOptions(rest) };
+  if (mode === "--run-consented" && rest.length <= 5)
+    return { mode, repeat, ...packageOptions(rest) };
+  return invalidOptions();
+}
+
 function requiresOwnProcess(name) {
   return name === "taskbar-cold" || name.startsWith("chrome-");
 }
+
+function canAppend(group, action) {
+  if (!group || group.length >= 5) return false;
+  return !requiresOwnProcess(action) && !requiresOwnProcess(group[0]);
+}
+
 function batches(config) {
   const selection = config.regression
     ? config.displayCases
@@ -109,68 +113,80 @@ function batches(config) {
   const groups = [];
   for (const action of selection) {
     const previous = groups.at(-1);
-    if (
-      !previous ||
-      previous.length >= 5 ||
-      requiresOwnProcess(action) ||
-      requiresOwnProcess(previous[0])
-    )
-      groups.push([action]);
-    else previous.push(action);
+    if (canAppend(previous, action)) previous.push(action);
+    else groups.push([action]);
   }
   return config.regression ? [...regressionBatches, ...groups] : groups;
 }
 
-async function runTrials(desktop, config, work, report, ready) {
-  const groups = batches(config);
-  const single = groups.length === 1 && config.repeat === 1;
-  for (const [batch, selectedCases] of groups.entries()) {
-    for (let iteration = 1; iteration <= config.repeat; iteration++) {
-      await ready();
-      const result = { batch: batch + 1, iteration, trials: [] };
-      if (!single) (report.runs ??= []).push(result);
-      const reason = await runBuild(
-        { ...desktop, selectedCases, grant: ready },
-        {
-          normalBuild: desktop.normalBuild,
-          data: join(work, `data-${desktop.normalBuild}-${batch}-${iteration}`),
-          report: single ? report : result,
-        },
-      );
-      if (reason)
-        throw new ValidationFailure(
-          reason,
-          reason === "selected-case-unavailable" ? "unavailable" : "failed",
-        );
-    }
+function* iterations(items, repeat) {
+  for (const [index, item] of items.entries()) {
+    for (let iteration = 1; iteration <= repeat; iteration++)
+      yield { index, item, iteration };
   }
 }
 
-async function runPackage(driverPath, config, work, report, ready) {
+function trialReport(report, index, iteration) {
+  if (!report.runs) return report;
+  const result = { batch: index + 1, iteration, trials: [] };
+  report.runs.push(result);
+  return result;
+}
+
+function checkResult(reason) {
+  if (!reason) return;
+  const status =
+    reason === "selected-case-unavailable" ? "unavailable" : "failed";
+  throw new ValidationFailure(reason, status);
+}
+
+async function runTrials(desktop, plan, work, report) {
+  const { normalBuild } = desktop;
+  for (const { index, item: selectedCases, iteration } of plan) {
+    await desktop.grant();
+    const reason = await runBuild(
+      { ...desktop, selectedCases },
+      {
+        normalBuild,
+        data: join(work, `data-${normalBuild}-${index}-${iteration}`),
+        report: trialReport(report, index, iteration),
+      },
+    );
+    checkResult(reason);
+  }
+}
+
+async function runPackage(desk, config, work, report) {
   const { app, helper, normalHelper, testHelper, identity } =
     await preparePackage(config.packageDir, work, signal);
   report.build = identity;
+  const plan = [...iterations(batches(config), config.repeat)];
   for (const normalBuild of [false, true]) {
     await rm(helper, { recursive: true });
     if (normalBuild) await rename(normalHelper, helper);
     else await cp(testHelper, helper, { recursive: true });
     const key = normalBuild ? "normal" : "test";
     const desktop = {
-      driverPath,
+      ...desk,
       app,
-      winapp: config.winapp,
       observer: join(helper, "WindowObserver.exe"),
-      signal,
       extended: config.extended,
       displayCases: config.displayCases,
       normalBuild,
     };
-    report[key] =
-      batches(config).length === 1 && config.repeat === 1
-        ? { trials: [] }
-        : { runs: [] };
-    await runTrials(desktop, config, work, report[key], ready);
+    report[key] = plan.length === 1 ? { trials: [] } : { runs: [] };
+    await runTrials(desktop, plan, work, report[key]);
   }
+}
+
+async function restoreStandby(driver, report) {
+  try {
+    if (!signal.aborted) await driver.expect("restored", "restore");
+  } finally {
+    report.standby = await driver.close();
+  }
+  if (report.standby.code !== 0)
+    throw new ValidationFailure("standby-cleanup-unconfirmed");
 }
 
 async function withStandby(config, report, run) {
@@ -186,15 +202,12 @@ async function withStandby(config, report, run) {
     failure = error;
   } finally {
     try {
-      if (!config.signal.aborted) await driver.expect("restored", "restore");
+      await restoreStandby(driver, report);
     } catch (error) {
       failure ??= error;
     }
-    report.standby = await driver.close();
   }
   if (failure) throw failure;
-  if (report.standby.code !== 0)
-    throw new ValidationFailure("standby-cleanup-unconfirmed");
 }
 
 function recordFailure(report, error) {
@@ -214,29 +227,33 @@ function recordFailure(report, error) {
   }
 }
 
+async function runShellTrials(desk, config, report) {
+  report.runs = [];
+  for (const { item: route, iteration } of iterations(
+    config.routes,
+    config.repeat,
+  )) {
+    await desk.grant();
+    const result = { route, iteration };
+    report.runs.push(result);
+    await runShell(desk, route, result);
+    result.passed = true;
+  }
+}
+
 async function runDesktop(driverPath, config, work, report) {
-  const { mode, winapp, routes, repeat } = config;
+  const { mode, winapp } = config;
   const desk = { driverPath, signal, winapp };
   await withStandby(desk, report, async (ready) => {
     await preflight(driverPath, signal, true);
     if (mode === "--run-consented")
       return runPackage(
-        driverPath,
+        { ...desk, grant: ready },
         { ...config, displayCases: report.displays.available },
         work,
         report,
-        ready,
       );
-    report.runs = [];
-    for (const route of routes) {
-      for (let iteration = 1; iteration <= repeat; iteration++) {
-        await ready();
-        const result = { route, iteration };
-        report.runs.push(result);
-        await runShell({ ...desk, grant: ready }, route, result);
-        result.passed = true;
-      }
-    }
+    await runShellTrials({ ...desk, grant: ready }, config, report);
   });
 }
 

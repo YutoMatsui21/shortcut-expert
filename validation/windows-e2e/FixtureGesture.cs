@@ -137,6 +137,12 @@ internal sealed class FixtureGesture(
             {
                 KeyBatches = [4, 2, 2],
             },
+            _ => SwitchKeys(action),
+        };
+
+    private static FixtureGesture? SwitchKeys(FixtureAction action) =>
+        action switch
+        {
             FixtureAction.SwitchTwice => new("", [0x12, 9, -9, 9, -9, -0x12])
             {
                 KeyBatches = [3, 2, 1],

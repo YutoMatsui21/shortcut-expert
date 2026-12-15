@@ -273,18 +273,26 @@ export function fixtureTaskbarSlot(
   pointer = false,
   empty = false,
 ) {
-  const slots = taskbarButtons(elements);
+  const slots = orderedSlots(elements);
   if (!slots) return 0;
-  if (new Set(slots.map(({ id }) => id)).size !== slots.length) return 0;
-  slots.sort((a, b) => a.x - b.x);
-  if (slots.some((item, index) => index > 0 && slots[index - 1].end > item.x))
-    return 0;
   if (empty) return slots.length > 0 && slots.length < 10 ? 10 : 0;
   const slot =
     slots.findIndex(({ id }) => id.slice(6).trim() === appId.toLowerCase()) + 1;
   if (slot === 0 || slot > 10) return 0;
-  const item = slots[slot - 1];
-  if (!pointer) return slot;
+  return pointer ? slotCenter(slots[slot - 1], slot) : slot;
+}
+
+function orderedSlots(elements) {
+  const slots = taskbarButtons(elements);
+  if (!slots) return null;
+  if (new Set(slots.map(({ id }) => id)).size !== slots.length) return null;
+  slots.sort((a, b) => a.x - b.x);
+  if (slots.some((item, index) => index > 0 && slots[index - 1].end > item.x))
+    return null;
+  return slots;
+}
+
+function slotCenter(item, slot) {
   if (!Number.isFinite(item.y) || !(item.height > 0)) return 0;
   return {
     slot,
@@ -341,30 +349,45 @@ function usableTaskbarButton({ isOffscreen, isEnabled, x, width }) {
   );
 }
 
-function operatingSystemMatches(sample, { os, events }) {
-  if (!os.matched) return false;
-  if (sample.tabs && (os.beforeCount !== 2 || os.afterCount !== sample.tabs))
-    return false;
-  if (sample.tabs === 2 && os.selectionChanged !== true) return false;
-  if (sample.browser && !events.foregroundConfirmed) return false;
-  if (sample.launch && events.launched !== true) return false;
-  if (sample.repeat && !events.repressedAfterRestore) return false;
-  if (sample.switched && !events.switchedBeforeMinimize) return false;
-  const hooks = [events.mouseCount, events.keyCount];
-  if (!sample.hooks.every((count, i) => count === hooks[i])) return false;
-  if (sample.endpoint && !(events.dragEndpointReached && events.crossedMonitor))
-    return false;
-  if (
-    sample.sameScreenEndpoint &&
-    !(events.dragEndpointReached && events.crossedMonitor === false)
-  )
-    return false;
-  if (
-    sample.switcher &&
-    (!events.switcher || events.switcher === "ForegroundStaging")
-  )
-    return false;
+function tabStateMatches(sample, os) {
+  if (!sample.tabs) return true;
+  if (os.beforeCount !== 2 || os.afterCount !== sample.tabs) return false;
+  return sample.tabs !== 2 || os.selectionChanged === true;
+}
+
+function dragMatches(sample, events) {
+  if (sample.endpoint)
+    return events.dragEndpointReached && events.crossedMonitor === true;
+  if (sample.sameScreenEndpoint)
+    return events.dragEndpointReached && events.crossedMonitor === false;
+  return true;
+}
+
+function transitionMatches(sample, events) {
+  return [
+    !sample.browser || events.foregroundConfirmed === true,
+    !sample.launch || events.launched === true,
+    !sample.repeat || events.repressedAfterRestore === true,
+    !sample.switched || events.switchedBeforeMinimize === true,
+  ].every(Boolean);
+}
+
+function eventMatches(sample, events) {
+  if (sample.switcher && !events.switcher) return false;
+  if (sample.switcher && events.switcher === "ForegroundStaging") return false;
   return !sample.event || events[sample.event] > 0;
+}
+
+function operatingSystemMatches(sample, { os, events }) {
+  const hooks = [events.mouseCount, events.keyCount];
+  return [
+    os.matched === true,
+    sample.hooks.every((count, i) => count === hooks[i]),
+    tabStateMatches(sample, os),
+    dragMatches(sample, events),
+    transitionMatches(sample, events),
+    eventMatches(sample, events),
+  ].every(Boolean);
 }
 
 function excluded(trial) {
@@ -410,7 +433,11 @@ export function compareTrial(action, measurement, trial, normalBuild) {
   const expected = operations(sample);
   if (normalBuild || expected.length === 0)
     return excluded(trial) ? null : "unexpected-detection";
-  if (sample.repeat && splitMinimize(measurement.events, trial))
+  return recordedResult(sample, measurement.events, trial, expected);
+}
+
+function recordedResult(sample, events, trial, expected) {
+  if (sample.repeat && splitMinimize(events, trial))
     return "minimize-departure-tick-mismatch";
   return detected(trial, expected) ? null : "detection-mismatch";
 }

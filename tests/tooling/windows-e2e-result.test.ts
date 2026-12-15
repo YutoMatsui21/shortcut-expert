@@ -463,7 +463,7 @@ void test("real guard probes require the matching rejection or release, clean ex
       neutral: true,
       rejected: !release,
       downs: +release,
-      ups: 1,
+      ups: +release,
       downVerified: release,
     };
     assert.equal(shellPassed(route, { ...proof, guard }), true);
@@ -474,7 +474,7 @@ void test("real guard probes require the matching rejection or release, clean ex
       { downs: +!release },
       ...(release
         ? [{ ups: 0 }, { downVerified: false }]
-        : [{ rejected: false }]),
+        : [{ rejected: false }, { ups: 1 }]),
     ]) {
       assert.equal(
         shellPassed(route, { ...proof, guard: { ...guard, ...drift } }),

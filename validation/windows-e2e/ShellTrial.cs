@@ -1,6 +1,6 @@
 using static E2EWin32;
 
-internal sealed class ShellTrial(string cli, DriverCommands commands)
+internal sealed class ShellTrial(string cli, DriverCommands commands, string route = "standby")
 {
     internal readonly ShellControls Controls = new(cli);
     internal readonly ShellFixture App = new(Guid.NewGuid());
@@ -32,30 +32,27 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
         fixtureStopped,
         catalogRemoved;
 
+    private static bool Supported(string name) =>
+        name is "start" or "search" or "taskbar-cold"
+        || WindowsTool.Supports(name)
+        || GuardTrial.Supports(name);
+
     internal static int Run(string route, string cli)
     {
-        if (
-            route is not ("start" or "search" or "taskbar-cold")
-            && !WindowsTool.Supports(route)
-            && !GuardTrial.Supports(route)
-        )
+        if (!Supported(route))
             return 2;
         var commands = new DriverCommands();
-        if (!commands.WaitForPermission())
+        if (!commands.Authorized())
             return 2;
-        if (NonNeutralInputIssue(GetAsyncKeyState) is { } issue)
-        {
-            Program.Write(issue);
-            return 2;
-        }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         var desktop = ForegroundSnapshot.Capture();
-        var probe = new ShellTrial(cli, commands);
+        var probe = new ShellTrial(cli, commands, route);
+        using var form = probe.Anchor;
         int result = 2;
         using var context = new ApplicationContext();
         probe.Anchor.Shown += async (_, _) =>
         {
-            result = await probe.Execute(route, desktop);
+            result = await probe.Execute(desktop);
             context.ExitThread();
         };
         probe.Anchor.Show();
@@ -65,12 +62,19 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
         return result;
     }
 
-    private async Task<int> Execute(string route, ForegroundSnapshot desktop)
+    private Task<string?> Exercise()
     {
-        string? failure =
-            GuardTrial.Supports(route) ? await ExerciseGuard(route)
-            : WindowsTool.Supports(route) ? await ExerciseTool(route)
-            : await ExerciseFixture(route);
+        if (GuardTrial.Supports(route))
+            return ExerciseGuard();
+        return WindowsTool.Supports(route) ? ExerciseTool() : ExerciseFixture();
+    }
+
+    private bool Restored(ForegroundSnapshot desktop) =>
+        shellRestored && desktop.IsForeground && !interrupted;
+
+    private async Task<int> Execute(ForegroundSnapshot desktop)
+    {
+        string? failure = await Exercise();
         idle?.Dispose();
         idle = null;
         string restoration = await RestoreDesktop(desktop);
@@ -95,13 +99,13 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
                 changedBy,
             }
         );
-        if (!shellRestored || !desktop.IsForeground || interrupted)
+        if (!Restored(desktop))
             failure ??= "shell-cleanup-unconfirmed";
         Program.Write(failure ?? "shell-passed");
         return failure == null ? 0 : 1;
     }
 
-    private async Task<string?> ExerciseGuard(string route)
+    private async Task<string?> ExerciseGuard()
     {
         var probe = new GuardTrial(this, route);
         try
@@ -121,14 +125,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
         }
     }
 
-    private async Task<string?> ExerciseTool(string route)
+    private async Task<string?> ExerciseWithCleanup(Func<Task> exercise, Func<Task> restore)
     {
-        var tool = new WindowsTool(this, route);
         string? failure = null;
         try
         {
-            await Focus();
-            await tool.Run();
+            await exercise();
         }
         catch (Exception)
         {
@@ -136,7 +138,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
         }
         try
         {
-            await tool.Restore();
+            await restore();
             shellRestored = true;
         }
         catch (Exception)
@@ -144,21 +146,34 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
             cleanupStage = Stage;
             failure ??= Stage;
         }
+        return failure;
+    }
+
+    private async Task<string?> ExerciseTool()
+    {
+        var tool = new WindowsTool(this, route);
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                await Focus();
+                await tool.Run();
+            },
+            tool.Restore
+        );
         systemTool = tool.Report;
         return failure;
     }
 
-    private async Task<string?> ExerciseFixture(string route)
+    private async Task<string?> ExerciseFixture()
     {
         var shortcut = new ShellShortcut(App);
         using var stop = App.CreateLease();
         var menu = new LaunchMenu(this);
         var tray = new TaskbarPin(this, stop);
-        string? failure = null;
         bool pin = route == "taskbar-cold";
-        try
+        async Task Launch()
         {
-            await Register(shortcut, route);
+            await Register(shortcut);
             if (pin)
             {
                 await tray.Prepare();
@@ -167,30 +182,14 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
             else
                 await menu.Launch(route == "search");
         }
-        catch (Exception)
-        {
-            failure = Stage;
-        }
-        try
-        {
-            if (pin)
-                await tray.Restore();
-            else
-                await menu.Restore();
-            shellRestored = true;
-        }
-        catch (Exception)
-        {
-            cleanupStage = Stage;
-            failure ??= Stage;
-        }
+        var failure = await ExerciseWithCleanup(Launch, pin ? tray.Restore : menu.Restore);
         taskbar = tray.Report;
         launch = menu.Report ?? (pin ? null : menu.Availability);
         var removed = await RemoveFixture(stop, shortcut);
         return failure ?? removed;
     }
 
-    private async Task Register(ShellShortcut shortcut, string route)
+    private async Task Register(ShellShortcut shortcut)
     {
         await Focus();
         if (route != "taskbar-cold")
@@ -229,11 +228,9 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
     private async Task<string> RestoreDesktop(ForegroundSnapshot desktop)
     {
         string restoration = interrupted || !Neutral() ? "unsafe" : desktop.Restore();
-        if (
-            restoration == "restore-denied"
-            && !commands.Disconnected
-            && Anchor.FocusClick() is { } gesture
-        )
+        if (restoration != "restore-denied" || commands.Disconnected)
+            return restoration;
+        if (Anchor.FocusClick() is { } gesture)
         {
             try
             {
@@ -296,22 +293,20 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
         }
     }
 
+    private bool OtherInput() =>
+        idle?.Interruption != null || (menuIdle is { } sample && LastInputTick() != sample);
+
     internal void Guard(nint window)
     {
-        if (idle?.Interruption != null || menuIdle is { } sample && LastInputTick() != sample)
+        if (OtherInput())
         {
             interrupted = true;
             changedAt ??= Stage;
             changedBy ??= idle?.Interruption ?? "session-time-only";
             Stage = "menu-other-input";
         }
-        Require(
-            !interrupted
-                && InputDesktopName() == "Default"
-                && Neutral()
-                && window != 0
-                && GetForegroundWindow() == window
-        );
+        Require(!interrupted && InputDesktopName() == "Default");
+        Require(Neutral() && window != 0 && GetForegroundWindow() == window);
     }
 
     internal bool CanSubmitSearch() =>
@@ -352,7 +347,9 @@ internal sealed class ShellTrial(string cli, DriverCommands commands)
         {
             if (observations.Interruption is { } problem)
                 command.Cancel(problem);
-            if ((commands.Disconnected && !recovery) || InputDesktopName() != "Default")
+            if (commands.Disconnected && !recovery)
+                command.Cancel("interrupted");
+            if (InputDesktopName() != "Default")
                 command.Cancel("interrupted");
             if (command.Poll() is { } status)
             {

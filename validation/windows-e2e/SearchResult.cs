@@ -14,46 +14,46 @@ internal static class SearchResult
             using var api = Connect();
             using var root = FromWindow(api.Value, host);
             using var edit = NativeTaskbarPoint.UniqueId(api.Value, root.Value, "SearchTextBox");
-            if (
-                edit.Value == 0
-                || Int(edit.Value, 38) != 0
-                || Int(edit.Value, 28) == 0
-                || Int(edit.Value, 26) == 0
-            )
+            if (!Editable(edit.Value))
                 return false;
             using var query = Pattern(edit.Value, 10002, ValueId);
             return Text(query.Value, 4) == value;
         });
+
+    // IUIAutomationElement CurrentIsOffscreen, CurrentIsEnabled and CurrentHasKeyboardFocus.
+    private static bool Available(nint item) =>
+        item != 0 && Int(item, 38) == 0 && Int(item, 28) != 0;
+
+    private static bool Editable(nint item) => Available(item) && Int(item, 26) != 0;
+
+    private static bool SelectedApp(nint item, ShellNode expected)
+    {
+        if (!Available(item))
+            return false;
+        if (Text(item, 23) != expected.Name || Int(item, 21) != 50007)
+            return false;
+        using var selection = Pattern(item, 10010, SelectionId);
+        return Int(selection.Value, 6) != 0;
+    }
+
+    private static bool CanInvoke(nint host, Func<bool> permit) =>
+        permit() && host == GetForegroundWindow() && Neutral() && InputDesktopName() == "Default";
 
     internal static bool Invoke(nint host, ShellNode item, string label, Func<bool> permit)
     {
         using var api = Connect();
         using var root = FromWindow(api.Value, host);
         using var edit = NativeTaskbarPoint.UniqueId(api.Value, root.Value, "SearchTextBox");
+        if (!Available(edit.Value))
+            return false;
         using var query = Pattern(edit.Value, 10002, ValueId);
         if (Text(query.Value, 4) != label)
             return false;
         using var target = NativeTaskbarPoint.UniqueId(api.Value, root.Value, item.AutomationId!);
-        nint hit = target.Value;
-        if (hit == 0)
+        if (!SelectedApp(target.Value, item))
             return false;
-        using var selection = Pattern(hit, 10010, SelectionId);
-        if (
-            Text(hit, 23) != item.Name
-            || Int(hit, 21) != 50007
-            || Int(hit, 28) == 0
-            || Int(hit, 38) != 0
-        )
-            return false;
-        if (Int(selection.Value, 6) == 0)
-            return false;
-        using var pattern = Pattern(hit, 10000, InvokeId);
-        if (
-            !permit()
-            || host != GetForegroundWindow()
-            || !Neutral()
-            || InputDesktopName() != "Default"
-        )
+        using var pattern = Pattern(target.Value, 10000, InvokeId);
+        if (!CanInvoke(host, permit))
             return false;
         Marshal.ThrowExceptionForHR(Method<InvokeItem>(pattern.Value, 3)(pattern.Value));
         return true;

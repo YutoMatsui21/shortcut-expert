@@ -39,6 +39,15 @@ internal sealed partial class Target
         };
     }
 
+    private bool CanCancel(nint window, ShellNode item) =>
+        item.IsInvokable && item.IsEnabled && item.InWindow(window) && IsActiveDialog(window);
+
+    private bool IsActiveDialog(nint window) =>
+        GetWindow(window, 4) == Handle
+        && GetForegroundWindow() == window
+        && InputDesktopName() == "Default"
+        && Neutral();
+
     private async Task CancelPrompt(Form dialog, ShellControls controls)
     {
         try
@@ -46,14 +55,7 @@ internal sealed partial class Target
             nint window = dialog.Handle;
             var nodes = await controls.Read(window);
             var item = nodes.Single(n => n.Type == "Button" && n.Name == "Cancel");
-            if (!item.IsInvokable || !item.IsEnabled || !item.InWindow(window))
-                return;
-            if (
-                GetWindow(window, 4) != Handle
-                || GetForegroundWindow() != window
-                || InputDesktopName() != "Default"
-                || !Neutral()
-            )
+            if (!CanCancel(window, item))
                 return;
             await controls.Invoke(window, item);
             await ShellTrial.Until(() => !dialog.Visible, 1500);

@@ -39,6 +39,22 @@ internal static class FixtureRoutes
     internal static bool SwitchesWithAlt(this FixtureAction action) =>
         action is Switch or SwitchTwice or SwitchEscape or SwitchReturn;
 
+    internal static bool NeedsRecipient(this FixtureAction action) =>
+        action.SwitchesWithAlt()
+        || action.IsBackground()
+        || action is Taskbar or TaskbarModifier or TaskbarClick;
+
+    internal static bool CanShowAssist(this FixtureAction action) =>
+        action is SnapLeft or SnapRight or SnapDragLeft or SnapDragRight or CompoundQuarter
+        || action.TopCorner()
+        || action.BottomCorner();
+
+    internal static bool IsBackground(this FixtureAction action) =>
+        action is BackgroundClick or BackgroundMax or BackgroundMin or BackgroundMinMax;
+
+    internal static bool NeedsInitialFrame(this FixtureAction action) =>
+        OverlayKeys.Applies(action) || action == TaskbarEmpty;
+
     internal static bool IsTaskbar(this FixtureAction action) =>
         action is Taskbar or TaskbarClick or TaskbarModifier or TaskbarEmpty;
 

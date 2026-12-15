@@ -23,46 +23,74 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         }
     }
 
-    internal string? NumberProblem(nint tray, int slot, bool empty, string appId)
+    private const string UnknownOrder = "taskbar-order-unconfirmed";
+
+    private readonly record struct Slot(int X, int End, string Id);
+
+    internal string? NumberProblem(nint tray, TaskbarNumber number, ShellFixture app)
     {
         using var source = FromWindow(Client, tray);
-        var slots = new List<(int X, int End, string Id)>();
+        var slots = new List<Slot>();
         foreach (
             var button in ShortcutExpert.Detection.NativeTaskbarButtons.Find(Client, source.Value)
         )
         {
-            string id = Text(button, CachedId);
-            bool offscreen = Int(button, CachedOffscreen) != 0;
-            if (!offscreen && id.Contains("Overflow", StringComparison.OrdinalIgnoreCase))
-                return "taskbar-overflow";
-            bool app = id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase);
-            if (
-                app
-                != Text(button, CachedClass)
-                    .Contains("TaskListButton", StringComparison.OrdinalIgnoreCase)
-            )
-                return "taskbar-order-unconfirmed";
-            if (!app)
-                continue;
-            var rect = Bounds(button, CachedBounds);
-            if (offscreen || Int(button, CachedEnabled) == 0 || rect.Width <= 0 || rect.Height <= 0)
-                return "taskbar-order-unconfirmed";
-            slots.Add((rect.Left, rect.Right, id));
+            if (AddSlot(button, slots) is { } problem)
+                return problem;
         }
         slots.Sort((a, b) => a.X.CompareTo(b.X));
+        if (!Ordered(slots))
+            return UnknownOrder;
+        return AtNumber(slots, number, app) ? null : "taskbar-number-changed";
+    }
+
+    private static string? AddSlot(nint button, List<Slot> slots)
+    {
+        string id = Text(button, CachedId);
+        bool offscreen = Int(button, CachedOffscreen) != 0;
+        if (!offscreen && id.Contains("Overflow", StringComparison.OrdinalIgnoreCase))
+            return "taskbar-overflow";
+        bool app = id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase);
+        if (app != IsTaskButton(button))
+            return UnknownOrder;
+        if (!app)
+            return null;
+        if (offscreen || Int(button, CachedEnabled) == 0)
+            return UnknownOrder;
+        var rect = Bounds(button, CachedBounds);
+        if (!HasArea(rect))
+            return UnknownOrder;
+        slots.Add(new(rect.Left, rect.Right, id));
+        return null;
+    }
+
+    private static bool HasArea(System.Drawing.Rectangle rect) => rect.Width > 0 && rect.Height > 0;
+
+    private static bool IsTaskButton(nint element) =>
+        Text(element, CachedClass).Contains("TaskListButton", StringComparison.OrdinalIgnoreCase);
+
+    private static bool Ordered(List<Slot> slots)
+    {
+        if (slots.Count == 0)
+            return false;
         if (
-            slots.Count == 0
-            || slots.Select(s => s.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()
-                != slots.Count
+            slots.Select(s => s.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()
+            != slots.Count
         )
-            return "taskbar-order-unconfirmed";
+            return false;
         for (int i = 1; i < slots.Count; i++)
             if (slots[i].X < slots[i - 1].End)
-                return "taskbar-order-unconfirmed";
-        bool valid = empty
-            ? slot == 10 && slots.Count < slot
-            : slot >= 1 && slot <= slots.Count && MatchesApp(slots[slot - 1].Id, appId);
-        return valid ? null : "taskbar-number-changed";
+                return false;
+        return true;
+    }
+
+    private static bool AtNumber(List<Slot> slots, TaskbarNumber number, ShellFixture app)
+    {
+        if (!number.Valid)
+            return false;
+        if (number.Empty)
+            return slots.Count < number.Slot;
+        return number.Slot <= slots.Count && MatchesApp(slots[number.Slot - 1].Id, app);
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -71,10 +99,10 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ParentElement(nint walker, nint child, out nint parent);
 
-    private bool OwnsStartPoint(nint element, string? label)
+    private bool OwnsStartPoint(nint element, ShellFixture? fixture)
     {
         // The Windows 11 category view exposes Group/Text below the ListItem.
-        if (IsStartItem(element, label))
+        if (IsStartItem(element, fixture))
             return true;
         Marshal.ThrowExceptionForHR(Method<GetInterface>(Client, 16)(Client, out var raw));
         using var walker = new Reference(raw);
@@ -83,39 +111,62 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         using var group = new Reference(container);
         if (container == 0)
             return false;
-        if (IsStartItem(container, label))
+        if (IsStartItem(container, fixture))
             return true;
         Marshal.ThrowExceptionForHR(up(raw, container, out var parent));
         using var entry = new Reference(parent);
-        return parent != 0 && IsStartItem(parent, label);
+        return parent != 0 && IsStartItem(parent, fixture);
     }
 
-    private static bool IsStartItem(nint item, string? label)
+    private static bool IsStartItem(nint item, ShellFixture? fixture)
     {
         if (Int(item, 28) == 0 || Int(item, 38) != 0)
             return false;
-        return label == null
+        return fixture == null
             ? Int(item, 21) == 50000 && ShellNode.OtherName(Text(item, 23))
-            : Int(item, 21) == 50007 && Text(item, 23).Contains(label, StringComparison.Ordinal);
+            : Int(item, 21) == 50007
+                && Text(item, 23).Contains(fixture.Label, StringComparison.Ordinal);
     }
 
-    internal string? StartProblem(Point point, string? label, bool prepare)
+    private Reference ElementAt(Point point)
     {
+        // IUIAutomation::ElementFromPointBuildCache
         var read = Method<HitTest>(Client, 11);
         Marshal.ThrowExceptionForHR(read(Client, point, pointProperties.Value, out var element));
+        return new Reference(element);
+    }
+
+    private bool SameButton(nint element)
+    {
+        Marshal.ThrowExceptionForHR(
+            Method<CompareElements>(Client, 3)(Client, preparedButton, element, out int same)
+        );
+        return same != 0;
+    }
+
+    private static bool Available(nint element, Point point) =>
+        Bounds(element, CachedBounds).Contains(point.X, point.Y)
+        && Int(element, CachedEnabled) != 0
+        && Int(element, CachedOffscreen) == 0;
+
+    internal string? StartProblem(ShellHit hit, ShellPoint target)
+    {
+        using var item = ElementAt(hit.Position);
+        nint element = item.Value;
         if (element == 0)
             return "start-point-empty";
-        using var item = new Reference(element);
-        if (
-            !Bounds(element, CachedBounds).Contains(point.X, point.Y)
-            || Int(element, CachedEnabled) == 0
-            || Int(element, CachedOffscreen) != 0
-        )
+        if (!Available(element, hit.Position))
             return "start-point-unavailable";
-        if (!OwnsStartPoint(element, label))
+        var fixture = target == ShellPoint.Start ? hit.App : null;
+        if (!OwnsStartPoint(element, fixture))
             return Int(element, 21) == 50026
                 ? "start-group-unconfirmed"
                 : "start-point-wrong-parent";
+        return CheckStartIdentity(element, hit.Prepare);
+    }
+
+    private string? CheckStartIdentity(nint element, bool prepare)
+    {
         if (prepare)
         {
             ReleasePreparedButton();
@@ -125,55 +176,35 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         }
         if (preparedButton == 0)
             return "start-point-not-ready";
-        Marshal.ThrowExceptionForHR(
-            Method<CompareElements>(Client, 3)(Client, preparedButton, element, out int same)
-        );
-        return same != 0 ? null : "start-point-changed";
+        return SameButton(element) ? null : "start-point-changed";
     }
 
-    internal string? Problem(nint tray, Point point, string appId, bool prepare)
+    internal string? Problem(ShellHit hit)
     {
-        if (prepare)
+        if (hit.Prepare)
         {
             ReleasePreparedButton();
-            preparedButton = FindUniqueButton(tray, appId);
+            preparedButton = FindUniqueButton(hit.Window, hit.App.AppId);
         }
         if (preparedButton == 0)
             return "taskbar-fixture-button-not-unique";
-        var hitTest = Method<HitTest>(Client, 11); // IUIAutomation::ElementFromPointBuildCache
-        Marshal.ThrowExceptionForHR(
-            hitTest(Client, point, pointProperties.Value, out nint element)
-        );
+        using var item = ElementAt(hit.Position);
+        nint element = item.Value;
         if (element == 0)
             return "taskbar-native-point-no-element";
-        using var item = new Reference(element);
-        string cls = Text(element, CachedClass);
-        if (cls == "Shell_TrayWnd")
+        if (Text(element, CachedClass) == "Shell_TrayWnd")
             return "taskbar-native-point-resolved-to-root";
-        Marshal.ThrowExceptionForHR(
-            Method<CompareElements>(Client, 3)(Client, preparedButton, element, out int sameButton)
-        );
-        if (sameButton == 0)
+        if (!MatchesButton(element, hit.App))
             return "taskbar-native-point-identity-mismatch";
-        return CachedButtonProblem(element, point, appId, cls);
+        return Available(element, hit.Position) ? null : "taskbar-native-point-button-unavailable";
     }
 
-    private static string? CachedButtonProblem(nint element, Point point, string appId, string cls)
-    {
-        string id = Text(element, CachedId);
-        if (!cls.Contains("TaskListButton", StringComparison.OrdinalIgnoreCase))
-            return "taskbar-native-point-identity-mismatch";
-        if (!MatchesApp(id, appId))
-            return "taskbar-native-point-identity-mismatch";
-        var bounds = Bounds(element, CachedBounds);
-        if (Int(element, CachedEnabled) == 0 || Int(element, CachedOffscreen) != 0)
-            return "taskbar-native-point-button-unavailable";
-        return bounds.Contains(point.X, point.Y) ? null : "taskbar-native-point-button-unavailable";
-    }
+    private bool MatchesButton(nint element, ShellFixture app) =>
+        SameButton(element) && IsTaskButton(element) && MatchesApp(Text(element, CachedId), app);
 
-    private static bool MatchesApp(string id, string appId) =>
+    private static bool MatchesApp(string id, ShellFixture app) =>
         id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase)
-        && id.AsSpan(6).Trim().Equals(appId, StringComparison.OrdinalIgnoreCase);
+        && id.AsSpan(6).Trim().Equals(app.AppId, StringComparison.OrdinalIgnoreCase);
 
     public void Dispose()
     {

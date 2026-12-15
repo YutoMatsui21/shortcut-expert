@@ -41,17 +41,18 @@ internal sealed class ShellNode
         && Visible
         && OtherName(Name);
 
+    private bool SelectableItem => Type == "ListItem" && IsEnabled && IsInvokable && Visible;
+
+    internal bool VisibleText => Type == "Text" && Visible;
+
     internal bool IsStartItem(string label) =>
-        Type == "ListItem"
-        && IsEnabled
-        && IsInvokable
-        && Visible
+        SelectableItem
         && Name?.Contains(label, StringComparison.Ordinal) == true
-        && Tree().Any(n => n.Visible && n.Type == "Text" && n.Name == label);
+        && Tree().Any(n => n.VisibleText && n.Name == label);
 
     internal bool IsSearchItem(string label)
     {
-        if (Type != "ListItem" || !Visible || !IsEnabled || !IsInvokable)
+        if (!SelectableItem)
             return false;
         if (AutomationId?.Contains(label, StringComparison.OrdinalIgnoreCase) != true)
             return false;
@@ -107,11 +108,11 @@ internal sealed class ShellControls(string cli)
         return response?.Windows.SingleOrDefault(w => w.Hwnd == window.ToInt64())?.Elements ?? [];
     }
 
-    internal async Task<bool> Selected(nint window, string selector)
+    internal async Task<bool> Selected(nint window, ShellNode tab)
     {
         var body = await Run(
             "get-property",
-            selector,
+            tab.Selector ?? throw new InvalidOperationException(),
             "-w",
             window.ToString(),
             "--type",

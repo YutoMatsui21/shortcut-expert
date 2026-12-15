@@ -2,14 +2,18 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using static E2EWin32;
 
-internal readonly record struct SwitchSelection(
-    nint Window,
-    nint Target,
-    long ReadStarted,
-    Rectangle Panel,
-    string? Problem
-)
+internal readonly record struct SwitchSelection(nint Window, nint Target)
 {
+    private long ReadStarted { get; init; }
+    private Rectangle Panel { get; init; }
+    internal string? Problem { get; private init; }
+
+    private readonly record struct CaptureArea(Rectangle Bounds, double Scale)
+    {
+        internal bool Fits(Rectangle surface) =>
+            surface.Contains(Bounds) && Bounds.Width * (long)Bounds.Height is > 0 and <= 20000000;
+    }
+
     internal bool IsCurrent(long deadline)
     {
         long now = Environment.TickCount64;
@@ -30,15 +34,11 @@ internal readonly record struct SwitchSelection(
             {
                 Thread.Sleep(100);
                 if (IsSwitcher(window))
-                    return Inspect(preview, window, before);
+                    snapshot = Inspect(preview, window, before);
             }
-            if (
-                snapshot.Problem == "switch-preview-changed"
-                && before is { } previous
-                && IsSwitcher(window)
-            )
-                return Relocate(preview, previous);
-            return snapshot;
+            if (snapshot.Problem != "switch-preview-changed" || before is not { } previous)
+                return snapshot;
+            return IsSwitcher(window) ? Relocate(preview, previous) : snapshot;
         });
     }
 
@@ -64,49 +64,18 @@ internal readonly record struct SwitchSelection(
         bool selected = false
     )
     {
-        var result = new SwitchSelection(window, preview.Target, 0, Rectangle.Empty, null);
+        var result = new SwitchSelection(window, preview.Target);
         try
         {
-            if (!IsSwitcher(window) || (before.HasValue && before.Value.Window != window))
+            if (before.HasValue && before.Value.Window != window)
                 return result with { Problem = "switch-surface-changed" };
-            double scale = GetDpiForWindow(window) / 96.0;
-            if (!GetWindowRect(window, out var rect) || scale < 1)
-                return result with { Problem = "switch-bounds-unavailable" };
-            var surface = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
-            var crop = before is { } first ? Around(first.Panel, scale) : surface;
-            if (!surface.Contains(crop) || crop.Width * (long)crop.Height is <= 0 or > 20000000)
-                return result with { Problem = "switch-clip-unavailable" };
+            if (Area(window, before, out var crop) is { } problem)
+                return result with { Problem = problem };
             result = result with { ReadStarted = Environment.TickCount64 };
-            using var image = Capture(crop);
-            if (before is { } prior)
-                return Confirm(result, prior, preview, image, crop, scale);
-            if (preview.Locate(image, out bool ambiguous) is not { } panel)
-                return result with
-                {
-                    Problem = ambiguous ? "switch-preview-not-unique" : "switch-preview-missing",
-                };
-            if (
-                !new Rectangle(System.Drawing.Point.Empty, image.Size).Contains(
-                    Around(panel, scale)
-                )
-                || SwitchPreview.Selected(image, panel, scale) != selected
-            )
-                return result with
-                {
-                    Problem = selected
-                        ? "switch-rim-unconfirmed"
-                        : "switch-preview-baseline-unconfirmed",
-                };
-            panel.Offset(crop.Location);
-            return Hit(window, panel)
-                ? result with
-                {
-                    Panel = panel,
-                }
-                : result with
-                {
-                    Problem = "switch-preview-occluded",
-                };
+            using var image = Capture(crop.Bounds);
+            return before is { } prior
+                ? result.Confirm(prior.Panel, preview, image, crop)
+                : result.Locate(preview, image, crop, selected);
         }
         catch (Exception)
         {
@@ -114,31 +83,72 @@ internal readonly record struct SwitchSelection(
         }
     }
 
-    private static SwitchSelection Confirm(
-        SwitchSelection result,
-        SwitchSelection prior,
+    private static string? Area(nint window, SwitchSelection? before, out CaptureArea crop)
+    {
+        crop = default;
+        if (!IsSwitcher(window))
+            return "switch-surface-changed";
+        double scale = GetDpiForWindow(window) / 96.0;
+        if (!GetWindowRect(window, out var rect) || scale < 1)
+            return "switch-bounds-unavailable";
+        var surface = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        crop = new(before is { } first ? Around(first.Panel, scale) : surface, scale);
+        return crop.Fits(surface) ? null : "switch-clip-unavailable";
+    }
+
+    private SwitchSelection Locate(
         SwitchPreview preview,
         Bitmap image,
-        Rectangle crop,
-        double scale
+        CaptureArea crop,
+        bool selected
     )
     {
-        var r = prior.Panel;
-        r.Offset(-crop.X, -crop.Y);
-        if (!preview.Matches(image, r))
-            return result with { Problem = "switch-preview-changed" };
-        if (!SwitchPreview.Selected(image, r, scale))
-            return result with { Problem = "switch-rim-unconfirmed" };
-        return Hit(result.Window, prior.Panel)
-            ? result with
+        if (preview.Locate(image, out bool ambiguous) is not { } panel)
+            return this with
             {
-                Panel = prior.Panel,
+                Problem = ambiguous ? "switch-preview-not-unique" : "switch-preview-missing",
+            };
+        var frame = new Rectangle(System.Drawing.Point.Empty, image.Size);
+        if (
+            !frame.Contains(Around(panel, crop.Scale))
+            || SwitchPreview.Selected(image, panel, crop.Scale) != selected
+        )
+            return this with
+            {
+                Problem = selected
+                    ? "switch-rim-unconfirmed"
+                    : "switch-preview-baseline-unconfirmed",
+            };
+        panel.Offset(crop.Bounds.Location);
+        return CheckVisibility(panel);
+    }
+
+    private SwitchSelection Confirm(
+        Rectangle previous,
+        SwitchPreview preview,
+        Bitmap image,
+        CaptureArea crop
+    )
+    {
+        var r = previous;
+        r.Offset(-crop.Bounds.X, -crop.Bounds.Y);
+        if (!preview.Matches(image, r))
+            return this with { Problem = "switch-preview-changed" };
+        if (!SwitchPreview.Selected(image, r, crop.Scale))
+            return this with { Problem = "switch-rim-unconfirmed" };
+        return CheckVisibility(previous);
+    }
+
+    private SwitchSelection CheckVisibility(Rectangle panel) =>
+        Hit(Window, panel)
+            ? this with
+            {
+                Panel = panel,
             }
-            : result with
+            : this with
             {
                 Problem = "switch-preview-occluded",
             };
-    }
 
     private static Rectangle Around(Rectangle r, double scale)
     {

@@ -25,22 +25,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
     internal async Task Run()
     {
         if (route == "task-manager")
-        {
-            // A medium integrity runner cannot close a high integrity Task Manager.
-            // Never request elevation or leave a newly launched task behind.
-            trial.Stage = "task-manager-elevation-boundary";
-            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            const int tokenElevationType = 18;
-            Require(
-                GetTokenInformation(
-                    identity.Token,
-                    tokenElevationType,
-                    out var token,
-                    sizeof(int),
-                    out _
-                ) && token is 1 or 2
-            );
-        }
+            CheckTaskManagerAccess();
         trial.Stage = "existing-system-window";
         Require(!HasExisting());
         var key = route switch
@@ -57,6 +42,24 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         trial.Guard(launched);
         Require(IsLaunchedWindow());
         opened = true;
+    }
+
+    private void CheckTaskManagerAccess()
+    {
+        // A medium integrity runner cannot close a high integrity Task Manager.
+        // Never request elevation or leave a newly launched task behind.
+        trial.Stage = "task-manager-elevation-boundary";
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        const int tokenElevationType = 18;
+        Require(
+            GetTokenInformation(
+                identity.Token,
+                tokenElevationType,
+                out var token,
+                sizeof(int),
+                out _
+            ) && token is 1 or 2
+        );
     }
 
     internal async Task Restore()
@@ -78,19 +81,14 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         if (route == "explorer")
             return FindWindowW("CabinetWClass", null) != 0;
         if (route == "task-manager")
-        {
-            var running = Process.GetProcessesByName("Taskmgr");
-            foreach (var app in running)
-                app.Dispose();
-            return running.Length != 0;
-        }
+            return TaskManagerRunning();
         // A suspended, hidden Settings host may survive normal closure.
         bool found = false;
         Require(
             EnumWindows(
                 (w, _) =>
                 {
-                    if (IsWindowVisible(w) && !Cloaked(w) && IsSettings(w))
+                    if (Displayed(w) && IsSettings(w))
                         found = true;
                     return true;
                 },
@@ -100,10 +98,21 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         return found;
     }
 
+    private static bool TaskManagerRunning()
+    {
+        var running = Process.GetProcessesByName("Taskmgr");
+        foreach (var app in running)
+            app.Dispose();
+        return running.Length != 0;
+    }
+
+    private static bool Displayed(nint window) =>
+        window != 0 && IsWindowVisible(window) && !Cloaked(window);
+
     private bool IsNewForeground()
     {
         var window = GetForegroundWindow();
-        if (window == 0 || !IsWindowVisible(window) || Cloaked(window) || !IsExpected(window))
+        if (!Displayed(window) || !IsExpected(window))
             return false;
         GetWindowThreadProcessId(window, out process);
         if (process == 0)
@@ -115,10 +124,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
     private bool IsLaunchedWindow()
     {
         GetWindowThreadProcessId(launched, out var id);
-        return id == process
-            && IsWindowVisible(launched)
-            && !Cloaked(launched)
-            && IsExpected(launched);
+        return id == process && Displayed(launched) && IsExpected(launched);
     }
 
     private bool IsExpected(nint window) =>

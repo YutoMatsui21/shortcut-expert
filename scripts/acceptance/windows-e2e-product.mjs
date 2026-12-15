@@ -20,21 +20,24 @@ import {
   persistedCountsMatch,
 } from "./windows-e2e-result.mjs";
 
+async function readStatus(data, sequence) {
+  try {
+    const path = join(data, `status-${sequence}.json`);
+    const current = JSON.parse(await readFile(path, "utf8"));
+    return current.sequence === sequence && current;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 function productControl(data, driver, signal) {
   let sequence = 0;
   const status = (timeout) =>
     until(
-      async () => {
+      () => {
         driver.ensureRunning();
-        try {
-          const current = JSON.parse(
-            await readFile(join(data, `status-${sequence}.json`), "utf8"),
-          );
-          return current.sequence === sequence && current;
-        } catch (error) {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        }
+        return readStatus(data, sequence);
       },
       "app-status-timeout",
       signal,
@@ -75,24 +78,23 @@ const unavailableTargets = new Set([
   "taskbar-fixture-unavailable",
 ]);
 
+async function targetReady(driver, progress) {
+  const reply = await driver.ask("prepare");
+  if (["target-not-foreground", "target-rendering"].includes(reply.state)) {
+    progress.preparation = reply.data ?? reply.state;
+    return false;
+  }
+  if (reply.state !== "target-ready") throw driverFailure(reply.state);
+  return true;
+}
+
 async function prepareTarget(driver, action, signal, progress) {
   const created = await driver.ask(action);
   if (unavailableTargets.has(created.state))
     return { unavailable: created.state, topology: created.data };
   if (created.state !== "target-created") throw driverFailure(created.state);
   await until(
-    async () => {
-      const reply = await driver.ask("prepare");
-      if (
-        reply.state === "target-not-foreground" ||
-        reply.state === "target-rendering"
-      ) {
-        progress.preparation = reply.data ?? reply.state;
-        return false;
-      }
-      if (reply.state !== "target-ready") throw driverFailure(reply.state);
-      return true;
-    },
+    () => targetReady(driver, progress),
     "target-focus-timeout",
     signal,
     action.startsWith("chrome-") ? 9000 : 2000,
@@ -150,16 +152,7 @@ async function prepareTrial(session, action, progress) {
     : { unavailable: "taskbar-slot-unconfirmed" };
 }
 
-async function captureTrial(session, action, progress) {
-  const { driver, control, signal } = session;
-  progress.stage = "prepare";
-  const { unavailable, topology, taskbar, slot, x, y } = await prepareTrial(
-    session,
-    action,
-    progress,
-  );
-  if (unavailable) return { action, unavailable, topology };
-  progress.stage = "arm";
+async function armTrial({ control, signal }, action, { slot, taskbar }) {
   await control.send(
     "arm",
     {
@@ -177,29 +170,53 @@ async function captureTrial(session, action, progress) {
   );
   // The close policy resamples neutral key state on its 50ms timer.
   await delay(taskbar ? 1500 : 250, undefined, { signal });
-  progress.stage = "input";
-  if (taskbar) {
-    const next = await matchingTaskbarSlot(
-      session,
-      taskbar,
-      taskbarPointer(action),
-    );
-    if (next?.slot !== slot || next?.x !== x || next?.y !== y)
-      throw new ValidationFailure("taskbar-slot-changed");
-  }
-  await driver.expect(
-    "injected",
-    x !== undefined ? `act-${x},${y}` : taskbar ? `act-${slot}` : "act",
-    18_000,
+}
+
+async function inputCommand(session, action, { taskbar, slot, x, y }) {
+  if (!taskbar) return "act";
+  const next = await matchingTaskbarSlot(
+    session,
+    taskbar,
+    taskbarPointer(action),
   );
+  if (next?.slot !== slot) throw new ValidationFailure("taskbar-slot-changed");
+  if (next.x !== x || next.y !== y)
+    throw new ValidationFailure("taskbar-slot-changed");
+  return x !== undefined ? `act-${x},${y}` : `act-${slot}`;
+}
+
+async function dismissAssist({ driver, signal }) {
+  await driver.expect("dismissed", "dismiss-assist", 12_000);
+  await until(
+    async () => (await driver.ask("assist-state")).state === "target-ready",
+    "snap-assist-still-open",
+    signal,
+    1800,
+  );
+}
+
+async function measureAction({ driver, signal }, action) {
   // The close policy accepts up to 15s for the result and 1s for event delivery.
-  progress.stage = "observe";
   await delay(resultWait[action] ?? 1750, undefined, { signal });
-  const os = await driver.expect(
+  return driver.expect(
     "measured",
     "measure",
     action.startsWith("chrome-") ? 18000 : 7000,
   );
+}
+
+async function captureTrial(session, action, progress) {
+  const { driver, control } = session;
+  progress.stage = "prepare";
+  const target = await prepareTrial(session, action, progress);
+  if (target.unavailable) return { action, ...target };
+  progress.stage = "arm";
+  await armTrial(session, action, target);
+  progress.stage = "input";
+  const command = await inputCommand(session, action, target);
+  await driver.expect("injected", command, 18_000);
+  progress.stage = "observe";
+  const os = await measureAction(session, action);
   progress.os = os;
   progress.stage = "finish";
   const product = await control.send(
@@ -211,13 +228,7 @@ async function captureTrial(session, action, progress) {
   if (!product) throw new ValidationFailure("app-result-missing");
   if (os.snapAssist) {
     progress.stage = "dismiss-assist";
-    await driver.expect("dismissed", "dismiss-assist", 12_000);
-    await until(
-      async () => (await driver.ask("assist-state")).state === "target-ready",
-      "snap-assist-still-open",
-      signal,
-      1800,
-    );
+    await dismissAssist(session);
   }
   return { action, os, product };
 }
@@ -264,7 +275,7 @@ async function stopProduct({ control, driver, signal }) {
   await driver.expect("app-exit", "quit");
 }
 
-async function executeTrials(session, report, normalBuild) {
+async function startSession(session, report) {
   report.inProgress = { stage: "startup" };
   await session.driver.expect("awaiting-activation");
   if (!session.coldToken) await session.grant?.(session.driver.pid);
@@ -276,6 +287,14 @@ async function executeTrials(session, report, normalBuild) {
       "current-development-package-required",
       "unavailable",
     );
+}
+
+function moveRoute(displays = []) {
+  const routes = ["move-right", "move-unaligned", "move-drag-unknown"];
+  return routes.find((name) => displays.includes(name)) ?? routes[0];
+}
+
+function trialActions(session, normalBuild) {
   const actions =
     session.selectedCases ??
     (normalBuild
@@ -288,20 +307,32 @@ async function executeTrials(session, report, normalBuild) {
       "snap-left",
       "snap-right",
       "quarter-left",
-      ["move-right", "move-unaligned", "move-drag-unknown"].find((name) =>
-        session.displayCases?.includes(name),
-      ) ?? "move-right",
+      moveRoute(session.displayCases),
       "taskbar",
     );
-  for (const action of actions) {
+  return actions;
+}
+
+function recordTrial(report, trial, normalBuild) {
+  if (trial.unavailable) {
+    (report.unavailable ??= []).push(trial);
+    return;
+  }
+  const reason = compareTrial(
+    trial.action,
+    trial.os,
+    trial.product,
+    normalBuild,
+  );
+  report.trials.push({ ...trial, passed: reason === null, reason });
+}
+
+async function executeTrials(session, report, normalBuild) {
+  await startSession(session, report);
+  for (const action of trialActions(session, normalBuild)) {
     report.inProgress = { action };
     const trial = await captureTrial(session, action, report.inProgress);
-    if (trial.unavailable) {
-      (report.unavailable ??= []).push(trial);
-      continue;
-    }
-    const reason = compareTrial(action, trial.os, trial.product, normalBuild);
-    report.trials.push({ ...trial, passed: reason === null, reason });
+    recordTrial(report, trial, normalBuild);
   }
   delete report.inProgress;
   await stopProduct(session);
@@ -341,54 +372,68 @@ export async function runShell(config, shellRoute, report, measure) {
   return reason;
 }
 
+function confirmed(proof, ...fields) {
+  return fields.every((key) => proof?.[key] === true);
+}
+
 function guardPassed(route, guard) {
-  if (
-    guard?.route !== route ||
-    guard.stopped !== true ||
-    guard.neutral !== true
-  )
+  if (guard?.route !== route || !confirmed(guard, "stopped", "neutral"))
     return false;
-  if (route === "guard-release")
-    return guard.downVerified === true && guard.downs === 1 && guard.ups === 1;
+  return route === "guard-release"
+    ? releasedPress(guard)
+    : rejectedClick(route, guard);
+}
+
+function releasedPress(guard) {
+  return guard.downVerified === true && guard.downs === 1 && guard.ups === 1;
+}
+
+function rejectedClick(route, guard) {
   return (
     ["guard-focus", "guard-recipient"].includes(route) &&
     guard.rejected === true &&
-    guard.downs === 0
+    guard.downs === 0 &&
+    guard.ups === 0
+  );
+}
+
+function shellRestored(proof) {
+  return (
+    proof?.code === 0 &&
+    proof.interrupted === false &&
+    proof.releaseUnconfirmed === false &&
+    confirmed(proof, "foregroundRestored", "shellRestored")
+  );
+}
+
+function launchPassed(route, proof) {
+  if (!confirmed(proof, "fixtureStopped", "shortcutRemoved", "catalogRemoved"))
+    return false;
+  if (route === "taskbar-cold")
+    return confirmed(
+      proof.taskbar,
+      "attempted",
+      "stopped",
+      "pinned",
+      "unpinned",
+      "restored",
+    );
+  return (
+    ["start", "search"].includes(route) &&
+    proof.launch?.via === route &&
+    confirmed(proof.launch, "newProcess", "visible")
   );
 }
 
 export function shellPassed(route, proof) {
-  if (
-    proof?.code !== 0 ||
-    proof.interrupted !== false ||
-    proof.releaseUnconfirmed !== false
-  )
-    return false;
-  if (proof.foregroundRestored !== true || proof.shellRestored !== true)
-    return false;
+  if (!shellRestored(proof)) return false;
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
   if (["settings", "explorer", "task-manager"].includes(route))
     return (
       proof.systemTool?.route === route &&
-      proof.systemTool.opened === true &&
-      proof.systemTool.closed === true
+      confirmed(proof.systemTool, "opened", "closed")
     );
-  if (
-    proof.fixtureStopped !== true ||
-    proof.shortcutRemoved !== true ||
-    proof.catalogRemoved !== true
-  )
-    return false;
-  if (route === "taskbar-cold") {
-    return ["attempted", "stopped", "pinned", "unpinned", "restored"].every(
-      (key) => proof.taskbar?.[key] === true,
-    );
-  }
-  return (
-    proof.launch?.via === route &&
-    proof.launch.newProcess === true &&
-    proof.launch.visible === true
-  );
+  return launchPassed(route, proof);
 }
 
 async function measureBuild(config, { normalBuild, data, report }) {
@@ -413,15 +458,22 @@ async function measureBuild(config, { normalBuild, data, report }) {
   );
 }
 
-function verifyBuild(data, report, normalBuild) {
+function verifyCleanup(cleanup) {
+  if (cleanup.code !== 0 || cleanup.interruption)
+    throw new ValidationFailure("driver-cleanup-unconfirmed");
   if (
-    report.cleanup.code !== 0 ||
-    report.cleanup.foregroundRestored !== true ||
-    report.cleanup.browserStopped !== true ||
-    report.cleanup.winAppTerminated !== true ||
-    report.cleanup.interruption
+    !confirmed(
+      cleanup,
+      "foregroundRestored",
+      "browserStopped",
+      "winAppTerminated",
+    )
   )
     throw new ValidationFailure("driver-cleanup-unconfirmed");
+}
+
+function verifyBuild(data, report, normalBuild) {
+  verifyCleanup(report.cleanup);
   report.persistedCounts = readPersistedCounts(data);
   const failed = report.trials.find((trial) => !trial.passed);
   if (failed) return failed.reason;

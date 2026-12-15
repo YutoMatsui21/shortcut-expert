@@ -10,6 +10,18 @@ internal enum ShellPoint
     OtherCategory,
 }
 
+internal readonly record struct TaskbarNumber(int Slot, bool Empty)
+{
+    internal bool Valid => Slot is >= 1 and <= 10 && (!Empty || Slot == 10);
+}
+
+internal readonly record struct ShellHit(
+    nint Window,
+    Point Position,
+    ShellFixture App,
+    bool Prepare
+);
+
 internal sealed class TaskbarPointReader(string appId, ShellPoint target = ShellPoint.Taskbar)
     : IDisposable
 {
@@ -22,12 +34,13 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
     private nint numberBar;
     private Task<(string? Problem, long ConfirmedAt)>? numberCheck;
 
-    internal string? PrepareNumber(int slot, bool empty)
+    internal string? PrepareNumber(TaskbarNumber choice)
     {
         numberBar = FindWindowW("Shell_TrayWnd", null);
-        if (numberBar == 0 || slot is < 1 or > 10 || empty && slot != 10)
+        if (numberBar == 0 || !choice.Valid)
             return "taskbar-number-unconfirmed";
-        var command = $"number {numberBar.ToInt64()} {slot} {(empty ? 1 : 0)} {appId}";
+        var command =
+            $"number {numberBar.ToInt64()} {choice.Slot} {(choice.Empty ? 1 : 0)} {appId}";
         if (Run(command, true) is { } problem)
             return problem;
         // Listing all buttons can take longer than a hook may wait. Begin the
@@ -53,27 +66,23 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
 
     internal string? Prepare(nint tray, Point point)
     {
-        string? problem = Query(tray, point, preflight: true);
-        ready = problem is null;
-        return problem;
+        string? issue = Run(PointCommand(tray, point, "prepare"), true);
+        ready = issue is null;
+        return issue;
     }
 
     internal string? Problem(nint tray, Point point) =>
-        ready ? Query(tray, point, preflight: false) : "taskbar-point-worker-unconfirmed";
+        ready ? Run(PointCommand(tray, point, "press"), false) : "taskbar-point-worker-unconfirmed";
 
-    private string? Query(nint tray, Point point, bool preflight)
+    private string PointCommand(nint window, Point point, string phase)
     {
-        if (abandoned)
-            return "taskbar-point-worker-unconfirmed";
-        string mode = preflight ? "prepare" : "press";
-        mode = target switch
+        var prefix = target switch
         {
-            ShellPoint.Start => "start-" + mode,
-            ShellPoint.OtherCategory => "category-" + mode,
-            _ => mode,
+            ShellPoint.Start => "start-",
+            ShellPoint.OtherCategory => "category-",
+            _ => "",
         };
-        string command = $"{mode} {tray.ToInt64()} {point.X} {point.Y} {appId}";
-        return Run(command, preflight);
+        return $"{prefix}{phase} {window.ToInt64()} {point.X} {point.Y} {appId}";
     }
 
     private string? Run(string command, bool preflight)
@@ -87,9 +96,11 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             abandoned = true;
             return preflight ? "taskbar-point-preflight-timeout" : "taskbar-point-press-timeout";
         }
-        string result = query.Result ?? "taskbar-point-worker-unconfirmed";
-        return result == "matched" ? null : result;
+        return QueryFailure(query.Result);
     }
+
+    private static string? QueryFailure(string? reply) =>
+        reply == "matched" ? null : reply ?? "taskbar-point-worker-unconfirmed";
 
     public void Dispose() => worker.Dispose();
 
@@ -105,64 +116,87 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         );
     }
 
+    private const string Invalid = "taskbar-point-invalid-request";
+
     private static string Inspect(NativeTaskbarPoint native, string command)
     {
-        if (command.Split(' ') is not [var mode, var handle, var x, var y, var appId])
-            return "taskbar-point-invalid-request";
-        if (
-            mode
-                is not (
-                    "prepare"
-                    or "press"
-                    or "number"
-                    or "start-prepare"
-                    or "start-press"
-                    or "category-prepare"
-                    or "category-press"
-                )
-            || !IsTestApp(appId)
-        )
-            return "taskbar-point-invalid-request";
-        if (ParsePlacement(handle, x, y) is not { } placement)
-            return "taskbar-point-invalid-request";
-        bool category = mode.StartsWith("category-", StringComparison.Ordinal);
-        if (category || mode.StartsWith("start-", StringComparison.Ordinal))
-        {
-            var (host, where) = placement;
-            if (ShellSurface.Owner(host) != ShellSurface.Start || NativeHitRoot(where) != host)
-                return "start-surface-changed";
-            var fixture = new ShellFixture(Guid.ParseExact(appId[AppPrefix.Length..], "N"));
-            return native.StartProblem(
-                    where,
-                    category ? null : fixture.Label,
-                    mode.EndsWith("-prepare", StringComparison.Ordinal)
-                ) ?? (NativeHitRoot(where) == host ? "matched" : "start-surface-changed");
-        }
+        if (command.Split(' ') is not [var mode, var handle, var first, var second, var id])
+            return Invalid;
+        if (!nint.TryParse(handle, out nint window))
+            return Invalid;
+        if (ParseFixture(id) is not { } app)
+            return Invalid;
         if (mode == "number")
-        {
-            var (bar, choice) = placement;
-            if (bar == 0 || bar != FindWindowW("Shell_TrayWnd", null))
-                return "taskbar-number-unconfirmed";
-            return native.NumberProblem(bar, choice.X, choice.Y == 1, appId) ?? "matched";
-        }
-        return CheckButton(native, placement, appId, mode == "prepare");
+            return CheckNumber(native, window, app, (first, second));
+        if (!int.TryParse(first, out int x) || !int.TryParse(second, out int y))
+            return Invalid;
+        var hit = new ShellHit(
+            window,
+            new(x, y),
+            app,
+            mode.EndsWith("prepare", StringComparison.Ordinal)
+        );
+        return InspectPoint(native, mode, hit);
     }
 
-    private static string CheckButton(
+    private static ShellFixture? ParseFixture(string appId)
+    {
+        if (!appId.StartsWith(AppPrefix, StringComparison.Ordinal))
+            return null;
+        return Guid.TryParseExact(appId.AsSpan(AppPrefix.Length), "N", out var id)
+            ? new ShellFixture(id)
+            : null;
+    }
+
+    private static string CheckNumber(
         NativeTaskbarPoint native,
-        (nint Tray, Point Position) placement,
-        string appId,
-        bool prepare
+        nint bar,
+        ShellFixture app,
+        (string Slot, string Empty) request
     )
     {
-        var (tray, point) = placement;
-        if (!TargetsTray(point, tray))
+        if (!int.TryParse(request.Slot, out int slot) || request.Empty is not ("0" or "1"))
+            return Invalid;
+        var choice = new TaskbarNumber(slot, request.Empty == "1");
+        if (!choice.Valid)
+            return Invalid;
+        if (!IsTray(bar))
+            return "taskbar-number-unconfirmed";
+        return native.NumberProblem(bar, choice, app) ?? "matched";
+    }
+
+    private static string InspectPoint(NativeTaskbarPoint native, string mode, ShellHit hit) =>
+        mode switch
+        {
+            "start-prepare" or "start-press" => CheckStart(native, hit, ShellPoint.Start),
+            "category-prepare" or "category-press" => CheckStart(
+                native,
+                hit,
+                ShellPoint.OtherCategory
+            ),
+            "prepare" or "press" => CheckButton(native, hit),
+            _ => Invalid,
+        };
+
+    private static string CheckStart(NativeTaskbarPoint native, ShellHit hit, ShellPoint target)
+    {
+        bool SameSurface() =>
+            ShellSurface.Owner(hit.Window) == ShellSurface.Start
+            && NativeHitRoot(hit.Position) == hit.Window;
+        if (!SameSurface())
+            return "start-surface-changed";
+        return native.StartProblem(hit, target)
+            ?? (SameSurface() ? "matched" : "start-surface-changed");
+    }
+
+    private static string CheckButton(NativeTaskbarPoint native, ShellHit hit)
+    {
+        if (!TargetsTray(hit))
             return "taskbar-point-recipient-changed";
         try
         {
-            string? problem = native.Problem(tray, point, appId, prepare);
-            return problem
-                ?? (TargetsTray(point, tray) ? "matched" : "taskbar-point-recipient-changed");
+            return native.Problem(hit)
+                ?? (TargetsTray(hit) ? "matched" : "taskbar-point-recipient-changed");
         }
         catch (Exception)
         {
@@ -170,30 +204,12 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         }
     }
 
-    private static (nint Tray, Point Position)? ParsePlacement(string tray, string x, string y)
-    {
-        if (!nint.TryParse(tray, out nint handle))
-            return null;
-        if (!int.TryParse(x, out int px))
-            return null;
-        if (!int.TryParse(y, out int py))
-            return null;
-        return (handle, new(px, py));
-    }
+    private static bool IsTray(nint window) =>
+        window != 0 && window == FindWindowW("Shell_TrayWnd", null);
 
-    private static bool TargetsTray(Point point, nint tray)
-    {
-        if (tray == 0)
-            return false;
-        if (tray != FindWindowW("Shell_TrayWnd", null))
-            return false;
-        return NativeHitRoot(point) == tray;
-    }
+    private static bool TargetsTray(ShellHit hit) =>
+        IsTray(hit.Window) && NativeHitRoot(hit.Position) == hit.Window;
 
     private static nint NativeHitRoot(Point point) =>
         GetAncestor(WindowFromPhysicalPoint(point), 2);
-
-    private static bool IsTestApp(string appId) =>
-        appId.StartsWith(AppPrefix, StringComparison.Ordinal)
-        && Guid.TryParseExact(appId.AsSpan(AppPrefix.Length), "N", out _);
 }

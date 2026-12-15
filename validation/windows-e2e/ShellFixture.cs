@@ -95,7 +95,9 @@ internal sealed class ShellFixture(Guid id)
 
     private int Show(EventWaitHandle stop)
     {
-        if (stop.WaitOne(0) || Window != 0 || SetCurrentProcessExplicitAppUserModelID(AppId) != 0)
+        if (stop.WaitOne(0) || Window != 0)
+            return 2;
+        if (SetCurrentProcessExplicitAppUserModelID(AppId) != 0)
             return 2;
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         using var form = new Target(FixtureAction.Close) { Text = Label };

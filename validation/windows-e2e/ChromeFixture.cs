@@ -45,16 +45,10 @@ internal sealed partial class ChromeFixture(string route, string cli) : IDisposa
 
     private bool Launch(string profile, bool maximize)
     {
-        if (
-            !Path.IsPathFullyQualified(profile)
-            || Directory.Exists(profile)
-            || profile.Contains('"')
-        )
+        if (!IsFreshProfile(profile))
             return false;
-        const string policy = @"\Software\Policies\Google\Chrome";
-        foreach (string hive in new[] { "HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER" })
-            if (Registry.GetValue(hive + policy, "UserDataDir", null) != null)
-                return false;
+        if (ForcedProfile())
+            return false;
         string exe = Path.Join(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             @"Google\Chrome\Application\chrome.exe"
@@ -71,6 +65,17 @@ internal sealed partial class ChromeFixture(string route, string cli) : IDisposa
             $"--user-data-dir=\"{profile}\" --no-first-run --no-default-browser-check --incognito "
                 + "--disable-extensions --disable-background-networking --disable-component-update --disable-sync "
                 + $"--force-renderer-accessibility {size} --new-window {pages}"
+        );
+    }
+
+    private static bool IsFreshProfile(string profile) =>
+        Path.IsPathFullyQualified(profile) && !Directory.Exists(profile) && !profile.Contains('"');
+
+    private static bool ForcedProfile()
+    {
+        const string policy = @"\Software\Policies\Google\Chrome";
+        return new[] { "HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER" }.Any(hive =>
+            Registry.GetValue(hive + policy, "UserDataDir", null) != null
         );
     }
 

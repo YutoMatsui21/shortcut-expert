@@ -1,77 +1,120 @@
 using static E2EWin32;
 using Point = E2EWin32.Point;
 
-internal readonly record struct ForegroundSnapshot(nint Window, uint Process, Point? Cursor)
+internal readonly struct ForegroundSnapshot
 {
-    internal static ForegroundSnapshot Capture()
+    internal nint Window { get; }
+    private uint Process { get; }
+    private Point? Cursor { get; }
+
+    private ForegroundSnapshot(nint window)
     {
-        nint window = GetForegroundWindow();
-        GetWindowThreadProcessId(window, out uint process);
-        return new(window, process, GetCursorPos(out var cursor) ? cursor : null);
+        Window = window;
+        Process = Owner(window);
+        Cursor = GetCursorPos(out var cursor) ? cursor : null;
     }
 
-    internal bool IsForeground => GetForegroundWindow() == Window;
+    internal static ForegroundSnapshot Capture() => new(GetForegroundWindow());
+
+    private static uint Owner(nint window)
+    {
+        GetWindowThreadProcessId(window, out uint owner);
+        return owner;
+    }
+
+    private bool OriginalExists => Process != 0 && Owner(Window) == Process;
+    internal bool IsForeground => GetForegroundWindow() == Window && OriginalExists;
+    private static bool DriverActive => Owner(GetForegroundWindow()) == Environment.ProcessId;
 
     internal string Restore()
     {
         if (InputDesktopName() != "Default")
             return "desktop-changed";
-        GetWindowThreadProcessId(GetForegroundWindow(), out uint current);
-        if (current != Environment.ProcessId)
+        if (!DriverActive)
             return IsForeground ? "already-restored" : "unowned-window";
-        GetWindowThreadProcessId(Window, out uint existing);
-        bool accepted = existing == Process && existing != 0 && SetForegroundWindow(Window);
-        if (!accepted && existing == Process && existing != 0 && Neutral())
-        {
-            GetWindowThreadProcessId(GetForegroundWindow(), out uint owner);
-            if (owner == Environment.ProcessId)
-                Target.ActivateWithThread(Window, Window);
-        }
+        if (!OriginalExists)
+            return "original-changed";
+        return ActivateOriginal();
+    }
+
+    private string ActivateOriginal()
+    {
+        bool accepted = SetForegroundWindow(Window);
+        if (!accepted && CanAttach())
+            Target.ActivateWithThread(Window, Window);
         if (Cursor is { } cursor)
             SetCursorPos(cursor.X, cursor.Y);
-        if (existing != Process || existing == 0)
-            return "original-changed";
+        return ConfirmForeground(accepted);
+    }
+
+    private bool CanAttach() =>
+        Neutral() && DriverActive && OriginalExists && InputDesktopName() == "Default";
+
+    private string ConfirmForeground(bool accepted)
+    {
         if (IsForeground)
             return "immediate";
+        if (WaitUntilActive())
+            return "asynchronous";
+        if (!OriginalVisible())
+            return "original-hidden";
+        return accepted ? "restore-changed" : "restore-denied";
+    }
+
+    private bool WaitUntilActive()
+    {
         for (int i = 0; i < 25; i++)
         {
             Thread.Sleep(10);
             if (IsForeground)
-                return "asynchronous";
+                return true;
         }
-        if (!IsWindowVisible(Window) || Cloaked(Window) || IsIconic(Window))
-            return "original-hidden";
-        return accepted ? "restore-changed" : "restore-denied";
+        return false;
+    }
+
+    private bool OriginalVisible() =>
+        IsWindowVisible(Window) && !Cloaked(Window) && !IsIconic(Window);
+
+    private static IEnumerable<nint> SwitchCandidates(nint source)
+    {
+        var visited = new HashSet<nint> { source };
+        for (nint next = GetWindow(source, 2); next != 0; next = GetWindow(next, 2))
+        {
+            if (!visited.Add(next))
+                yield break;
+            if (AppearsInSwitcher(next))
+                yield return next;
+        }
     }
 
     internal static string? SwitchOrderProblem(nint source, params nint[] expected)
     {
         if (GetForegroundWindow() != source)
             return "switch-source-not-foreground";
-        int index = 0;
-        for (nint next = GetWindow(source, 2); next != 0; next = GetWindow(next, 2))
-        {
-            if (!AppearsInSwitcher(next))
-                continue;
-            if (next != expected[index++])
-                return expected.Contains(next)
-                    ? "switch-fixtures-out-of-order"
-                    : "switch-other-window-before-fixture";
-            if (index == expected.Length)
-                return null;
-        }
-        return "switch-fixture-missing-from-order";
+        var order = SwitchCandidates(source).Take(expected.Length).ToArray();
+        if (order.SequenceEqual(expected))
+            return null;
+        if (order.Except(expected).Any())
+            return "switch-other-window-before-fixture";
+        return order.Length == expected.Length
+            ? "switch-fixtures-out-of-order"
+            : "switch-fixture-missing-from-order";
     }
 
     private static bool AppearsInSwitcher(nint window)
     {
         const long toolWindow = 0x80;
-        const long appWindow = 0x40000;
         const long noActivate = 0x08000000;
         long style = GetWindowLongPtrW(window, -20);
         return IsWindowVisible(window)
             && (style & (toolWindow | noActivate)) == 0
             && !Cloaked(window)
-            && (GetWindow(window, 4) == 0 || (style & appWindow) != 0);
+            && StandaloneWindow(window, style);
+    }
+
+    private static bool StandaloneWindow(nint window, long style)
+    {
+        const long appWindow = 0x40000;
+        return GetWindow(window, 4) == 0 || (style & appWindow) != 0;
     }
 }

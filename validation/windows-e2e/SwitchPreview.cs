@@ -40,12 +40,9 @@ internal sealed class SwitchPreview(nint target)
         for (int y = 12; y < image.Height; y += 12)
         for (int x = 12; x + 24 < image.Width; x += 12)
         {
-            if (found?.Contains(x, y) == true || !Same(image.GetPixel(x, y), left))
+            if (found?.Contains(x, y) == true)
                 continue;
-            if (!Same(image.GetPixel(x + 24, y), right))
-                continue;
-            var rect = Extent(image, x, y);
-            if (rect.Width < 80 || rect.Height < 50 || !Matches(image, rect))
+            if (Candidate(image, new Point(x, y)) is not { } rect)
                 continue;
             if (found.HasValue)
             {
@@ -57,30 +54,47 @@ internal sealed class SwitchPreview(nint target)
         return found;
     }
 
-    private Rectangle Extent(Bitmap image, int x, int y)
+    private Rectangle? Candidate(Bitmap image, Point point)
     {
-        int l = x,
-            r = x + 24,
-            t = y,
-            b = y;
-        while (l > 0 && Same(image.GetPixel(l - 1, y), left))
-            l--;
-        while (r + 1 < image.Width && Same(image.GetPixel(r + 1, y), right))
-            r++;
-        while (t > 0 && Same(image.GetPixel(x, t - 1), left))
-            t--;
-        while (b + 1 < image.Height && Same(image.GetPixel(x, b + 1), left))
-            b++;
-        return Rectangle.FromLTRB(l, t, r + 1, b + 1);
+        if (!CrossesBoundary(image, point))
+            return null;
+        var rect = Extent(image, point);
+        return rect.Width >= 80 && rect.Height >= 50 && Matches(image, rect) ? rect : null;
+    }
+
+    private bool CrossesBoundary(Bitmap image, Point point) =>
+        Same(image.GetPixel(point.X, point.Y), left)
+        && Same(image.GetPixel(point.X + 24, point.Y), right);
+
+    private Rectangle Extent(Bitmap image, Point point) =>
+        Rectangle.FromLTRB(
+            Outside(point.X, -1, p => Same(image.GetPixel(p, point.Y), left)) + 1,
+            Outside(point.Y, -1, p => Same(image.GetPixel(point.X, p), left)) + 1,
+            Outside(point.X + 24, image.Width, p => Same(image.GetPixel(p, point.Y), right)),
+            Outside(point.Y, image.Height, p => Same(image.GetPixel(point.X, p), left))
+        );
+
+    private static int Outside(int start, int limit, Func<int, bool> inside)
+    {
+        int step = Math.Sign(limit - start);
+        int position = start + step;
+        while (position != limit && inside(position))
+            position += step;
+        return position;
     }
 
     internal bool Matches(Bitmap image, Rectangle rect)
     {
         for (int row = 1; row <= 3; row++)
-        for (int column = 1; column <= 7; column++)
+            if (!MatchesRow(image, rect, row))
+                return false;
+        return true;
+    }
+
+    private bool MatchesRow(Bitmap image, Rectangle rect, int row)
+    {
+        foreach (int column in new[] { 1, 2, 3, 5, 6, 7 })
         {
-            if (column == 4)
-                continue;
             var sample = image.GetPixel(
                 rect.Left + column * rect.Width / 8,
                 rect.Top + row * rect.Height / 4
@@ -95,46 +109,45 @@ internal sealed class SwitchPreview(nint target)
     // (for example the adjoining selected preview) is not sufficient.
     internal static bool Selected(Bitmap image, Rectangle r, double scale)
     {
-        Color? rim = null;
-        foreach (int fraction in new[] { 1, 2, 3 })
+        var rim = new SelectionRim(image, scale);
+        return rim.Surrounds(r, 1) && rim.Surrounds(r, 2) && rim.Surrounds(r, 3);
+    }
+
+    private sealed class SelectionRim(Bitmap image, double scale)
+    {
+        private Color? rim;
+
+        internal bool Surrounds(Rectangle r, int fraction)
         {
             int x = r.Left + r.Width * fraction / 4;
             int y = r.Top + r.Height * fraction / 4;
-            if (
-                !Edge(image, r.Left, y, -1, 0, scale, ref rim)
-                || !Edge(image, r.Right, y, 1, 0, scale, ref rim)
-                || !Edge(image, x, r.Bottom, 0, 1, scale, ref rim)
-                || !Edge(image, x, r.Top, 0, -1, scale, ref rim)
-            )
-                return false;
+            return Edge(new(r.Left, y), new(-1, 0))
+                && Edge(new(r.Right, y), new(1, 0))
+                && Edge(new(x, r.Bottom), new(0, 1))
+                && Edge(new(x, r.Top), new(0, -1));
         }
-        return true;
-    }
 
-    private static bool Edge(
-        Bitmap image,
-        int x,
-        int y,
-        int dx,
-        int dy,
-        double scale,
-        ref Color? rim
-    )
-    {
-        Color At(int distance) => image.GetPixel(x + dx * distance, y + dy * distance);
-        int offset = dy < 0 ? 64 : 0;
-        int gap = (int)Math.Ceiling(3 * scale);
-        for (int i = (int)((offset + 7) * scale); i <= (offset + 13) * scale; i++)
+        private bool Edge(Point start, Point direction)
         {
-            Color candidate = At(i);
-            if (rim is { } known && !Same(known, candidate))
-                continue;
-            if (Difference(candidate, At(i - gap)) < 80 || Difference(candidate, At(i + gap)) < 80)
-                continue;
-            rim = candidate;
-            return true;
+            Color At(int distance) =>
+                image.GetPixel(start.X + direction.X * distance, start.Y + direction.Y * distance);
+            int offset = direction.Y < 0 ? 64 : 0;
+            int gap = (int)Math.Ceiling(3 * scale);
+            for (int i = (int)((offset + 7) * scale); i <= (offset + 13) * scale; i++)
+            {
+                Color candidate = At(i);
+                if (rim is { } known && !Same(known, candidate))
+                    continue;
+                if (!Contrast(candidate, At(i - gap), At(i + gap)))
+                    continue;
+                rim = candidate;
+                return true;
+            }
+            return false;
         }
-        return false;
+
+        private static bool Contrast(Color rim, Color inside, Color outside) =>
+            Difference(rim, inside) >= 80 && Difference(rim, outside) >= 80;
     }
 
     internal static bool TestSelection()

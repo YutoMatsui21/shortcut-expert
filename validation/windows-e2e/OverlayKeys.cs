@@ -14,10 +14,12 @@ internal sealed class OverlayKeys(FixtureAction action, string cli)
     internal static bool Applies(FixtureAction action) =>
         action is FixtureAction.TaskView or FixtureAction.SnapLayout or FixtureAction.SelectLayout;
 
+    private static int StepCount(FixtureAction action) =>
+        action == FixtureAction.SelectLayout ? 2 : 1;
+
     internal bool InspectNext()
     {
-        int count = action == FixtureAction.SelectLayout ? 2 : 1;
-        if (step >= count)
+        if (step >= StepCount(action))
             return false;
         reading = Inspect();
         return true;
@@ -45,63 +47,104 @@ internal sealed class OverlayKeys(FixtureAction action, string cli)
         do
         {
             await Task.Delay(150).ConfigureAwait(false);
-            if (!Neutral() || InputDesktopName() != "Default")
+            if (ActiveHost() is not { } current)
                 return null;
-            nint current = GetForegroundWindow();
-            if (host != 0 && host != current)
-            {
-                Problem = "overlay-foreground-changed";
-                return null;
-            }
-            string? cls = ShellSwitcher(current);
-            if (cls != "XamlExplorerHostIslandWindow")
-            {
-                Problem = cls == "ForegroundStaging" ? "overlay-staging" : "overlay-not-foreground";
-                continue;
-            }
-            var nodes = await new ShellControls(cli).Read(current).ConfigureAwait(false);
-            if (!IsWindowVisible(current) || Cloaked(current) || current != GetForegroundWindow())
-            {
-                Problem =
-                    !IsWindowVisible(current) ? "overlay-not-visible"
-                    : Cloaked(current) ? "overlay-cloaked"
-                    : "overlay-replaced";
-                continue;
-            }
-            if (Resolve(nodes, action, step) is { } gesture)
+            if (await ReadGesture(current).ConfigureAwait(false) is { } gesture)
             {
                 host = current;
                 return new(host, gesture);
             }
-            Problem =
-                action == FixtureAction.TaskView ? "task-view-root-missing"
-                : step == 0 ? "layout-tip-missing"
-                : "region-tip-missing";
         } while (Environment.TickCount64 < limit);
         return null;
     }
 
+    private nint? ActiveHost()
+    {
+        if (!Neutral() || InputDesktopName() != "Default")
+            return null;
+        nint current = GetForegroundWindow();
+        if (host == 0 || host == current)
+            return current;
+        Problem = "overlay-foreground-changed";
+        return null;
+    }
+
+    private async Task<FixtureGesture?> ReadGesture(nint current)
+    {
+        var cls = ShellSwitcher(current);
+        if (cls != "XamlExplorerHostIslandWindow")
+        {
+            Problem = cls == "ForegroundStaging" ? "overlay-staging" : "overlay-not-foreground";
+            return null;
+        }
+        var nodes = await new ShellControls(cli).Read(current).ConfigureAwait(false);
+        if (SurfaceProblem(current) is { } problem)
+        {
+            Problem = problem;
+            return null;
+        }
+        var gesture = Resolve(nodes, action, step);
+        if (gesture is null)
+            Problem = MissingControl();
+        return gesture;
+    }
+
+    private static string? SurfaceProblem(nint current)
+    {
+        if (!IsWindowVisible(current))
+            return "overlay-not-visible";
+        if (Cloaked(current))
+            return "overlay-cloaked";
+        return current == GetForegroundWindow() ? null : "overlay-replaced";
+    }
+
+    private string MissingControl() =>
+        action == FixtureAction.TaskView ? "task-view-root-missing"
+        : step == 0 ? "layout-tip-missing"
+        : "region-tip-missing";
+
     internal static FixtureGesture? Resolve(ShellNode[] nodes, FixtureAction action, int step)
     {
-        if (action == FixtureAction.TaskView)
-            return nodes.Count(n => n.Visible && n.AutomationId == "TaskViewTimelineRoot") == 1
-                ? FixtureGesture.Shortcut("esc", [0x1B])
-                : null;
-        var popup = nodes.SingleOrDefault(n =>
-            n.Visible && n.ClassName == "Xaml_WindowedPopupClass"
-        );
-        var tips = popup
-            ?.Tree()
-            .Where(n => n.Visible && n.Type == "Text" && n.Name is [>= '1' and <= '9'])
-            .ToArray();
-        if (tips is not [var tip])
+        if (!Applies(action) || step < 0)
+            return null;
+        if (step >= StepCount(action))
+            return null;
+        return action == FixtureAction.TaskView
+            ? TaskViewKey(nodes)
+            : LayoutKey(nodes, action, step);
+    }
+
+    private static FixtureGesture Escape() => FixtureGesture.Shortcut("esc", [0x1B]);
+
+    private static FixtureGesture? TaskViewKey(ShellNode[] nodes) =>
+        nodes.Count(n => n.Visible && n.AutomationId == "TaskViewTimelineRoot") == 1
+            ? Escape()
+            : null;
+
+    private static FixtureGesture? LayoutKey(ShellNode[] nodes, FixtureAction action, int step)
+    {
+        if (SingleTip(nodes) is not { } tip)
             return null;
         if (action == FixtureAction.SnapLayout)
-            return FixtureGesture.Shortcut("esc", [0x1B]);
+            return Escape();
         // Only the confirmed 6 (quarters) -> 4 (bottom right) key-tip layout.
         if (tip.Name != (step == 0 ? "6" : "4"))
             return null;
         int digit = step == 0 ? 0x36 : 0x34;
         return FixtureGesture.Shortcut($"vk=0x{digit:X}", [digit]);
+    }
+
+    private static ShellNode? SingleTip(ShellNode[] nodes)
+    {
+        var popups = nodes
+            .Where(n => n.Visible && n.ClassName == "Xaml_WindowedPopupClass")
+            .ToArray();
+        if (popups is not [var popup])
+            return null;
+        var tips = popup
+            .Tree()
+            .Where(n => n.VisibleText && n.Name is [>= '1' and <= '9'])
+            .ToArray();
+        return tips is [var tip] ? tip : null;
     }
 }

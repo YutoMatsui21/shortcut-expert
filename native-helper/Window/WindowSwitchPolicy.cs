@@ -71,11 +71,13 @@ internal sealed class WindowSwitchPolicy
     internal static bool KeysReleased(IEnumerable<int> definedKeys, Func<int, bool> released) =>
         definedKeys.All(released);
 
+    private bool AltHeld => key && !released && held.Any(Alt);
+
     internal void Neutral(SwitchNeutralEvent input)
     {
         // The low-level hook runs before GetAsyncKeyState reflects the press.
         // Only defer this sample during the first timer period of a live Alt.
-        if (key && !released && held.Any(Alt) && input.At - started is >= 0 and < 50)
+        if (AltHeld && input.At - started is >= 0 and < 50)
             return;
         if (input.Neutral)
         {
@@ -297,7 +299,7 @@ internal sealed class WindowSwitchPolicy
         knownShell && IsSwitchSource(source);
 
     private bool IsSwitchSource(SwitchWindow source) =>
-        IsKeyboardSwitcher && !released && held.Any(Alt) && source == before && confirmed is null;
+        AltHeld && tab && source == before && confirmed is null;
 
     private bool TryHandleShellForeground(SwitchForegroundEvent input)
     {
@@ -372,11 +374,14 @@ internal sealed class WindowSwitchPolicy
         Foreground(input, input.At);
     }
 
+    private bool CanStartGap(SwitchWindow source, SwitchPollEvent input) =>
+        lostAt == null && IsSwitchSource(source) && input.Current == null;
+
     private bool ObserveGap(SwitchPollEvent input)
     {
         if (input.LostSource is { } source)
         {
-            if (lostAt != null || !IsSwitchSource(source) || input.Current != null)
+            if (!CanStartGap(source, input))
                 Cancel();
             else
                 lostAt = input.At;

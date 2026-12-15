@@ -29,9 +29,8 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             neutral = Neutral(),
         };
 
-    internal async Task Run(string cli, DriverCommands commands)
+    private void CountPanelClicks()
     {
-        using var other = new Target(FixtureAction.SameClick) { ShowInTaskbar = false };
         var panel = trial.Anchor.Controls[0];
         panel.MouseDown += (_, e) =>
         {
@@ -43,11 +42,39 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             if (e.Button == MouseButtons.Left)
                 ups++;
         };
+    }
+
+    internal async Task Run(string cli, DriverCommands commands)
+    {
+        using var other = new Target(FixtureAction.SameClick) { ShowInTaskbar = false };
+        CountPanelClicks();
         trial.Stage = "guard-anchor";
         await trial.Focus();
         var anchor = trial.Anchor.Handle;
         if (trial.Anchor.FocusClick()?.Start is not { } point)
             throw new InvalidOperationException();
+        using var observations = new Observations();
+        var gesture = await ArmChallenge(other, point, observations);
+        trial.Guard(anchor);
+        Require(!commands.Disconnected && observations.Interruption == null);
+        Require(GetAncestor(WindowFromPhysicalPoint(point), 2) == anchor);
+        await Challenge(cli, commands, observations, gesture);
+        await Task.Delay(150);
+        trial.Stage = "guard-result";
+        trial.Guard(anchor);
+        Require(stopped && Passed());
+    }
+
+    private bool Passed() =>
+        Recovery ? downVerified && downs == 1 && ups == 1 : rejected && downs == 0 && ups == 0;
+
+    private async Task<FixtureGesture> ArmChallenge(
+        Target other,
+        Point point,
+        Observations observations
+    )
+    {
+        var anchor = trial.Anchor.Handle;
         var owner = anchor;
         var recipient = anchor;
         if (route == "guard-focus")
@@ -58,22 +85,25 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         }
         if (route == "guard-recipient")
             recipient = other.Handle;
-        using var observations = new Observations();
         var gesture = FixtureGesture.ClickOther(point, recipient);
         Require(observations.Begin(owner, 0, gesture));
         if (owner != anchor)
             await trial.Focus();
-        trial.Guard(anchor);
-        Require(
-            !commands.Disconnected
-                && observations.Interruption == null
-                && GetAncestor(WindowFromPhysicalPoint(point), 2) == anchor
-        );
+        return Recovery ? Hold(point) : gesture;
+    }
+
+    private async Task Challenge(
+        string cli,
+        DriverCommands commands,
+        Observations observations,
+        FixtureGesture gesture
+    )
+    {
         var command = new WinAppInvocation(null, observations);
         trial.Stage = "guard-challenge";
         try
         {
-            Require(command.Start(cli, anchor, Recovery ? Hold(point) : gesture));
+            Require(command.Start(cli, trial.Anchor.Handle, gesture));
             await Observe(command, observations, commands);
         }
         finally
@@ -83,13 +113,15 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             Interrupted = !stopped || (observations.Interruption != null && !rejected);
             observations.StopMonitoring();
         }
-        await Task.Delay(150);
-        trial.Stage = "guard-result";
-        trial.Guard(anchor);
-        Require(
-            stopped && (Recovery ? downVerified && downs == 1 && ups == 1 : rejected && downs == 0)
-        );
     }
+
+    private bool Observing(DriverCommands commands) =>
+        !commands.Disconnected
+        && InputDesktopName() == "Default"
+        && GetForegroundWindow() == trial.Anchor.Handle;
+
+    private bool OwnsPress(Observations observations) =>
+        Recovery && downs == 1 && observations.HoldingLeft && GetAsyncKeyState(1) < 0;
 
     private async Task Observe(
         WinAppInvocation command,
@@ -101,18 +133,14 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             route == "guard-focus"
                 ? "fixture-foreground-changed-before-press"
                 : "fixture-pointer-recipient-changed";
-        while (
-            !commands.Disconnected
-            && InputDesktopName() == "Default"
-            && GetForegroundWindow() == trial.Anchor.Handle
-        )
+        while (Observing(commands))
         {
             if (observations.Interruption is { } issue)
             {
                 rejected = !Recovery && issue == expected;
                 return;
             }
-            if (Recovery && downs == 1 && observations.HoldingLeft && GetAsyncKeyState(1) < 0)
+            if (OwnsPress(observations))
             {
                 downVerified = true;
                 return;

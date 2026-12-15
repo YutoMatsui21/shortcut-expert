@@ -13,24 +13,21 @@ internal static class ShellSurface
     // Get the actual CoreWindow from the compositor rather than EnumWindows.
     internal static nint Menu(string host)
     {
-        var seen = new HashSet<nint>();
+        return SampleWindows().Distinct().FirstOrDefault(window => VisibleHost(window, host));
+    }
+
+    private static bool VisibleHost(nint window, string host) =>
+        Owner(window) == host && IsWindowVisible(window) && !Cloaked(window);
+
+    private static IEnumerable<nint> SampleWindows()
+    {
         foreach (var display in Screen.AllScreens)
         {
             var bounds = display.WorkingArea;
             for (int x = bounds.Left + 64; x < bounds.Right; x += 128)
             for (int y = bounds.Top + 64; y < bounds.Bottom; y += 128)
-            {
-                var window = GetAncestor(WindowFromPhysicalPoint(new Point(x, y)), 2);
-                if (
-                    seen.Add(window)
-                    && Owner(window) == host
-                    && IsWindowVisible(window)
-                    && !Cloaked(window)
-                )
-                    return window;
-            }
+                yield return GetAncestor(WindowFromPhysicalPoint(new Point(x, y)), 2);
         }
-        return 0;
     }
 
     internal static string? Owner(nint window)

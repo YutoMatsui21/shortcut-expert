@@ -14,19 +14,29 @@ internal sealed partial class ChromeFixture
 
     internal string Stage { get; private set; } = "browser-launch";
 
-    internal string Prepare(Target anchor, ForegroundSnapshot original)
+    private bool ExpectedState() => !IsIconic(Window) && IsZoomed(Window) == StartsMaximized;
+
+    private string? DiscoverReadyWindow()
     {
         if (!Neutral() || InputDesktopName() != "Default")
             return "input-not-neutral-or-interrupted";
         Stage = "browser-not-visible";
         if (!Discover())
             return "target-not-foreground";
-        if (IsIconic(Window) || IsZoomed(Window) != StartsMaximized)
-            return "browser-unexpected-state";
+        return ExpectedState() ? null : "browser-unexpected-state";
+    }
+
+    private bool AcceptForeground(nint current, Target anchor, ForegroundSnapshot original) =>
+        current == Window || current == anchor.Handle || original.IsForeground;
+
+    internal string Prepare(Target anchor, ForegroundSnapshot original)
+    {
+        if (DiscoverReadyWindow() is { } problem)
+            return problem;
         var current = GetForegroundWindow();
         if (current == Window && IsTabTrial)
             return Stage = "target-ready";
-        if (current != Window && current != anchor.Handle && !original.IsForeground)
+        if (!AcceptForeground(current, anchor, original))
             return "browser-foreground-changed";
         // On consecutive runs Windows may keep the standby window in front.
         // Acquire our own source first before transferring to the child job.
@@ -34,9 +44,17 @@ internal sealed partial class ChromeFixture
         var preparation = anchor.Prepare();
         if (!IsTabTrial || preparation != "target-ready")
             return Stage = preparation;
+        return TransferFocus(anchor);
+    }
+
+    private string TransferFocus(Target anchor)
+    {
         Stage = "browser-transfer";
-        if (!SetForegroundWindow(Window) && GetForegroundWindow() == anchor.Handle && Neutral())
-            Target.ActivateWithThread(Window, Window);
+        if (!SetForegroundWindow(Window) && GetForegroundWindow() == anchor.Handle)
+        {
+            if (Neutral())
+                Target.ActivateWithThread(Window, Window);
+        }
         return GetForegroundWindow() == Window ? Stage = "target-ready" : "target-not-foreground";
     }
 
@@ -56,25 +74,23 @@ internal sealed partial class ChromeFixture
         {
             return "browser-control-unconfirmed";
         }
-        if (
-            !Ready(anchor)
-            || item?.InWindow(Window) != true
-            || !item.IsEnabled
-            || !Matches(item.Center)
-        )
+        if (!Ready(anchor) || item is not { IsEnabled: true })
             return "browser-hit-unconfirmed";
-        string command = $"click --at {item.Center.X},{item.Center.Y}";
-        gesture = new(command, [0x201, 0x202], item.Center)
-        {
-            PointerWindow = Window,
-            Browser = this,
-        };
+        if (!item.InWindow(Window) || !Matches(item.Center))
+            return "browser-hit-unconfirmed";
+        gesture = Click(item);
         return null;
+    }
+
+    private FixtureGesture Click(ShellNode item)
+    {
+        string command = $"click --at {item.Center.X},{item.Center.Y}";
+        return new(command, [0x201, 0x202], item.Center) { PointerWindow = Window, Browser = this };
     }
 
     internal bool Matches(E2EWin32.Point point)
     {
-        if (!OwnsWindow || IsIconic(Window) || IsZoomed(Window) != StartsMaximized)
+        if (!OwnsWindow || !ExpectedState())
             return false;
         if (IsTabTrial)
             return GetForegroundWindow() == Window;
@@ -93,13 +109,17 @@ internal sealed partial class ChromeFixture
     {
         var nodes = await controls.Read(Window);
         if (!IsTabTrial)
-            return nodes.SingleOrDefault(n =>
-                n.InWindow(Window)
-                && n.Type == "Button"
-                && (Maximize ? n.Name is "Maximize" or "最大化" : n.Name is "Minimize" or "最小化")
-            );
+            return nodes.SingleOrDefault(IsCaptionButton);
+        return SelectTab(await ReadTabs(nodes));
+    }
 
-        var tabs = await ReadTabs(nodes);
+    private bool IsCaptionButton(ShellNode node) =>
+        node.Type == "Button"
+        && node.InWindow(Window)
+        && (Maximize ? node.Name is "Maximize" or "最大化" : node.Name is "Minimize" or "最小化");
+
+    private ShellNode? SelectTab((ShellNode Item, bool Selected)[] tabs)
+    {
         beforeCount = tabs.Length;
         if (tabs is not [var first, var second] || first.Selected == second.Selected)
             return null;
@@ -114,37 +134,35 @@ internal sealed partial class ChromeFixture
         return tabs[expectedTab].Item;
     }
 
+    private bool UsableTab(ShellNode item) =>
+        item.IsEnabled && item.InWindow(Window) && !string.IsNullOrWhiteSpace(item.Selector);
+
     private async Task<(ShellNode Item, bool Selected)[]> ReadTabs(ShellNode[] nodes)
     {
         var tabs = nodes
             .Where(n => n.Type == "TabItem" && n.ClassName == "Tab")
             .OrderBy(n => n.X)
             .ToArray();
-        if (
-            tabs.Length is < 1 or > 2
-            || tabs.Any(t =>
-                !t.IsEnabled || !t.InWindow(Window) || string.IsNullOrWhiteSpace(t.Selector)
-            )
-            || tabs.Select(t => t.Selector).Distinct().Count() != tabs.Length
-        )
+        if (tabs.Length is < 1 or > 2 || !tabs.All(UsableTab))
+            return [];
+        if (tabs.Select(t => t.Selector).Distinct().Count() != tabs.Length)
             return [];
         // Both blank tabs have the same AutomationId. Use a fresh CLI selector
         // for each TabItem and compare by tab position in the same window.
         var states = new List<(ShellNode, bool)>();
         foreach (var item in tabs)
-            states.Add((item, await controls.Selected(Window, item.Selector!)));
+            states.Add((item, await controls.Selected(Window, item)));
         return states.ToArray();
     }
 
+    private bool CaptionResult(nint anchor) =>
+        Maximize
+            ? GetForegroundWindow() == Window && IsZoomed(Window)
+            : IsIconic(Window) && GetForegroundWindow() == anchor;
+
     internal object Measure(nint anchor)
     {
-        bool matched =
-            OwnsWindow
-            && (
-                IsTabTrial ? TabResult()
-                : Maximize ? GetForegroundWindow() == Window && IsZoomed(Window)
-                : IsIconic(Window) && GetForegroundWindow() == anchor
-            );
+        bool matched = OwnsWindow && (IsTabTrial ? TabResult() : CaptionResult(anchor));
         return new
         {
             matched,
@@ -163,19 +181,24 @@ internal sealed partial class ChromeFixture
             var tabs = Task.Run(async () => await ReadTabs(await controls.Read(Window)))
                 .GetAwaiter()
                 .GetResult();
-            afterCount = tabs.Length;
-            if (!Ready(0))
-                return false;
-            if (Route == "chrome-tab-close")
-                return tabs is [var last] && last.Selected;
-            selectionChanged =
-                tabs.Length == 2 && tabs[expectedTab].Selected && !tabs[1 - expectedTab].Selected;
-            return selectionChanged;
+            return CheckTabs(tabs);
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    private bool CheckTabs((ShellNode Item, bool Selected)[] tabs)
+    {
+        afterCount = tabs.Length;
+        if (!Ready(0))
+            return false;
+        if (Route == "chrome-tab-close")
+            return tabs is [{ Selected: true }];
+        selectionChanged =
+            tabs.Length == 2 && tabs[expectedTab].Selected && !tabs[1 - expectedTab].Selected;
+        return selectionChanged;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

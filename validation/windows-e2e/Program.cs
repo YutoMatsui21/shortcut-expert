@@ -11,21 +11,10 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args is ["--input-self-test"])
-            return
-                FixtureInput.TestCancellation()
-                && TestInputReadiness()
-                && SwitchPreview.TestSelection()
-                && Target.TestMonitorRules()
-                && ShellSelectionTests.Verify()
-                ? 0
-                : 1;
+            return SelfTest() ? 0 : 1;
         var issue = InteractiveIssue();
-        if (
-            args is ["--standby-consented", var cli]
-            && Path.IsPathFullyQualified(cli)
-            && (issue == null || issue == "foreground-window-unavailable" && Standby.EmptyQueue())
-        )
-            return Standby.Run(cli);
+        if (args is ["--standby-consented", var cli] && CanStandBy(issue))
+            return Path.IsPathFullyQualified(cli) ? Standby.Run(cli) : 2;
         if (issue != null)
         {
             Write(issue);
@@ -34,34 +23,56 @@ internal static class Program
         return RunInteractive(args);
     }
 
+    private static bool SelfTest()
+    {
+        Func<bool>[] tests =
+        [
+            FixtureInput.TestCancellation,
+            TestInputReadiness,
+            SwitchPreview.TestSelection,
+            Target.TestMonitorRules,
+            ShellSelectionTests.Verify,
+        ];
+        return tests.All(test => test());
+    }
+
+    private static bool CanStandBy(string? issue) =>
+        issue == null || (issue == "foreground-window-unavailable" && Standby.EmptyQueue());
+
     private static int RunInteractive(string[] args)
     {
         if (args.Length == 0)
             return ShellFixture.RunLaunched();
-        if (args is ["--shell-consented", var route, var cli] && Path.IsPathFullyQualified(cli))
-            return ShellTrial.Run(route, cli);
+        if (args is ["--shell-consented", var route, var cli])
+            return Path.IsPathFullyQualified(cli) ? ShellTrial.Run(route, cli) : 2;
         if (args is ["--check"] or ["--check-input-consented"])
             return CheckReadiness(args[0] == "--check-input-consented");
-        if (
-            args is [TaskbarPointReader.WorkerMode, var parent]
-            && int.TryParse(parent, out int parentId)
-        )
-            return TaskbarPointReader.RunWorker(parentId);
-        if (args is ["--run-consented", var executable, var winapp])
-            return RunConsented(executable, winapp, null);
-        if (
-            args is ["--run-consented", var browserApp, var browserCli, "--chrome", var action]
-            && ChromeFixture.Supports(action)
-        )
-            return RunConsented(browserApp, browserCli, null, action);
-        if (
-            args is ["--run-consented", var package, var cliPath, "--taskbar-cold", var token]
-            && Guid.TryParseExact(token, "N", out var id)
-            && new ShellFixture(id) is { } cold
-            && cold.IsWaiting()
-        )
-            return RunConsented(package, cliPath, cold);
-        return 2;
+        if (args is [TaskbarPointReader.WorkerMode, var parent])
+            return int.TryParse(parent, out int id) ? TaskbarPointReader.RunWorker(id) : 2;
+        return RunProduct(args);
+    }
+
+    private static int RunProduct(string[] args)
+    {
+        if (args is not ["--run-consented", var executable, var winapp, .. var extra])
+            return 2;
+        var files = (executable, winapp);
+        return extra switch
+        {
+            [] => RunConsented(files),
+            ["--chrome", var action] when ChromeFixture.Supports(action) => RunConsented(
+                files,
+                chrome: action
+            ),
+            ["--taskbar-cold", var token] when Guid.TryParseExact(token, "N", out var id) =>
+                RunCold(files, new ShellFixture(id)),
+            _ => 2,
+        };
+    }
+
+    private static int RunCold((string, string) files, ShellFixture fixture)
+    {
+        return fixture.IsWaiting() ? RunConsented(files, fixture) : 2;
     }
 
     private static int CheckReadiness(bool checkInput)
@@ -72,12 +83,12 @@ internal static class Program
     }
 
     private static int RunConsented(
-        string executable,
-        string winapp,
-        ShellFixture? cold,
+        (string, string) files,
+        ShellFixture? cold = null,
         string? chrome = null
     )
     {
+        var (executable, winapp) = files;
         if (!Path.IsPathFullyQualified(executable))
             return 2;
         if (!Path.IsPathFullyQualified(winapp))
@@ -93,23 +104,23 @@ internal static class Program
         );
         if (!created)
             return 2;
-        Environment.SetEnvironmentVariable("COACH_E2E_SCOPE", name);
-        Environment.SetEnvironmentVariable(
-            "COACH_E2E_FIXTURE_PID",
-            Environment.ProcessId.ToString()
-        );
+        SetFixtureScope(name);
         var commands = new DriverCommands();
-        if (!commands.WaitForPermission())
+        if (!commands.Authorized())
             return 2;
-        if (NonNeutralInputIssue(GetAsyncKeyState) is { } issue)
-        {
-            Write(issue);
-            return 2;
-        }
         using var process = new DesktopProcess();
         using var browser = chrome == null ? null : new ChromeFixture(chrome, winapp);
         return new Automation(process, commands, scope, winapp, appId, cold, browser).Run(
             executable
+        );
+    }
+
+    private static void SetFixtureScope(string name)
+    {
+        Environment.SetEnvironmentVariable("COACH_E2E_SCOPE", name);
+        Environment.SetEnvironmentVariable(
+            "COACH_E2E_FIXTURE_PID",
+            Environment.ProcessId.ToString()
         );
     }
 
@@ -129,10 +140,10 @@ internal static class Program
             return "input-desktop-unavailable";
         if (input != "Default")
             return "default-input-desktop-required";
-        return InteractiveThreadIssue();
+        return ThreadIssue();
     }
 
-    private static string? InteractiveThreadIssue()
+    private static string? ThreadIssue()
     {
         string thread = DesktopName(GetThreadDesktop(GetCurrentThreadId()));
         if (thread.Length == 0)

@@ -33,6 +33,8 @@ internal sealed class Observations : IDisposable
     private readonly ShellFixture? cold;
     private nint launched;
 
+    private readonly record struct WindowChange(uint Kind, nint Window, uint At);
+
     internal Observations(ShellFixture? cold = null, uint? observedProcess = null)
     {
         this.cold = cold;
@@ -40,14 +42,10 @@ internal sealed class Observations : IDisposable
         onKey = ObserveKey;
         onEvent = (_, kind, hwnd, obj, child, _, time) =>
         {
-            if (input == null && observedProcess.HasValue && kind == 3)
-            {
-                GetWindowThreadProcessId(hwnd, out var owner);
-                anchorForeground |= owner == Environment.ProcessId;
-                browserForeground |= owner == observedProcess;
-            }
+            if (kind == 3 && observedProcess is { } browser)
+                ObserveBrowserPreparation(hwnd, browser);
             if (obj == 0 && child == 0)
-                ObserveWindow(kind, hwnd, time);
+                ObserveWindow(new(kind, hwnd, time));
         };
         uint process = observedProcess ?? (uint)Environment.ProcessId;
         events =
@@ -59,6 +57,15 @@ internal sealed class Observations : IDisposable
         ];
         if (cold != null)
             events = [.. events, SetWinEventHook(3, 3, 0, onEvent, 0, 0, 0)];
+    }
+
+    private void ObserveBrowserPreparation(nint hwnd, uint browser)
+    {
+        if (input != null)
+            return;
+        GetWindowThreadProcessId(hwnd, out var owner);
+        anchorForeground |= owner == Environment.ProcessId;
+        browserForeground |= owner == browser;
     }
 
     internal bool Active => events.All(hook => hook != 0);
@@ -102,6 +109,7 @@ internal sealed class Observations : IDisposable
         crossedMonitor = false;
         minimizedAt = 0;
         minimizedByDeadline = false;
+        launched = 0;
         sourceMinimize = departure = null;
         switchedBeforeMinimize = foregroundConfirmed = false;
         locations = closes = switches = recipientLocations = minimizes = 0;
@@ -112,12 +120,9 @@ internal sealed class Observations : IDisposable
 
     internal bool Continue(OverlayKeys.Next next)
     {
-        if (
-            input?.Complete != true
-            || Interruption != null
-            || !Neutral()
-            || GetForegroundWindow() != next.Host
-        )
+        if (input?.Complete != true || Interruption != null)
+            return false;
+        if (!Neutral() || GetForegroundWindow() != next.Host)
             return false;
         completedKeys += input.KeyCount;
         input = new(next.Host, next.Gesture);
@@ -147,22 +152,28 @@ internal sealed class Observations : IDisposable
             minimizes,
             closes,
             switches,
-            launched = launched != 0
-                && launched == GetForegroundWindow()
-                && cold?.Owns(launched) == true
-                && IsWindowVisible(launched)
-                && !Cloaked(launched),
+            launched = LaunchConfirmed(),
             switchedBeforeMinimize,
             anchorForeground,
             browserForeground,
             foregroundConfirmed,
             minimizedByDeadline,
             repressedAfterRestore = input?.RepressedAfterRestore == true,
-            minimizeFollowedPress = sourceMinimize is { } start
-                && input?.DownRepressedAt is { } press
-                && unchecked((int)(start - press)) > 0,
+            minimizeFollowedPress = MinimizeFollowedPress(),
             matchingDeparture = sourceMinimize != null && departure == sourceMinimize,
         };
+
+    private bool LaunchConfirmed() =>
+        launched != 0
+        && launched == GetForegroundWindow()
+        && cold?.Owns(launched) == true
+        && IsWindowVisible(launched)
+        && !Cloaked(launched);
+
+    private bool MinimizeFollowedPress() =>
+        sourceMinimize is { } start
+        && input?.DownRepressedAt is { } press
+        && unchecked((int)(start - press)) > 0;
 
     private nint ObserveMouse(int code, nint message, nint data)
     {
@@ -182,28 +193,37 @@ internal sealed class Observations : IDisposable
         return CallNextHookEx(0, code, message, data);
     }
 
-    private void ObserveWindow(uint kind, nint hwnd, uint time)
+    private void ObserveWindow(WindowChange change)
     {
-        if (input is null || unchecked((int)time - started) < 0)
+        if (input is null || unchecked((int)change.At - started) < 0)
             return;
-        if (cold != null && kind == 3 && InputPreceded(time) && cold.Owns(hwnd))
+        if (change.Window == 0)
+            return;
+        if (IsColdLaunch(change))
         {
-            launched = hwnd;
-            ObserveRecipientSwitch(time);
+            launched = change.Window;
+            ObserveRecipientSwitch(change.At);
             return;
         }
-        if (hwnd == alternate)
-            ObserveRecipient(kind, time);
-        if (hwnd != window)
-            return;
-        if (kind == 0x16)
+        if (change.Window == alternate)
+            ObserveRecipient(change);
+        if (change.Window == window)
+            ObserveSource(change);
+    }
+
+    private bool IsColdLaunch(WindowChange change) =>
+        cold != null && change.Kind == 3 && InputPreceded(change.At) && cold.Owns(change.Window);
+
+    private void ObserveSource(WindowChange change)
+    {
+        if (change.Kind == 0x16)
         {
             minimizes = Math.Min(100, minimizes + 1);
-            sourceMinimize ??= time;
+            sourceMinimize ??= change.At;
         }
-        if (kind == 0x800b)
+        if (change.Kind == 0x800b)
             ObserveLocation();
-        if (kind is 0x8001 or 0x8003)
+        if (change.Kind is 0x8001 or 0x8003)
             closes = Math.Min(100, closes + 1);
     }
 
@@ -216,25 +236,21 @@ internal sealed class Observations : IDisposable
         crossedMonitor = monitor != 0 && monitor != startingMonitor;
     }
 
-    private void ObserveRecipient(uint kind, uint time)
+    private void ObserveRecipient(WindowChange change)
     {
-        if (
-            input?.AcceptedPressAt is > 0 and var pressed
-            && unchecked((uint)Environment.TickCount - pressed) <= 500
-            && IsIconic(alternate)
-        )
+        if (WithinClickDeadline((uint)Environment.TickCount) && IsIconic(alternate))
             minimizedByDeadline = true;
-        switch (kind)
+        switch (change.Kind)
         {
             case 3:
-                ObserveRecipientSwitch(time);
+                ObserveRecipientSwitch(change.At);
                 break;
             case 0x800b:
                 recipientLocations = Math.Min(100, recipientLocations + 1);
                 break;
             case 0x16:
                 minimizes = Math.Min(100, minimizes + 1);
-                minimizedAt = time;
+                minimizedAt = change.At;
                 break;
         }
     }
@@ -242,17 +258,17 @@ internal sealed class Observations : IDisposable
     private void ObserveRecipientSwitch(uint time)
     {
         departure ??= time;
-        if (
-            alternate != 0
-            && input?.AcceptedPressAt is > 0 and var press
-            && unchecked(time - press) <= 500
-            && GetForegroundWindow() == alternate
-        )
+        if (WithinClickDeadline(time) && GetForegroundWindow() == alternate)
             foregroundConfirmed = true;
         if (minimizedAt == 0 && InputPreceded(time))
             switchedBeforeMinimize = true;
         switches = Math.Min(100, switches + 1);
     }
+
+    private bool WithinClickDeadline(uint time) =>
+        alternate != 0
+        && input?.AcceptedPressAt is > 0 and var press
+        && unchecked(time - press) <= 500;
 
     private bool InputPreceded(uint time) =>
         input?.AcceptedPressAt is > 0 and var press && unchecked((int)(time - press)) >= 0;

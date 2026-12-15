@@ -170,9 +170,8 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
     private static bool MenuOwner(nint hwnd) =>
         ShellSurface.Owner(hwnd) is ShellSurface.Shell or "ShellHost" or "explorer";
 
-    private async Task Change(bool pin)
+    private async Task<ShellNode> ResolveCommand(bool pin)
     {
-        await OpenMenu(pin);
         var nodes = await trial.Controls.Read(menu);
         trial.Guard(menu);
         trial.Stage = pin ? "pin-identity" : "unpin-identity";
@@ -184,10 +183,17 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
                 && item.InWindow(menu)
                 && nodes.Count(n => n.Type == item.Type && n.Name == item.Name) == 1
         );
+        return item!;
+    }
+
+    private async Task Change(bool pin)
+    {
+        await OpenMenu(pin);
+        var item = await ResolveCommand(pin);
         trial.BeforeInvoke(menu, recovery: !pin);
         if (pin)
             attempted = true;
-        await trial.Controls.Invoke(menu, item!);
+        await trial.Controls.Invoke(menu, item);
         await Until(() => GetForegroundWindow() != menu);
         if (!pin)
             unpinned = true;
