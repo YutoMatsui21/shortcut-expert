@@ -87,6 +87,7 @@ internal sealed class Observations : IDisposable
     internal bool OwnsAlt => input?.OwnsAlt == true;
     internal bool HasSwitchedWithTab => input?.TabCount > 0;
     internal bool HoldingLeft => input?.HoldingLeft == true;
+    internal bool RejectedClickOnly => input?.RejectedClickOnly == true;
     internal bool InputComplete => input?.Complete == true;
 
     internal void StopNewPresses() => input?.StopNewPresses();

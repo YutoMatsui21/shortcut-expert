@@ -260,8 +260,10 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         {
             command.Cancel("guard-stop");
             stopped = command.Stop();
-            Interrupted = !stopped || (observations.Interruption != null && !rejected);
+            Interrupted = true;
             trial.ObserveWaiting();
+            rejected &= observations.RejectedClickOnly;
+            Interrupted = !stopped || (observations.Interruption != null && !rejected);
             observations.StopMonitoring();
         }
     }
