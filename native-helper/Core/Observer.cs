@@ -712,6 +712,15 @@ internal sealed class Observer : IDisposable
             return false;
         }
 #endif
+        bool result = ProcessKey(message, key);
+#if WINDOWS_E2E
+        windowDiagnostic?.Invoke(WindowDiagnosticReason.E2EKeyProcessed);
+#endif
+        return result;
+    }
+
+    private bool ProcessKey(nint message, KeyData key)
+    {
         CancelCaption();
         tracker.CancelMouseState();
         bool down = message is WM_KEYDOWN or WM_SYSKEYDOWN;

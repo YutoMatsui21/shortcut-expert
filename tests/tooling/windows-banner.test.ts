@@ -64,7 +64,7 @@ void test(
           Check ''
 
           function CheckCenter($expected) {
-              $found = @(Get-CenterEvidence $group $nonce $noticeText)
+              $found = @(Get-CenterEvidence $group $nonce $noticeText $hit)
               if (($found -join ',') -cne $expected) { throw ('wrong center row: ' + $expected) }
           }
           $header = Node Title 'Shortcut Expert E2E fixture'
@@ -75,6 +75,11 @@ void test(
           $group.type = 'Group'
           $group.className = 'ListViewHeaderItem'
           CheckCenter W04
+          $hit = { param($element) $element -ne $title }
+          CheckCenter ''
+          $hit = { param($element) $element -ne $message }
+          CheckCenter ''
+          $hit = { $true }
           $header.name = 'Shortcut Expert E2E old'
           CheckCenter ''
           $header.name = 'Shortcut Expert E2E fixture'
@@ -86,6 +91,14 @@ void test(
           $row.children = @($title)
           $group.children += $other
           CheckCenter ''
+
+          . ./scripts/acceptance/windows-notification-driver.ps1
+          $mode = '--isolated-notification-probe'
+          $id = 'COACH_E2E_NOTIFICATION_ID'
+          foreach ($old in @('--os-notification-acceptance', $mode, $id, '')) {
+              if (Test-ProbeIsolation $old) { throw 'unisolated application allowed' }
+          }
+          if (!(Test-ProbeIsolation "$mode $id")) { throw 'test package rejected' }
         `,
       ],
       { windowsHide: true },

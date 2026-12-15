@@ -7,6 +7,7 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
     private long ReadStarted { get; init; }
     private Rectangle Panel { get; init; }
     internal string? Problem { get; private init; }
+    internal bool Highlighted { get; private init; }
 
     private readonly record struct CaptureArea(Rectangle Bounds, double Scale)
     {
@@ -18,7 +19,7 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
     {
         long now = Environment.TickCount64;
         return Problem is null
-            && GetForegroundWindow() == Window
+            && IsSwitcher(Window)
             && IsWindowVisible(Target)
             && now < deadline
             && now - ReadStarted <= 110;
@@ -29,24 +30,40 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
         nint window = GetForegroundWindow();
         return Task.Run(() =>
         {
-            var snapshot = Inspect(preview, window, before);
-            if (snapshot.Problem is "switch-preview-missing" or "switch-rim-unconfirmed")
-            {
-                Thread.Sleep(100);
-                if (IsSwitcher(window))
-                    snapshot = Inspect(preview, window, before);
-            }
-            if (snapshot.Problem != "switch-preview-changed" || before is not { } previous)
+            var snapshot = ReadPanel(preview, window, before);
+            if (snapshot.Problem != null)
                 return snapshot;
-            return IsSwitcher(window) ? Relocate(preview, previous) : snapshot;
+            // Every next Tab and every commit requires a fresh cropped
+            // observation. A changing rim cannot be used for either.
+            var latest = Inspect(preview, window, snapshot);
+            if (latest.Problem != null || latest.Highlighted == snapshot.Highlighted)
+                return latest;
+            return latest with { Problem = "switch-rim-changing" };
         });
     }
 
-    // A second Tab can scroll the grid. Require a unique marked preview in
-    // the same switcher, then sample its border again just before release.
+    private static SwitchSelection ReadPanel(
+        SwitchPreview preview,
+        nint window,
+        SwitchSelection? before
+    )
+    {
+        var snapshot = Inspect(preview, window, before);
+        if (snapshot.Problem == "switch-preview-missing")
+        {
+            Thread.Sleep(100);
+            return Inspect(preview, window, before);
+        }
+        if (snapshot.Problem == "switch-preview-changed" && before is { } previous)
+            return Relocate(preview, previous);
+        return snapshot;
+    }
+
+    // Further Tab presses can scroll the grid. Search again for the
+    // unique marked preview on that same switcher, with the same dimensions.
     private static SwitchSelection Relocate(SwitchPreview preview, SwitchSelection previous)
     {
-        var found = Inspect(preview, previous.Window, null, selected: true);
+        var found = Inspect(preview, previous.Window, null);
         if (found.Problem != null)
             return found;
         if (
@@ -54,14 +71,13 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
             || Math.Abs(previous.Panel.Height - found.Panel.Height) > 12
         )
             return found with { Problem = "switch-preview-size-changed" };
-        return Inspect(preview, previous.Window, found);
+        return found;
     }
 
     private static SwitchSelection Inspect(
         SwitchPreview preview,
         nint window,
-        SwitchSelection? before,
-        bool selected = false
+        SwitchSelection? before
     )
     {
         var result = new SwitchSelection(window, preview.Target);
@@ -75,7 +91,7 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
             using var image = Capture(crop.Bounds);
             return before is { } prior
                 ? result.Confirm(prior.Panel, preview, image, crop)
-                : result.Locate(preview, image, crop, selected);
+                : result.Locate(preview, image, crop);
         }
         catch (Exception)
         {
@@ -96,12 +112,7 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
         return crop.Fits(surface) ? null : "switch-clip-unavailable";
     }
 
-    private SwitchSelection Locate(
-        SwitchPreview preview,
-        Bitmap image,
-        CaptureArea crop,
-        bool selected
-    )
+    private SwitchSelection Locate(SwitchPreview preview, Bitmap image, CaptureArea crop)
     {
         if (preview.Locate(image, out bool ambiguous) is not { } panel)
             return this with
@@ -109,18 +120,11 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
                 Problem = ambiguous ? "switch-preview-not-unique" : "switch-preview-missing",
             };
         var frame = new Rectangle(System.Drawing.Point.Empty, image.Size);
-        if (
-            !frame.Contains(Around(panel, crop.Scale))
-            || SwitchPreview.Selected(image, panel, crop.Scale) != selected
-        )
-            return this with
-            {
-                Problem = selected
-                    ? "switch-rim-unconfirmed"
-                    : "switch-preview-baseline-unconfirmed",
-            };
+        if (!frame.Contains(Around(panel, crop.Scale)))
+            return this with { Problem = "switch-clip-unavailable" };
+        bool selected = SwitchPreview.Selected(image, panel, crop.Scale);
         panel.Offset(crop.Bounds.Location);
-        return CheckVisibility(panel);
+        return CheckVisibility(panel, selected);
     }
 
     private SwitchSelection Confirm(
@@ -134,16 +138,15 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
         r.Offset(-crop.Bounds.X, -crop.Bounds.Y);
         if (!preview.Matches(image, r))
             return this with { Problem = "switch-preview-changed" };
-        if (!SwitchPreview.Selected(image, r, crop.Scale))
-            return this with { Problem = "switch-rim-unconfirmed" };
-        return CheckVisibility(previous);
+        return CheckVisibility(previous, SwitchPreview.Selected(image, r, crop.Scale));
     }
 
-    private SwitchSelection CheckVisibility(Rectangle panel) =>
+    private SwitchSelection CheckVisibility(Rectangle panel, bool selected) =>
         Hit(Window, panel)
             ? this with
             {
                 Panel = panel,
+                Highlighted = selected,
             }
             : this with
             {

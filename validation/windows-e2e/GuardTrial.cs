@@ -11,10 +11,10 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
     private bool downVerified,
         stopped,
         rejected;
-    private bool Recovery => route == "guard-release";
+    private bool Recovery => route is "guard-release" or "guard-key";
 
     internal static bool Supports(string name) =>
-        name is "guard-focus" or "guard-recipient" or "guard-release";
+        name is "guard-focus" or "guard-recipient" or "guard-release" or "guard-key";
 
     internal bool Interrupted { get; private set; }
     internal object Report =>
@@ -28,6 +28,25 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             ups,
             neutral = Neutral(),
         };
+
+    private FixtureGesture ArmKey(Observations observations)
+    {
+        var form = trial.Anchor;
+        form.KeyPreview = true;
+        form.KeyDown += (_, key) =>
+        {
+            if (key.KeyCode == Keys.ShiftKey)
+                downs++;
+        };
+        form.KeyUp += (_, key) =>
+        {
+            if (key.KeyCode == Keys.ShiftKey)
+                ups++;
+        };
+        var gesture = new FixtureGesture("", [0x10, -0x10]) { KeyBatches = [1, 1] };
+        Require(observations.Begin(form.Handle, 0, gesture));
+        return gesture;
+    }
 
     private void CountPanelClicks()
     {
@@ -47,7 +66,6 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
     internal async Task Run(string cli, DriverCommands commands)
     {
         using var other = new Target(FixtureAction.SameClick) { ShowInTaskbar = false };
-        CountPanelClicks();
         trial.Stage = "guard-anchor";
         await trial.Focus();
         var anchor = trial.Anchor.Handle;
@@ -75,6 +93,9 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
     )
     {
         var anchor = trial.Anchor.Handle;
+        if (route == "guard-key")
+            return ArmKey(observations);
+        CountPanelClicks();
         var owner = anchor;
         var recipient = anchor;
         if (route == "guard-focus")
@@ -120,8 +141,14 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         && InputDesktopName() == "Default"
         && GetForegroundWindow() == trial.Anchor.Handle;
 
-    private bool OwnsPress(Observations observations) =>
-        Recovery && downs == 1 && observations.HoldingLeft && GetAsyncKeyState(1) < 0;
+    private bool OwnsPress(Observations observations)
+    {
+        if (downs != 1 || !Recovery)
+            return false;
+        return route == "guard-key"
+            ? !observations.InputComplete && GetAsyncKeyState(0xA0) < 0
+            : observations.HoldingLeft && GetAsyncKeyState(1) < 0;
+    }
 
     private async Task Observe(
         WinAppInvocation command,

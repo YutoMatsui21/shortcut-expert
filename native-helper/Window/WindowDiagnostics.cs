@@ -216,6 +216,7 @@ internal enum WindowDiagnosticReason
     ReleaseAfterWithin32,
     ReleaseAfterFar,
     ReleaseAfterUnavailable,
+    E2EKeyProcessed,
 }
 
 internal sealed record WindowDiagnosticSummary(int Generation, Dictionary<string, int> Counts);

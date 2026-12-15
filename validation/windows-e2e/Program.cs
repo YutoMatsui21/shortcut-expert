@@ -28,6 +28,7 @@ internal static class Program
         Func<bool>[] tests =
         [
             FixtureInput.TestCancellation,
+            FixtureKeys.TestOwnership,
             TestInputReadiness,
             SwitchPreview.TestSelection,
             Target.TestMonitorRules,

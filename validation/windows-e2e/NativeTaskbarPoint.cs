@@ -25,23 +25,58 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
 
     private const string UnknownOrder = "taskbar-order-unconfirmed";
 
-    private readonly record struct Slot(int X, int End, string Id);
+    internal readonly record struct Slot(int X, int End, string Id);
 
-    internal string? NumberProblem(nint tray, TaskbarNumber number, ShellFixture app)
+    private Reference taskList;
+    private readonly List<Slot> expected = [];
+
+    internal string? NumberProblem(nint tray, TaskbarNumber number, ShellFixture app, bool prepare)
     {
-        using var source = FromWindow(Client, tray);
+        if (prepare && PrepareTaskList(tray) is { } problem)
+            return problem;
+        if (taskList.Value == 0)
+            return UnknownOrder;
         var slots = new List<Slot>();
-        foreach (
-            var button in ShortcutExpert.Detection.NativeTaskbarButtons.Find(Client, source.Value)
-        )
+        return ReadSlots(CurrentButtons(), slots) ?? VerifyNumber(expected, slots, number, app);
+    }
+
+    // Find the same list as in the full tray on preflight. Only retain the
+    // container, never the result of a prior Win or digit press.
+    private string? PrepareTaskList(nint tray)
+    {
+        taskList.Dispose();
+        taskList = default;
+        expected.Clear();
+        using var source = FromWindow(Client, tray);
+        var all = ShortcutExpert.Detection.NativeTaskbarButtons.Find(Client, source.Value);
+        if (ReadSlots(all, expected) is { } problem)
+            return problem;
+        using var frame = StringCondition(Client, "Taskbar.TaskbarFrameAutomationPeer", 0, 30012);
+        taskList = new Reference(FindUnique(source.Value, frame.Value));
+        return taskList.Value == 0 ? UnknownOrder : null;
+    }
+
+    internal static string? VerifyNumber(
+        List<Slot> baseline,
+        List<Slot> slots,
+        TaskbarNumber number,
+        ShellFixture app
+    )
+    {
+        if (!baseline.SequenceEqual(slots))
+            return "taskbar-order-changed";
+        return AtNumber(slots, number, app) ? null : "taskbar-number-changed";
+    }
+
+    private static string? ReadSlots(IEnumerable<nint> buttons, List<Slot> slots)
+    {
+        foreach (var button in buttons)
         {
             if (AddSlot(button, slots) is { } problem)
                 return problem;
         }
         slots.Sort((a, b) => a.X.CompareTo(b.X));
-        if (!Ordered(slots))
-            return UnknownOrder;
-        return AtNumber(slots, number, app) ? null : "taskbar-number-changed";
+        return Ordered(slots) ? null : UnknownOrder;
     }
 
     private static string? AddSlot(nint button, List<Slot> slots)
@@ -209,6 +244,7 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
     public void Dispose()
     {
         ReleasePreparedButton();
+        taskList.Dispose();
         pointProperties.Dispose();
         automation.Dispose();
     }

@@ -23,17 +23,27 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         physicalButton;
     private (MouseMessage Up, Point Position, uint At)? rejected;
     private bool missingRelease;
+    private readonly FixtureKeys ownership = new();
+    internal bool OwnsAlt => ownership.AltHeld;
 
     private bool mouse => gesture.Start is not null;
     internal bool HoldingLeft => leftPressed && !physicalButton && Interruption == null;
     internal int MouseCount => buttons;
     internal int KeyCount => keys;
+    internal int TabCount { get; private set; }
     internal bool DragEndpointReached { get; private set; }
     internal string? Switcher { get; private set; }
     internal nint DismissingSwitcher { get; set; }
     internal nint AdmittedDismissal { get; private set; }
     internal bool RecoveringAlt { get; set; }
-    internal (SwitchSelection Selection, long Deadline)? SelectedFixture { get; set; }
+    private (SwitchSelection Selection, long Deadline)? selectedFixture;
+
+    internal void ConfirmSwitchSelection(SwitchSelection selection, long deadline)
+    {
+        selectedFixture = (selection, deadline);
+        Switcher = ShellSwitcher(selection.Window);
+    }
+
     internal uint AcceptedPressAt { get; private set; }
     private uint? downPressedAt;
     internal uint? DownRepressedAt { get; private set; }
@@ -132,6 +142,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool ObserveMotion(MouseData motion)
     {
+        if (gesture.Drag && BlockDragMotion(motion))
+            return true;
         // SetCursorPos can generate an unflagged move to the requested start point.
         if (injecting && ExpectedMotion(motion))
         {
@@ -142,6 +154,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         Interruption ??= "unexpected-pointer-motion";
         return false;
     }
+
+    private bool BlockDragMotion(MouseData motion) =>
+        motion.UnmarkedInjection && injecting && (stopping || Interruption != null);
 
     private void ObserveDrag(Point point)
     {
@@ -186,15 +201,30 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     {
         missingRelease |= rejected.HasValue;
         rejected = null;
+        if (ownership.IsRecovery(input))
+            return BlockRecovery(input);
         if (!input.UnmarkedInjection)
         {
+            ownership.External(input);
             Interruption ??= "unexpected-key-input";
             return false;
         }
         if (!injecting)
+        {
             Interruption ??= "idle-injected-key";
-        return BlockInjectedKey(input, input.OrderedCode);
+            return false;
+        }
+        return ownership.Block(input, BlockInjectedKey(input, input.OrderedCode));
     }
+
+    private bool BlockRecovery(KeyData input)
+    {
+        if (input.SideKey == 0xA4 && !AltRecoverySafe())
+            return true;
+        return ownership.BlockRecovery(input);
+    }
+
+    private bool AltRecoverySafe() => RecoveringAlt && ShellSwitcher(GetForegroundWindow()) is null;
 
     private bool BlockInjectedKey(KeyData input, int key)
     {
@@ -229,6 +259,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private void RecordKey(int key, uint tick)
     {
         keys++;
+        if (gesture.Switcher && key == 9)
+            TabCount++;
         if (key == 0x28)
             ObserveDown(tick);
     }
@@ -261,14 +293,16 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
                 ? null
                 : "switch-recovery-surface-open";
         return
-            gesture.SwitchSelection is not null
-            && (Interruption is not null || !Next(-0x12) || !HasCurrentSelection())
+            gesture.RequiresSelection
+            && (Interruption is not null || !Next(-0x12) || !HasCurrentSelection(true))
             ? "switch-selection-proof-expired"
             : null;
     }
 
-    private bool HasCurrentSelection() =>
-        SelectedFixture is { } proof && proof.Selection.IsCurrent(proof.Deadline);
+    private bool HasCurrentSelection(bool highlighted) =>
+        selectedFixture is { } proof
+        && proof.Selection.Highlighted == highlighted
+        && proof.Selection.IsCurrent(proof.Deadline);
 
     private bool Next(int value)
     {
@@ -310,14 +344,27 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         var gesture = FixtureGesture.Keyboard(FixtureAction.Close, 0)!;
         var input = new FixtureInput(0, gesture);
         input.StopNewPresses();
-        // Feed the remaining chord after canceling before the first press.
+        // Once a press is rejected its paired release must not reach the OS either.
         foreach (int key in gesture.Events)
         {
             var packet = new KeyData { Key = (uint)Math.Abs(key), Flags = key > 0 ? 0x10u : 0x90u };
-            if (input.BlockKey(packet) != (key > 0))
+            if (!input.BlockKey(packet))
                 return false;
         }
-        return input.KeyCount == 0 && input.Interruption is null && TestWrongPointer();
+        return input.KeyCount == 0
+            && input.Interruption is null
+            && TestWrongPointer()
+            && TestDragStop();
+    }
+
+    private static bool TestDragStop()
+    {
+        var gesture = new FixtureGesture("", [0x201, 0x202], new(2, 4), drag: true);
+        var input = new FixtureInput(0, gesture);
+        var motion = new MouseData { Point = new(3, 5), Flags = 1 };
+        input.StopNewPresses();
+        return input.BlockMouse(MouseMessage.Move, motion)
+            && !input.BlockMouse(MouseMessage.Move, motion with { Flags = 0 });
     }
 
     private static bool TestWrongPointer()
@@ -368,12 +415,19 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private bool SafeForeground()
     {
         nint window = GetForegroundWindow();
-        if (window == target)
-            return true;
-        if (!gesture.Switcher)
+        if (gesture.Switcher && observed >= 3)
+            return CanContinueSwitch(window);
+        if (window != target)
             return false;
-        Switcher = E2EWin32.ShellSwitcher(window);
-        return Switcher is not null;
+        return !gesture.Overlay || ShellSwitcher(window) == "XamlExplorerHostIslandWindow";
+    }
+
+    private bool CanContinueSwitch(nint window)
+    {
+        Switcher = ShellSwitcher(window);
+        if (Switcher is not ("XamlExplorerHostIslandWindow" or "MultitaskingViewFrame"))
+            return false;
+        return OwnsAlt && (!gesture.RequiresSelection || HasCurrentSelection(false));
     }
 
     internal bool RecoverRelease()
@@ -382,9 +436,22 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return false;
         // Killing the CLI does not flush the low-level hook queue. Let an
         // already submitted up reach this hook before we remove it.
+        if (ownership.WaitingForRejectedRelease)
+            missingRelease |= !WaitForRelease(() => !ownership.WaitingForRejectedRelease);
         if (rejected.HasValue && !WaitForRelease(() => !rejected.HasValue))
             return false;
-        return ReleaseOwnedButton() && !missingRelease;
+        bool button = ReleaseOwnedButton();
+        bool keys = RecoverKeys();
+        return button && keys && !missingRelease;
+    }
+
+    private bool RecoverKeys()
+    {
+        if (ownership.Empty)
+            return true;
+        if (OwnsAlt && !AltRecoverySafe())
+            return false;
+        return ownership.Release() && WaitForRelease(() => ownership.Empty);
     }
 
     private bool ReleaseOwnedButton()

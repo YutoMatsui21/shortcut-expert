@@ -7,8 +7,8 @@ internal sealed partial class NativeTaskbarPoint
     {
         using var source = FromWindow(Client, tray);
         nint root = source.Value;
-        using var compact = IdCondition(Client, "Appid:" + appId);
-        using var spaced = IdCondition(Client, "Appid: " + appId);
+        using var compact = StringCondition(Client, "Appid:" + appId);
+        using var spaced = StringCondition(Client, "Appid: " + appId);
         Marshal.ThrowExceptionForHR(
             Method<JoinConditions>(Client, 28)(
                 Client,
@@ -23,7 +23,7 @@ internal sealed partial class NativeTaskbarPoint
 
     internal static Reference UniqueId(nint client, nint root, string id)
     {
-        using var query = IdCondition(client, id, 0);
+        using var query = StringCondition(client, id, 0);
         return new Reference(FindUnique(root, query.Value));
     }
 
@@ -37,17 +37,22 @@ internal sealed partial class NativeTaskbarPoint
         return element;
     }
 
-    private static Reference IdCondition(nint client, string id, int flags = 1)
+    private static Reference StringCondition(
+        nint client,
+        string id,
+        int flags = 1,
+        int property = 30011
+    )
     {
         nint bstr = Marshal.StringToBSTR(id);
         try
         {
             NativeVariant value = new() { Type = 8, Bstr = bstr }; // VT_BSTR
-            // CreatePropertyConditionEx, AutomationIdProperty, IgnoreCase.
+            // CreatePropertyConditionEx, default to AutomationIdProperty and IgnoreCase.
             Marshal.ThrowExceptionForHR(
                 Method<IdPropertyCondition>(client, 24)(
                     client,
-                    30011,
+                    property,
                     value,
                     flags,
                     out nint condition

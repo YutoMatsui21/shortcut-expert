@@ -3,7 +3,30 @@ using static FixtureAction;
 // Offline controls for Shell selection. No windows, COM clients or input.
 internal static class ShellSelectionTests
 {
-    internal static bool Verify() => Menu() && Pin() && Slots() && InputCommands() && Overlays();
+    internal static bool Verify() =>
+        Menu() && Pin() && Slots() && InputCommands() && Overlays() && Returning();
+
+    private static bool Returning()
+    {
+        var cycle = FixtureGesture.Keyboard(SwitchReturn, 0)!;
+        if (!FixedTabs(Switch) || !FixedTabs(SwitchTwice))
+            return false;
+        for (int n = 2; n < 16; n++)
+            if (!cycle.AppendTab())
+                return false;
+        var expected = new[] { 0x12 }
+            .Concat(Enumerable.Range(0, 16).SelectMany(_ => new[] { 9, -9 }))
+            .Append(-0x12);
+        return cycle.RequiresSelection
+            && !cycle.AppendTab()
+            && cycle.Events.SequenceEqual(expected);
+    }
+
+    private static bool FixedTabs(FixtureAction action)
+    {
+        var gesture = FixtureGesture.Keyboard(action, 0)!;
+        return gesture.RequiresSelection && !gesture.AppendTab();
+    }
 
     private static bool Slots()
     {
@@ -16,7 +39,25 @@ internal static class ShellSelectionTests
             (0, false, false),
             (11, false, false),
         ];
-        return cases.All(c => new TaskbarNumber(c.Slot, c.Empty).Valid == c.Valid);
+        return cases.All(c => new TaskbarNumber(c.Slot, c.Empty).Valid == c.Valid) && FreshNumber();
+    }
+
+    private static bool FreshNumber()
+    {
+        var app = new ShellFixture(Guid.Empty);
+        var buttons = Enumerable
+            .Range(0, 9)
+            .Select(i => new NativeTaskbarPoint.Slot(i, i + 1, "Appid:" + i))
+            .ToList();
+        buttons[2] = new(2, 3, "Appid:" + app.AppId);
+        var added = new NativeTaskbarPoint.Slot(9, 10, "Appid:other");
+        bool Match(TaskbarNumber number, List<NativeTaskbarPoint.Slot> current) =>
+            NativeTaskbarPoint.VerifyNumber(buttons, current, number, app) == null;
+        return Match(new(3, false), buttons)
+            && Match(new(10, true), buttons)
+            && !Match(new(2, false), buttons)
+            && !Match(new(10, true), [.. buttons, added])
+            && !Match(new(3, false), [.. buttons.AsEnumerable().Reverse()]);
     }
 
     private static bool InputCommands()

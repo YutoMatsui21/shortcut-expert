@@ -13,4 +13,10 @@
     <DefineConstants Condition="'$(WindowsE2E)' == 'true'"
       >$(DefineConstants);WINDOWS_E2E</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(WindowsE2E)' == 'true'">
+    <Compile
+      Include="../validation/windows-e2e/OverlayPermit.cs"
+      Link="Platform/OverlayPermit.cs"
+    />
+  </ItemGroup>
 </Project>

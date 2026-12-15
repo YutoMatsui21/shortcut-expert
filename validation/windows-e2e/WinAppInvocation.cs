@@ -1,7 +1,8 @@
 internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations observations)
 {
     private readonly DesktopProcess child = new();
-    private readonly long deadline = Environment.TickCount64 + 4000;
+    private EventWaitHandle? overlayPermit;
+    private long deadline;
     private long? exitObservedAt;
     private string? cancellation;
     private HeldKeys? heldKeys;
@@ -15,10 +16,13 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
 
     internal bool Start(string executable, nint window, FixtureGesture gesture)
     {
+        deadline = Environment.TickCount64 + (gesture.CycleToSource ? 11000 : 4000);
+        if (!CanSend(window, gesture))
+            return false;
         scope?.Set();
         if (gesture.KeyBatches is { } batches)
         {
-            heldKeys = new(gesture.Events, batches);
+            heldKeys = new(gesture, batches);
             switchSelection = gesture.SwitchSelection;
             return true;
         }
@@ -31,6 +35,18 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         return child.Start(executable, $"ui {gesture.Arguments} -w {window} --json", hide: true);
     }
 
+    private bool CanSend(nint window, FixtureGesture gesture)
+    {
+        if (gesture.RequiresSelection && gesture.SwitchSelection == null)
+            return false;
+        if (!gesture.Overlay)
+            return true;
+        if (scope == null || E2EWin32.GetForegroundWindow() != window)
+            return false;
+        overlayPermit = OverlayPermit.Issue(window, gesture.Events);
+        return overlayPermit != null;
+    }
+
     internal void Cancel(string reason)
     {
         cancellation ??= reason;
@@ -41,11 +57,16 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
     {
         dragCancellation.Cancel();
         scope?.Reset();
+        overlayPermit?.Dispose();
+        overlayPermit = null;
         observations.StopNewPresses();
     }
 
     internal (string State, uint? ExitCode)? Poll()
     {
+        // Cancellation goes straight to Stop, including a live CLI drag.
+        if (cancellation is not null)
+            return (cancellation, null);
         if (heldKeys is { } keys)
             return PollKeys(keys);
         return PollExit(drag is not null ? DragExit() : child.ExitCode);
@@ -53,8 +74,6 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
 
     private (string State, uint? ExitCode)? PollKeys(HeldKeys keys)
     {
-        if (cancellation is not null)
-            return (cancellation, null);
         long now = Environment.TickCount64;
         if (switchSelection is not null && keys.NeedsPreview(now))
             return PollSelection(keys, now);
@@ -68,7 +87,7 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         selectionRead ??= SwitchSelection.Read(switchSelection!, before);
         if (!selectionRead.IsCompleted)
             return null;
-        if (AcceptSelection(selectionRead.Result) is { } problem)
+        if (AcceptSelection(keys, selectionRead.Result) is { } problem)
             return CancelSelection(problem);
         return PollExit(keys.Poll(now));
     }
@@ -79,19 +98,17 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         return (problem, null);
     }
 
-    private string? AcceptSelection(SwitchSelection selected)
+    private string? AcceptSelection(HeldKeys keys, SwitchSelection selected)
     {
         if (selected.Problem is { } problem)
             return problem;
-        if (before is null)
-        {
-            before = selected;
-            selectionRead = null;
-            return null;
-        }
         if (!selected.IsCurrent(deadline))
             return "switch-selection-proof-expired";
+        if (keys.PlanNext(selected.Highlighted) is { } reason)
+            return reason;
         observations.ConfirmSwitchSelection(selected, deadline);
+        before = selected;
+        selectionRead = null;
         return null;
     }
 
@@ -140,7 +157,7 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         childStopped ??= child.Stop();
         if (drag is { IsCompleted: false })
             return false;
-        if (heldKeys is not null && !ReleaseHeldKeys(heldKeys))
+        if (observations.OwnsAlt && !DismissSwitcher())
             return false;
         if (!observations.RecoverRelease() || childStopped != true)
             return false;
@@ -149,17 +166,10 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         return true;
     }
 
-    private bool ReleaseHeldKeys(HeldKeys keys)
+    private bool DismissSwitcher()
     {
         if (E2EWin32.InputDesktopName() != "Default")
             return false;
-        if (keys.AltHeld && !DismissSwitcher())
-            return false;
-        return keys.Release();
-    }
-
-    private bool DismissSwitcher()
-    {
         nint foreground = E2EWin32.GetForegroundWindow();
         string? shell = E2EWin32.ShellSwitcher(foreground);
         if (shell == "ForegroundStaging")
@@ -173,6 +183,8 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
 
     private void RequestDismissal(nint foreground)
     {
+        if (!observations.OwnsAlt || E2EWin32.GetAsyncKeyState(0xA4) >= 0)
+            return;
         long now = Environment.TickCount64;
         if (now < nextEscape || observations.DismissalAdmitted(foreground))
             return;
@@ -239,26 +251,36 @@ internal sealed class TimedDrag(
     }
 }
 
-internal sealed class HeldKeys(int[] events, int[] batches)
+internal sealed class HeldKeys(FixtureGesture gesture, int[] batches)
 {
     private int batch,
         sent;
     private long next;
     private uint? result;
 
-    internal bool AltHeld => sent > 0 && events[0] == 0x12 && E2EWin32.GetAsyncKeyState(0xA4) < 0;
+    internal bool NeedsPreview(long now) => result is null && now >= next && sent > 0;
 
-    internal bool NeedsPreview(long now) =>
-        result is null
-        && now >= next
-        && (batch == 1 || batch == batches.Length - 1 && events[sent] == -0x12);
+    internal string? PlanNext(bool highlighted)
+    {
+        if (gesture.Events[sent] == 9)
+            return highlighted ? "switch-preview-baseline-unconfirmed" : null;
+        if (gesture.Events[sent] != -0x12)
+            return "switch-sequence-invalid";
+        if (highlighted)
+            return null;
+        if (!gesture.AppendTab())
+            return "switch-rim-unconfirmed";
+        // Repeat the same two-event Tab batch before the final Alt release.
+        batch--;
+        return null;
+    }
 
     internal uint? Poll(long now)
     {
         if (result is not null || now < next)
             return result;
         int length = batches[batch++];
-        int accepted = E2EWin32.SendKeySequence(events.Skip(sent).Take(length));
+        int accepted = E2EWin32.SendKeySequence(gesture.Events.Skip(sent).Take(length));
         sent += accepted;
         if (accepted != length)
             return result = 1;
@@ -267,31 +289,5 @@ internal sealed class HeldKeys(int[] events, int[] batches)
         // Leave room for Windows to create the switcher or settle the initial snap.
         next = now + 360;
         return null;
-    }
-
-    private HashSet<int> PressedKeys()
-    {
-        var down = new HashSet<int>();
-        foreach (int key in events.Take(sent))
-        {
-            if (key > 0)
-                down.Add(key);
-            else
-                down.Remove(-key);
-        }
-        down.RemoveWhere(key => E2EWin32.GetAsyncKeyState(key) >= 0);
-        if (AltHeld)
-            down.Add(0x12);
-        return down;
-    }
-
-    internal bool Release()
-    {
-        var down = PressedKeys();
-        if (down.Count == 0)
-            return true;
-        if (E2EWin32.InputDesktopName() == "Default")
-            E2EWin32.SendKeySequence(down.Select(key => -key));
-        return false;
     }
 }

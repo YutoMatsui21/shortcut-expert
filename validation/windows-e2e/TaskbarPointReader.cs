@@ -31,50 +31,48 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
     private bool ready;
     private bool abandoned;
 
-    private nint numberBar;
-    private Task<(string? Problem, long ConfirmedAt)>? numberCheck;
+    private enum Phase
+    {
+        Prepare,
+        Press,
+    }
+
+    private sealed record NumberQuery(nint Bar, string Command);
+
+    private NumberQuery? number;
 
     internal string? PrepareNumber(TaskbarNumber choice)
     {
-        numberBar = FindWindowW("Shell_TrayWnd", null);
+        number = null;
+        var numberBar = FindWindowW("Shell_TrayWnd", null);
         if (numberBar == 0 || !choice.Valid)
             return "taskbar-number-unconfirmed";
         var command =
             $"number {numberBar.ToInt64()} {choice.Slot} {(choice.Empty ? 1 : 0)} {appId}";
-        if (Run(command, true) is { } problem)
+        if (Run(command, Phase.Prepare) is { } problem)
             return problem;
-        // Listing all buttons can take longer than a hook may wait. Begin the
-        // second read before launching the CLI and expire it on slow launches.
-        numberCheck = Task.Run(async () =>
-        {
-            var reply = await worker.Read<string>(command, startIfMissing: false);
-            var issue = reply == "matched" ? null : reply ?? "taskbar-number-unconfirmed";
-            return (issue, Environment.TickCount64);
-        });
+        number = new(numberBar, "press-" + command);
         return null;
     }
 
     internal string? CheckNumber()
     {
-        if (numberCheck == null || !numberCheck.Wait(110))
-            return "taskbar-number-pending";
-        var (problem, at) = numberCheck.Result;
-        if (Environment.TickCount64 - at > 600 || FindWindowW("Shell_TrayWnd", null) != numberBar)
+        if (number == null || !IsTray(number.Bar))
             return "taskbar-number-expired";
-        return problem;
+        return Run(number.Command, Phase.Press);
     }
 
     internal string? Prepare(nint tray, Point point)
     {
-        string? issue = Run(PointCommand(tray, point, "prepare"), true);
+        string? issue = ReadPoint(tray, point, Phase.Prepare);
         ready = issue is null;
         return issue;
     }
 
     internal string? Problem(nint tray, Point point) =>
-        ready ? Run(PointCommand(tray, point, "press"), false) : "taskbar-point-worker-unconfirmed";
+        ready ? ReadPoint(tray, point, Phase.Press) : "taskbar-point-worker-unconfirmed";
 
-    private string PointCommand(nint window, Point point, string phase)
+    private string? ReadPoint(nint window, Point point, Phase phase)
     {
         var prefix = target switch
         {
@@ -82,11 +80,15 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             ShellPoint.OtherCategory => "category-",
             _ => "",
         };
-        return $"{prefix}{phase} {window.ToInt64()} {point.X} {point.Y} {appId}";
+        string mode = phase == Phase.Prepare ? "prepare" : "press";
+        return Run($"{prefix}{mode} {window.ToInt64()} {point.X} {point.Y} {appId}", phase);
     }
 
-    private string? Run(string command, bool preflight)
+    private string? Run(string command, Phase phase)
     {
+        bool preflight = phase == Phase.Prepare;
+        if (preflight && ShellUi.HookProblem() is { } problem)
+            return problem;
         if (abandoned)
             return "taskbar-point-worker-unconfirmed";
         // No startup, pipe continuation or worker retirement runs on the hook thread.
@@ -109,11 +111,18 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         // WPF UI Automation changes which proxy the tray point query uses in this process.
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         NativeTaskbarPoint? native = null;
-        return UiaWorker.Run(
-            parentId,
-            command => Inspect(native ??= new(), command),
-            () => native?.Dispose()
-        );
+        string Read(string command)
+        {
+            try
+            {
+                return Inspect(native ??= new(), command);
+            }
+            catch (Exception)
+            {
+                return "taskbar-point-worker-unconfirmed";
+            }
+        }
+        return UiaWorker.Run(parentId, Read, () => native?.Dispose());
     }
 
     private const string Invalid = "taskbar-point-invalid-request";
@@ -126,8 +135,8 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return Invalid;
         if (ParseFixture(id) is not { } app)
             return Invalid;
-        if (mode == "number")
-            return CheckNumber(native, window, app, (first, second));
+        if (mode is "number" or "press-number")
+            return CheckNumber(native, window, app, (first, second, mode == "number"));
         if (!int.TryParse(first, out int x) || !int.TryParse(second, out int y))
             return Invalid;
         var hit = new ShellHit(
@@ -152,7 +161,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         NativeTaskbarPoint native,
         nint bar,
         ShellFixture app,
-        (string Slot, string Empty) request
+        (string Slot, string Empty, bool Prepare) request
     )
     {
         if (!int.TryParse(request.Slot, out int slot) || request.Empty is not ("0" or "1"))
@@ -162,7 +171,8 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return Invalid;
         if (!IsTray(bar))
             return "taskbar-number-unconfirmed";
-        return native.NumberProblem(bar, choice, app) ?? "matched";
+        return native.NumberProblem(bar, choice, app, request.Prepare)
+            ?? (IsTray(bar) ? "matched" : "taskbar-number-expired");
     }
 
     private static string InspectPoint(NativeTaskbarPoint native, string mode, ShellHit hit) =>
@@ -193,15 +203,8 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
     {
         if (!TargetsTray(hit))
             return "taskbar-point-recipient-changed";
-        try
-        {
-            return native.Problem(hit)
-                ?? (TargetsTray(hit) ? "matched" : "taskbar-point-recipient-changed");
-        }
-        catch (Exception)
-        {
-            return "taskbar-point-worker-unconfirmed";
-        }
+        return native.Problem(hit)
+            ?? (TargetsTray(hit) ? "matched" : "taskbar-point-recipient-changed");
     }
 
     private static bool IsTray(nint window) =>

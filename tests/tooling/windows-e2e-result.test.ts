@@ -86,7 +86,11 @@ void test("the Windows matrix preserves the origin and all records of each accep
 });
 
 void test("cancelling a same-screen drag requires reaching the edge without crossing screens", () => {
-  const negative = { ...excluded, caseId: "N67-cancel" };
+  const negative = {
+    ...excluded,
+    caseId: "N67-cancel",
+    nativeDiagnostics: { E2EKeyProcessed: 2 },
+  };
   const events = {
     mouseCount: 2,
     keyCount: 2,
@@ -242,6 +246,89 @@ const excluded = {
   candidates: 0,
   classified: {},
 };
+
+void test("returning to the source requires forward Tab presses and a completed same-window decision", () => {
+  const events = {
+    mouseCount: 0,
+    keyCount: 8,
+    tabCount: 3,
+    switcher: "XamlExplorerHostIslandWindow",
+  };
+  const actual = { os: { matched: true }, events };
+  const proof = {
+    E2EKeyProcessed: 8,
+    W01Started: 1,
+    W01TabDown: 3,
+    W01Released: 1,
+    W01Completed: 0,
+    W01FinalSame: 1,
+  };
+  const trial = { ...excluded, caseId: "N01-return", nativeDiagnostics: proof };
+  assert.equal(compareTrial("switch-return", actual, trial, false), null);
+  for (const drift of [
+    { W01Started: 0 },
+    { W01TabDown: 1 },
+    { W01Released: 0 },
+    { W01Completed: 1 },
+    { W01FinalSame: 0 },
+  ])
+    assert.equal(
+      compareTrial(
+        "switch-return",
+        actual,
+        { ...trial, nativeDiagnostics: { ...proof, ...drift } },
+        false,
+      ),
+      "switch-proof-mismatch",
+    );
+  for (const drift of [
+    { tabCount: 1 },
+    { keyCount: 6 },
+    { tabCount: 4 },
+    { switcher: "ForegroundStaging" },
+  ])
+    assert.equal(
+      compareTrial(
+        "switch-return",
+        { ...actual, events: { ...events, ...drift } },
+        trial,
+        false,
+      ),
+      "os-evidence-mismatch",
+    );
+  const normal = { ...trial, nativeDiagnostics: { E2EKeyProcessed: 0 } };
+  assert.equal(compareTrial("switch-return", actual, normal, true), null);
+  const four = { ...actual, events: { ...events, tabCount: 4, keyCount: 10 } };
+  assert.equal(compareTrial("switch-return", four, normal, true), null);
+});
+
+void test("every Shell follow-up must reach the test detector, including releases", () => {
+  for (const [action, caseId, count] of [
+    ["task-view", "N10", 6],
+    ["snap-layout", "N08", 6],
+    ["select-layout", "N-layout", 8],
+  ] as const) {
+    const measurement = {
+      os: { matched: true },
+      events: { mouseCount: 0, keyCount: count, locations: 1 },
+    };
+    function result(received: number | null, normal = false) {
+      const nativeDiagnostics =
+        received === null ? null : { E2EKeyProcessed: received };
+      return compareTrial(
+        action,
+        measurement,
+        { ...excluded, caseId, nativeDiagnostics },
+        normal,
+      );
+    }
+    for (const received of [null, 0, 4, count - 1, count + 1])
+      assert.equal(result(received), "helper-input-mismatch");
+    assert.equal(result(count), null);
+    assert.equal(result(0, true), null);
+    assert.equal(result(count, true), "helper-input-mismatch");
+  }
+});
 
 void test("browser negatives require the actual tab transition inside the same browser", () => {
   const original = {
@@ -455,8 +542,13 @@ void test("real guard probes require the matching rejection or release, clean ex
     foregroundRestored: true,
     shellRestored: true,
   };
-  for (const route of ["guard-focus", "guard-recipient", "guard-release"]) {
-    const release = route === "guard-release";
+  for (const route of [
+    "guard-focus",
+    "guard-recipient",
+    "guard-release",
+    "guard-key",
+  ]) {
+    const release = route === "guard-release" || route === "guard-key";
     const guard = {
       route,
       stopped: true,
@@ -525,6 +617,7 @@ void test("two W04 results after a real re-press remain a failure and require bo
   const trial = {
     ...detected,
     caseId: "S04-repeat",
+    nativeDiagnostics: { E2EKeyProcessed: 8 },
     candidates: 2,
     classified: { W04: 2 },
   };

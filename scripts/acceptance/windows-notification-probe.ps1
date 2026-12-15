@@ -9,25 +9,16 @@ $ErrorActionPreference = 'Stop'
 $probeDirectory = $PSScriptRoot
 $WinApp = (Resolve-Path -LiteralPath $WinApp).Path
 $exe = (Resolve-Path -LiteralPath (Join-Path $PackageDir 'win-unpacked/Shortcut Expert.exe')).Path
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace ShortcutExpert -Name ProbeWindow -ReferencedAssemblies System.Windows.Forms -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern System.IntPtr GetForegroundWindow();
 [System.Runtime.InteropServices.DllImport("user32.dll")]
-private static extern bool SetForegroundWindow(System.IntPtr window);
-[System.Runtime.InteropServices.DllImport("user32.dll")]
 private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
-[System.Runtime.InteropServices.DllImport("user32.dll")]
-private static extern bool AttachThreadInput(uint caller, uint target, bool attach);
-[System.Runtime.InteropServices.DllImport("kernel32.dll")]
-private static extern uint GetCurrentThreadId();
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 private static extern System.IntPtr WindowFromPhysicalPoint(long point);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr context);
-[System.Runtime.InteropServices.DllImport("user32.dll")]
-public static extern bool ShowWindow(System.IntPtr window, int command);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 private static extern short GetAsyncKeyState(int key);
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -53,20 +44,6 @@ public static uint Owner(System.IntPtr window) {
     GetWindowThreadProcessId(window, out pid);
     return pid;
 }
-public static bool Restore(System.IntPtr window) {
-    return Neutral() && SetForegroundWindow(window);
-}
-public static bool Activate(System.IntPtr window) {
-    ShowWindow(window, 1);
-    SetForegroundWindow(window);
-    if (GetForegroundWindow() == window) return true;
-    uint process;
-    uint target = GetWindowThreadProcessId(GetForegroundWindow(), out process);
-    uint caller = GetCurrentThreadId();
-    if (target == 0 || target == caller || !AttachThreadInput(caller, target, true)) return false;
-    try { SetForegroundWindow(window); return GetForegroundWindow() == window; }
-    finally { AttachThreadInput(caller, target, false); }
-}
 '@
 $null = [ShortcutExpert.ProbeWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
@@ -77,6 +54,7 @@ $key = "HKCU:\Software\Classes\AppUserModelId\$id"
 $workRoot = Join-Path (Resolve-Path .).Path '.tools/validation/windows-e2e'
 $work = Join-Path $workRoot "notice-$nonce"
 $data = Join-Path $work 'data'
+. (Join-Path $probeDirectory 'windows-notification-driver.ps1')
 . (Join-Path $probeDirectory 'windows-notification-text.ps1')
 . (Join-Path $probeDirectory 'windows-notification-banner.ps1')
 $up = $noticeText.W03.Title
@@ -92,13 +70,10 @@ $child = $null
 $initialInput = [ShortcutExpert.ProbeWindow]::LastInput()
 $previousWindow = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
 $previousOwner = [ShortcutExpert.ProbeWindow]::Owner($previousWindow)
-$centerWindow = 0
-$centerConfirmed = $false
+$centerDriver = $null
 $centerClosed = $false
-$centerInputSent = $false
 $workCreated = $false
 $profileRemoved = $false
-$anchor = $null
 $keyCreated = $false
 $previousData = $env:COACH_TEST_DATA_DIR
 $previousId = $env:COACH_E2E_NOTIFICATION_ID
@@ -134,25 +109,20 @@ function Read-CenterGrid([long]$window, [string]$grid) {
         $response = Invoke-ProbeCommand $WinApp "ui inspect $grid -w $window --depth 15 --json"
         if ($response.ExitCode -ne 0) { return }
         $tree = $response.Output | ConvertFrom-Json
-        $tree.windows.elements | Where-Object automationId -ceq $grid
+        $matched = @($tree.windows | Where-Object hwnd -eq $window)
+        if ($matched.Count -eq 1) { $matched[0].elements | Where-Object automationId -ceq $grid }
     } catch { }
 }
 
-function Invoke-CenterWorker([long]$window, [ValidateSet('verify','expand')][string]$action) {
+function Expand-ProbeGroup([long]$window) {
     # Bind the action to the verified UIA object. CLI selectors can resolve again after the tree changes.
     $directory = $probeDirectory
     if (!$directory) { $directory = 'scripts/acceptance' }
     $worker = Get-Content -LiteralPath (Join-Path $directory 'windows-notification-group.ps1') -Raw
-    $script = "& {`n$worker`n} $window '$nonce' '$action'"
+    $script = "& {`n$worker`n} $window '$nonce'"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
     $shell = Join-Path $PSHOME 'powershell.exe'
     (Invoke-ProbeCommand $shell "-NoProfile -NonInteractive -STA -EncodedCommand $encoded").ExitCode -eq 0
-}
-
-function Confirm-CenterWindow([long]$window, $roots) {
-    if ($roots.Count -eq 1) { return $true }
-    return [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $window -and
-        (Invoke-CenterWorker $window verify)
 }
 
 function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
@@ -161,9 +131,10 @@ function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
         $result.centerGroup = 'test-group-unconfirmed'
         return
     }
-    $visible = @(Get-CenterEvidence $group[0] $nonce $noticeText | Sort-Object -Unique)
+    $hit = { param($element) Test-WindowHit $element $window }
+    $visible = @(Get-CenterEvidence $group[0] $nonce $noticeText $hit | Sort-Object -Unique)
     if ($visible.Count -eq 2) { return $visible }
-    if (!(Test-CenterActive $window) -or !(Invoke-CenterWorker $window expand)) {
+    if (!(Test-CenterActive $window) -or !(Expand-ProbeGroup $window)) {
         $result.centerGroup = 'expansion-unconfirmed'
         return $visible
     }
@@ -188,7 +159,8 @@ function Read-ExpandedNotices([long]$window, [string]$grid) {
     if ($expanded.Count -ne 1) { return }
     $confirmed = @(Find-TestNotificationGroup $expanded[0])
     if ($confirmed.Count -ne 1 -or $confirmed[0].expandState -ne 'Expanded') { return }
-    Get-CenterEvidence $confirmed[0] $nonce $noticeText | Sort-Object -Unique
+    $hit = { param($element) Test-WindowHit $element $window }
+    Get-CenterEvidence $confirmed[0] $nonce $noticeText $hit | Sort-Object -Unique
 }
 
 function Wait-CenterGrid([long]$window, [string]$grid) {
@@ -221,74 +193,17 @@ function Invoke-ProbeCommand([string]$executable, [string]$arguments) {
     } finally { $process.Dispose() }
 }
 
-function Send-CenterChord([long]$window) {
-    if (![ShortcutExpert.ProbeWindow]::Neutral() -or
-        [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $window) { return $false }
-    (Invoke-ProbeCommand $WinApp "ui send-keys win+n --via send-input --allow-system-keys -w $window --json").ExitCode -eq 0
-}
-
-function Open-ProbeCenter([long]$window) {
-    if (!(Send-CenterChord $window)) { throw 'center-open-input-failed' }
-    return [ShortcutExpert.ProbeWindow]::LastInput()
-}
-
-function Get-ShellForeground($shell) {
-    $foreground = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
-    if ($foreground -eq [IntPtr]::Zero) { return }
-    try {
-        $owner = [System.Windows.Automation.AutomationElement]::FromHandle($foreground).Current.ProcessId
-        if ($owner -in $shell) { $foreground.ToInt64() }
-    } catch [System.Windows.Automation.ElementNotAvailableException] { }
-}
-
-function Wait-CenterWindow {
-    $shell = @(Get-Process -Name ShellExperienceHost,ShellHost,explorer -ErrorAction SilentlyContinue | ForEach-Object Id)
-    $deadline = Get-NoticeDeadline 4
-    $candidate = 0
-    do {
-        $current = Get-ShellForeground $shell
-        if ($current) { $candidate = $current }
-        Start-Sleep -Milliseconds 200
-    } until ([Diagnostics.Stopwatch]::GetTimestamp() -ge $deadline)
-    return $candidate
-}
-
 function Test-CenterActive([long]$window) {
     return [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -eq $window -and
         [ShortcutExpert.ProbeWindow]::LastInput() -eq $centerInput -and [ShortcutExpert.ProbeWindow]::Neutral()
 }
 
-function Close-ProbeCenter {
-    if (!$centerInputSent) { return $true }
-    if (!$centerConfirmed) { return $false }
-    if ([ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $centerWindow) { return $true }
-    if (!(Test-CenterActive $centerWindow)) { return $false }
-    if (!(Send-CenterChord $centerWindow)) { throw 'center-close-input-failed' }
-    Start-Sleep -Milliseconds 250
-    return [ShortcutExpert.ProbeWindow]::GetForegroundWindow().ToInt64() -ne $centerWindow
-}
-
-function Restore-NotificationForeground {
-    if (!$anchor) { return $true }
-    if ($previousOwner -eq 0 -or [ShortcutExpert.ProbeWindow]::Owner($previousWindow) -ne $previousOwner) { return $false }
-    $current = [ShortcutExpert.ProbeWindow]::GetForegroundWindow()
-    if ($current -eq $previousWindow) { return $true }
-    if ($current -ne $anchor.Handle -or !$centerClosed) { return $false }
-    if (![ShortcutExpert.ProbeWindow]::Neutral()) { return $false }
-    [void][ShortcutExpert.ProbeWindow]::Restore($previousWindow)
-    Wait-NotificationForeground
-}
-
-function Wait-NotificationForeground {
-    $limit = Get-NoticeDeadline 1
-    do {
-        [System.Windows.Forms.Application]::DoEvents()
-        if ([ShortcutExpert.ProbeWindow]::GetForegroundWindow() -eq $previousWindow) {
-            return [ShortcutExpert.ProbeWindow]::Owner($previousWindow) -eq $previousOwner
-        }
-        Start-Sleep -Milliseconds 30
-    } until ([Diagnostics.Stopwatch]::GetTimestamp() -ge $limit)
-    return $false
+function Confirm-ProbeRestoration {
+    try {
+        $result.foregroundRestored = [ShortcutExpert.ProbeWindow]::GetForegroundWindow() -eq $previousWindow -and
+            [ShortcutExpert.ProbeWindow]::Owner($previousWindow) -eq $previousOwner
+        if (!$result.foregroundRestored) { $result.errors += 'foreground-restore-unconfirmed' }
+    } catch { $result.errors += 'foreground-restore-failed' }
 }
 
 function Remove-ProbeProfile {
@@ -373,15 +288,6 @@ function Watch-NotificationFixture($process, [string]$log, [long]$deadline) {
     return $committed
 }
 
-function Read-ProbeCenter([long]$window, $roots, $gridReady) {
-    if (!(Test-CenterActive $window)) { throw 'center-interrupted' }
-    if (!$gridReady) { $result.errors += 'center-wait-unconfirmed' }
-    if (!$centerConfirmed) { $result.errors += 'center-surface-unconfirmed' }
-    if ($roots.Count -eq 1 -and $gridReady) {
-        $result.centerWinApp = @(Get-VisibleCenterNotices $roots[0] $window 'NotificationCenterGrid')
-    }
-}
-
 function Stop-NotificationProbe {
     if (!$child) { return }
     if (!$child.WaitForExit(45000)) {
@@ -413,31 +319,6 @@ function Remove-ProbeRegistration {
     return $cleared -and !(Test-Path -LiteralPath $key)
 }
 
-function Show-ProbeAnchor($form) {
-    $form.Text = 'Shortcut Expert notification probe'
-    $form.ShowInTaskbar = $false
-    $form.Show()
-    [System.Windows.Forms.Application]::DoEvents()
-    if (![ShortcutExpert.ProbeWindow]::Activate($form.Handle)) { throw 'fixture-foreground-unconfirmed' }
-    if ([ShortcutExpert.ProbeWindow]::LastInput() -ne $initialInput) { throw 'input-changed' }
-}
-
-function Restore-ProbeCenter {
-    try {
-        if (Close-ProbeCenter) { return $true }
-        $result.errors += 'center-close-unconfirmed'
-    } catch { $result.errors += 'center-close-failed' }
-    return $false
-}
-
-function Restore-ProbeFocus {
-    try {
-        $result.foregroundRestored = Restore-NotificationForeground
-        if (!$result.foregroundRestored) { $result.errors += 'foreground-restore-unconfirmed' }
-    } catch { $result.errors += 'fixture-window-cleanup-failed' }
-    finally { if ($anchor) { $anchor.Dispose() } }
-}
-
 function Assert-FreshProbe {
     if (Test-Path -LiteralPath $key) { throw 'notification-id-already-exists' }
     if (Test-Path -LiteralPath $work) { throw 'probe-directory-already-exists' }
@@ -449,6 +330,8 @@ function Test-ProbeCleanup {
 
 function Invoke-NotificationProbe {
     try {
+        $stage = 'isolated-notification-package-required'
+        Assert-ProbePackage $exe
         $stage = 'notification-desktop-unavailable'
         Confirm-ProbeDesktop
         $stage = 'notification-registration-failed'
@@ -458,6 +341,11 @@ function Invoke-NotificationProbe {
         New-ItemProperty -LiteralPath $key -Name DisplayName -Value $marker -Type String | Out-Null
         New-Item -ItemType Directory -Path $data -Force | Out-Null
         $workCreated = $true
+        if (!$BannerOnly) {
+            $stage = 'notification-driver-preflight'
+            $driverPath = New-CenterDriver
+            Assert-InitialForeground
+        }
         $env:COACH_TEST_DATA_DIR = $data
         $env:COACH_E2E_NOTIFICATION_ID = $id
         $env:WINAPP_CLI_TELEMETRY_OPTOUT = '1'
@@ -475,29 +363,18 @@ function Invoke-NotificationProbe {
         if (!$BannerOnly) {
             $stage = 'notification-center-open-failed'
             Assert-InitialForeground
-            $anchor = [System.Windows.Forms.Form]::new()
-            $stage = 'notification-anchor-foreground-unconfirmed'
-            Show-ProbeAnchor $anchor
-            $stage = 'notification-center-input-failed'
-            $centerInputSent = $true
-            $centerInput = Open-ProbeCenter ($anchor.Handle.ToInt64())
+            $centerDriver = Start-CenterDriver $driverPath
             $stage = 'notification-center-inspection-failed'
-            $candidateCenter = Wait-CenterWindow
-            if ($candidateCenter) {
-                $grid = 'NotificationCenterGrid'
-                $gridReady = Wait-CenterGrid $candidateCenter $grid
-                # Identify the center for cleanup even when the display wait failed.
-                $roots = @(Read-CenterGrid $candidateCenter $grid)
-                $centerWindow = $candidateCenter
-                $centerConfirmed = Confirm-CenterWindow $candidateCenter $roots
-                Read-ProbeCenter $candidateCenter $roots $gridReady
-            }
+            Read-ProbeCenter $centerDriver
         }
     } catch {
         $result.errors += $stage
     } finally {
-        $centerClosed = Restore-ProbeCenter
-        Restore-ProbeFocus
+        try {
+            $centerClosed = Stop-CenterDriver $centerDriver
+            if (!$centerClosed) { $result.errors += 'center-close-unconfirmed' }
+        } catch { $result.errors += 'center-driver-cleanup-failed' }
+        Confirm-ProbeRestoration
         try { Stop-NotificationProbe }
         catch { $result.errors += 'probe-process-cleanup-failed' }
         $profileRemoved = Clear-ProbeProfile

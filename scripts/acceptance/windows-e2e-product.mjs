@@ -379,7 +379,7 @@ function confirmed(proof, ...fields) {
 function guardPassed(route, guard) {
   if (guard?.route !== route || !confirmed(guard, "stopped", "neutral"))
     return false;
-  return route === "guard-release"
+  return route === "guard-release" || route === "guard-key"
     ? releasedPress(guard)
     : rejectedClick(route, guard);
 }

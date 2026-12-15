@@ -1,7 +1,6 @@
 param(
     [long]$Window,
-    [ValidatePattern('^[a-f0-9]{32}$')][string]$Nonce,
-    [ValidateSet('verify','expand')][string]$Action
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$Nonce
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -45,7 +44,6 @@ try {
     $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $grids = $root.FindAll($subtree, (Match-Property $id 'NotificationCenterGrid'))
     if ($grids.Count -ne 1 -or $grids[0].Current.IsOffscreen) { exit 2 }
-    if ($Action -eq 'verify') { exit 0 }
     $testTitle = Get-TestGroupTitle
     $matches = @($grids[0].FindAll($subtree, (Get-TestGroupClass)) | Where-Object {
         !$_.Current.IsOffscreen -and $_.FindAll($children, $testTitle).Count -eq 1

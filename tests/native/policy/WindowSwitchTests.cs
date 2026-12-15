@@ -27,6 +27,7 @@ internal static class WindowSwitchTests
             CheckPollHandoff();
             CheckAsyncNeutral();
             CheckMissingForeground();
+            CheckGapRelease();
             CheckShellIdentities();
             CheckTransientRelease();
             CheckUnrelatedInputs();
@@ -729,6 +730,22 @@ internal static class WindowSwitchTests
             injected.Neutral(new(0, 22, true));
             injected.Key(new(0, 24, 9, true, true, null));
             Check("neutral cannot admit injected Tab", !injected.Pending);
+        }
+
+        private void CheckGapRelease()
+        {
+            foreach (var atRelease in new SwitchWindow?[] { a, null, c })
+            {
+                var p = Key();
+                p.Poll(new(0, 22, null, null, a));
+                p.Key(new(0, 23, 0xa4, false, false, atRelease));
+                p.Foreground(new(0, 25, 98, 98, null, 0, 0, KnownStaging: true), 25);
+                Foreground(p, b, 30);
+                Check(
+                    "Alt release invalidates a pending Shell gap",
+                    p.Poll(new(0, 340, b, null)) == null
+                );
+            }
         }
 
         private void CheckMissingForeground()

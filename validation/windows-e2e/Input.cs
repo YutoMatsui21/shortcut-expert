@@ -59,6 +59,15 @@ internal static partial class E2EWin32
         public nuint Extra;
         internal readonly bool UnmarkedInjection => Extra == 0 && (Flags & 0x12) == 0x10;
         internal readonly bool Released => (Flags & 0x80) != 0;
+        internal readonly int SideKey =>
+            Key switch
+            {
+                0x10 => Scan == 0x36 ? 0xA1 : 0xA0,
+                0x11 => (Flags & 1) != 0 ? 0xA3 : 0xA2,
+                0x12 => (Flags & 1) != 0 ? 0xA5 : 0xA4,
+                _ => (int)Key,
+            };
+
         internal readonly int OrderedCode
         {
             get
@@ -284,6 +293,9 @@ internal static partial class E2EWin32
 
         [FieldOffset(12)]
         internal uint Flags;
+
+        [FieldOffset(24)]
+        internal nuint Extra;
     }
 
     [DllImport("user32.dll", EntryPoint = "SendInput")]
@@ -300,6 +312,18 @@ internal static partial class E2EWin32
             })
             .ToArray();
         return (int)SendKeys((uint)inputs.Length, inputs, Marshal.SizeOf<KeyboardInput>());
+    }
+
+    internal static bool SendRecoveryRelease(int key, nuint tag)
+    {
+        var release = new KeyboardInput
+        {
+            Type = 1,
+            Key = (ushort)key,
+            Flags = KeyFlags(-key),
+            Extra = tag,
+        };
+        return SendKeys(1, [release], Marshal.SizeOf<KeyboardInput>()) == 1;
     }
 
     private static uint KeyFlags(int key) =>

@@ -490,11 +490,25 @@ internal sealed class Automation(
             fixture.ConfirmCloseWith(winapp);
         target = fixture;
         window = ShowFixture(fixture);
-        if (requested == FixtureAction.SwitchReturn)
-            fixture.MarkForSwitcher();
+        MarkSwitchTarget(requested, fixture);
         action = requested;
         acted = false;
         assist = null;
+    }
+
+    private SwitchPreview? switchPreview;
+
+    private void MarkSwitchTarget(FixtureAction requested, Target source)
+    {
+        var recipient = requested switch
+        {
+            FixtureAction.Switch => alternate,
+            FixtureAction.SwitchTwice => third,
+            FixtureAction.SwitchReturn => source,
+            _ => null,
+        };
+        recipient?.MarkForSwitcher();
+        switchPreview = recipient?.Preview;
     }
 
     private void WriteTargetIdentity(nint bar) =>
@@ -522,7 +536,6 @@ internal sealed class Automation(
     {
         focusStep = third == null ? 1 : 0;
         focusedSince = 0;
-        third?.MarkForSwitcher();
     }
 
     private Target? CreateRecipient(FixtureAction requested)
@@ -614,10 +627,7 @@ internal sealed class Automation(
     {
         if (action.IsTaskbar())
             gesture.TaskbarPoint = taskbarPoint;
-        if (action == FixtureAction.SwitchTwice)
-            gesture.SwitchSelection = third!.Preview;
-        if (action == FixtureAction.SwitchReturn)
-            gesture.SwitchSelection = target!.Preview;
+        gesture.SwitchSelection = switchPreview;
     }
 
     private void StartCommand(Observations observations, nint recipient, FixtureGesture gesture)
@@ -642,7 +652,7 @@ internal sealed class Automation(
         };
 
     private string? TaskbarButtonProblem(Point point) =>
-        ShellUi.HookProblem() ?? taskbarPoint.Prepare(FindWindowW("Shell_TrayWnd", null), point);
+        taskbarPoint.Prepare(FindWindowW("Shell_TrayWnd", null), point);
 
     private string? SwitchProblem() =>
         action switch

@@ -12,6 +12,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     private string? changedAt,
         changedBy;
 
+    internal void StartWaitingGuard()
+    {
+        idle = new();
+        ObserveWaiting();
+    }
+
     private void ObserveWaiting()
     {
         if (idle == null)
@@ -33,7 +39,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         catalogRemoved;
 
     private static bool Supported(string name) =>
-        name is "start" or "search" or "taskbar-cold"
+        name is "start" or "search" or "taskbar-cold" or NotificationCenter.Route
         || WindowsTool.Supports(name)
         || GuardTrial.Supports(name);
 
@@ -41,12 +47,19 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     {
         if (!Supported(route))
             return 2;
+        var baseline = LastInputTick();
         var commands = new DriverCommands();
         if (!commands.Authorized())
             return 2;
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         var desktop = ForegroundSnapshot.Capture();
         var probe = new ShellTrial(cli, commands, route);
+        if (route == NotificationCenter.Route)
+        {
+            if (LastInputTick() != baseline)
+                return 2;
+            probe.center = new(probe, baseline);
+        }
         using var form = probe.Anchor;
         int result = 2;
         using var context = new ApplicationContext();
@@ -62,8 +75,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         return result;
     }
 
+    private NotificationCenter? center;
+
     private Task<string?> Exercise()
     {
+        if (center != null)
+            return ExerciseWithCleanup(center.Open, center.Restore);
         if (GuardTrial.Supports(route))
             return ExerciseGuard();
         return WindowsTool.Supports(route) ? ExerciseTool() : ExerciseFixture();
@@ -155,6 +172,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         var failure = await ExerciseWithCleanup(
             async () =>
             {
+                StartWaitingGuard();
                 await Focus();
                 await tool.Run();
             },
@@ -193,10 +211,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     {
         await Focus();
         if (route != "taskbar-cold")
-        {
-            idle = new();
-            ObserveWaiting();
-        }
+            StartWaitingGuard();
         Stage = "shell-install";
         shortcut.Install(route != "search");
         Stage = "shell-catalog";
@@ -249,7 +264,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     {
         Stage = "shell-waiting";
         Program.Write("pinned", new { token = App.Token });
-        long deadline = Environment.TickCount64 + 125_000;
+        await WaitForRestore(125_000);
+    }
+
+    internal async Task WaitForRestore(int timeout)
+    {
+        long deadline = Environment.TickCount64 + timeout;
         while (!commands.Disconnected && Environment.TickCount64 < deadline)
         {
             if (commands.TryRead(out string? command))

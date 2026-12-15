@@ -9,6 +9,7 @@ internal static class E2EInput
     private const string ScopePrefix = @"Local\ShortcutExpertE2E-";
     private static EventWaitHandle? scope;
     private static uint fixtureProcess;
+    private static string scopeName = "";
     private static readonly HashSet<uint> pressed = [];
 
     internal static int? ValidateMode(string mode) =>
@@ -37,6 +38,7 @@ internal static class E2EInput
             Environment.GetEnvironmentVariable("COACH_E2E_FIXTURE_PID"),
             out fixtureProcess
         );
+        scopeName = name;
         return fixtureProcess != 0 && EventWaitHandle.TryOpenExisting(name, out scope);
     }
 
@@ -130,31 +132,51 @@ internal static class E2EInput
         nint window = GetForegroundWindow();
         GetWindowThreadProcessId(window, out uint foreground);
         bool expected =
-            foreground == fixtureProcess || IsSwitcherContinuation(input.Token, window, foreground);
+            foreground == fixtureProcess || IsShellContinuation(input, window, foreground);
         return expected && (input.Token == 0 || pressed.Add(input.Token));
     }
 
-    private static bool IsSwitcherContinuation(uint token, nint window, uint process)
+    private readonly record struct ShellHost(nint Window, string Class);
+
+    private static bool IsShellContinuation(Input input, nint window, uint process)
+    {
+        if (process == 0)
+            return false;
+        GetWindowThreadProcessId(GetShellWindow(), out uint shell);
+        if (shell != process)
+            return false;
+        var name = new StringBuilder(80);
+        GetClassNameW(window, name, name.Capacity);
+        var host = new ShellHost(window, name.ToString());
+        return IsSwitcherContinuation(input, host) || IsOverlayContinuation(input, host);
+    }
+
+    private static bool IsOverlayContinuation(Input input, ShellHost host)
+    {
+        if (host.Class != "XamlExplorerHostIslandWindow" || pressed.Count != 0)
+            return false;
+        return input.Token >= 256
+            && OverlayPermit.Consume(scopeName, host.Window, input.Token - 256);
+    }
+
+    private static bool IsSwitcherContinuation(Input input, ShellHost host)
     {
         const uint LeftAlt = 256 + 0xA4;
         const uint Tab = 256 + 9;
         const uint Escape = 256 + 0x1B;
-        const uint LeftShift = 256 + 0xA0;
-        if (token is not (Tab or Escape or LeftShift) || !pressed.Contains(LeftAlt))
+        if (input.Token is not (Tab or Escape) || !pressed.Contains(LeftAlt))
             return false;
-        GetWindowThreadProcessId(GetShellWindow(), out uint shell);
-        if (process == 0 || shell != process)
-            return false;
-        var name = new StringBuilder(80);
-        GetClassNameW(window, name, name.Capacity);
-        return name.ToString()
+        return host.Class
             is "MultitaskingViewFrame"
                 or "XamlExplorerHostIslandWindow"
                 or "ForegroundStaging";
     }
 
     private static int SelfTest() =>
-        TestAdmission(LLMHF_INJECTED) && TestAdmission(LLKHF_INJECTED) && TestModifierIdentities()
+        TestAdmission(LLMHF_INJECTED)
+        && TestAdmission(LLKHF_INJECTED)
+        && TestModifierIdentities()
+        && OverlayPermit.SelfTest()
             ? 0
             : 1;
 

@@ -70,6 +70,7 @@ internal sealed class Observations : IDisposable
 
     internal bool Active => events.All(hook => hook != 0);
     internal string? Interruption => input?.Interruption;
+    internal bool OwnsAlt => input?.OwnsAlt == true;
     internal bool HoldingLeft => input?.HoldingLeft == true;
     internal bool InputComplete => input?.Complete == true;
 
@@ -84,7 +85,7 @@ internal sealed class Observations : IDisposable
     internal void ConfirmSwitchSelection(SwitchSelection selected, long deadline)
     {
         if (input is not null)
-            input.SelectedFixture = (selected, deadline);
+            input.ConfirmSwitchSelection(selected, deadline);
     }
 
     internal void RecoverSwitcher(nint switcher)
@@ -147,6 +148,7 @@ internal sealed class Observations : IDisposable
             dragEndpointReached = input?.DragEndpointReached == true,
             crossedMonitor,
             switcher = input?.Switcher,
+            tabCount = input?.TabCount ?? 0,
             locations,
             recipientLocations,
             minimizes,

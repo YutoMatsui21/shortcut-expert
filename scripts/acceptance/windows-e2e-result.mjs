@@ -47,7 +47,12 @@ const primaryCases = {
   "snap-layout": { caseId: "N08", hooks: [0, 6] },
   "select-layout": { caseId: "N-layout", hooks: [0, 8], event: "locations" },
   "close-dialog": { caseId: "N11-dialog", hooks: [0, 4] },
-  "switch-return": { caseId: "N01-return", hooks: [0, 8], switcher: true },
+  "switch-return": {
+    caseId: "N01-return",
+    hooks: [0, 6],
+    switcher: true,
+    cycle: true,
+  },
   "background-min-max": {
     caseId: "I152-WinForms-maximized-minimize",
     operations: ["W01", "W04"],
@@ -113,6 +118,7 @@ const primaryCases = {
   double: { caseId: "N01-same", operation: null, hooks: [4, 0] },
   switch: {
     caseId: "P01k",
+    switcher: true,
     operation: "W01",
     origin: "key",
     hooks: [0, 4],
@@ -373,16 +379,33 @@ function transitionMatches(sample, events) {
 }
 
 function eventMatches(sample, events) {
-  if (sample.switcher && !events.switcher) return false;
-  if (sample.switcher && events.switcher === "ForegroundStaging") return false;
+  if (
+    sample.switcher &&
+    !["XamlExplorerHostIslandWindow", "MultitaskingViewFrame"].includes(
+      events.switcher,
+    )
+  )
+    return false;
   return !sample.event || events[sample.event] > 0;
 }
 
+function hookCountsMatch(sample, events) {
+  const [mouse, keys] = sample.hooks;
+  if (events.mouseCount !== mouse) return false;
+  if (!sample.cycle) return keys === events.keyCount;
+  return (
+    boundedCycle(events.tabCount) && events.keyCount === 2 + 2 * events.tabCount
+  );
+}
+
+function boundedCycle(tabs) {
+  return Number.isInteger(tabs) && tabs >= 2 && tabs <= 16;
+}
+
 function operatingSystemMatches(sample, { os, events }) {
-  const hooks = [events.mouseCount, events.keyCount];
   return [
     os.matched === true,
-    sample.hooks.every((count, i) => count === hooks[i]),
+    hookCountsMatch(sample, events),
     tabStateMatches(sample, os),
     dragMatches(sample, events),
     transitionMatches(sample, events),
@@ -431,9 +454,58 @@ export function compareTrial(action, measurement, trial, normalBuild) {
   if (!trial.valid || trial.caseId !== sample.caseId)
     return "invalid-product-trial";
   const expected = operations(sample);
-  if (normalBuild || expected.length === 0)
-    return excluded(trial) ? null : "unexpected-detection";
-  return recordedResult(sample, measurement.events, trial, expected);
+  if (normalBuild || expected.length === 0) {
+    if (!excluded(trial)) return "unexpected-detection";
+    return inputEvidenceProblem(sample, measurement.events, trial, normalBuild);
+  }
+  return (
+    inputEvidenceProblem(sample, measurement.events, trial, false) ??
+    recordedResult(sample, measurement.events, trial, expected)
+  );
+}
+
+function inputEvidenceProblem(sample, events, trial, normalBuild) {
+  if (!helperInputMatches(events, trial, normalBuild))
+    return "helper-input-mismatch";
+  if (normalBuild || !sample.switcher) return null;
+  return switchVerified(sample, events, trial.nativeDiagnostics)
+    ? null
+    : "switch-proof-mismatch";
+}
+
+function helperInputMatches(events, trial, normalBuild) {
+  if (events.keyCount === 0) return true;
+  const processed = trial.nativeDiagnostics?.E2EKeyProcessed;
+  return processed === (normalBuild ? 0 : events.keyCount);
+}
+
+function switchVerified(sample, events, diagnostics) {
+  if (
+    diagnostics?.W01Started !== 1 ||
+    diagnostics.W01TabDown !== events.tabCount
+  )
+    return false;
+  if (sample.caseId === "N01-escape")
+    return events.tabCount === 1 && escapeVerified(diagnostics);
+  if (diagnostics.W01Released !== 1) return false;
+  return sample.cycle
+    ? returnedToSource(diagnostics)
+    : switched(sample, events, diagnostics);
+}
+
+function escapeVerified(diagnostics) {
+  return diagnostics.W01Released === 0 && diagnostics.W01Cancelled === 1;
+}
+
+function returnedToSource(diagnostics) {
+  return diagnostics.W01FinalSame === 1 && diagnostics.W01Completed === 0;
+}
+
+function switched(sample, events, diagnostics) {
+  return (
+    diagnostics.W01Completed === 1 &&
+    events.tabCount === sample.hooks[1] / 2 - 1
+  );
 }
 
 function recordedResult(sample, events, trial, expected) {

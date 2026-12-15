@@ -52,6 +52,7 @@ internal sealed class OverlayKeys(FixtureAction action, string cli)
             if (await ReadGesture(current).ConfigureAwait(false) is { } gesture)
             {
                 host = current;
+                gesture.Overlay = true;
                 return new(host, gesture);
             }
         } while (Environment.TickCount64 < limit);

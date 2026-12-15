@@ -86,19 +86,20 @@ function Find-VisibleBanners {
     foreach ($window in @(Get-BannerWindows | Sort-Object -Unique)) { Get-WindowToasts $window }
 }
 
-function Get-RowOperation($row, $expected) {
+function Get-RowOperation($row, $expected, [scriptblock]$hit) {
     if (!(Test-NoticeElement $row ListItem ListViewItem)) { return }
     $text = @(Get-VisibleText $row)
     $notice = Get-NoticeTitle $text $expected
     if (!$notice) { return }
     $bodies = @($text | Where-Object { $_.automationId -cne 'Title' -and $_.name -ceq $notice.Body })
-    if ($bodies.Count -eq 1) { $notice.Operation }
+    if ($bodies.Count -ne 1) { return }
+    if ((& $hit $notice.Title) -and (& $hit $bodies[0])) { $notice.Operation }
 }
 
 # A center row is scoped by the visible per-run sender header. Never match
 # a title in one notification with a body in a different row or group.
-function Get-CenterEvidence($group, [string]$nonce, $expected) {
+function Get-CenterEvidence($group, [string]$nonce, $expected, [scriptblock]$hit) {
     if (!(Test-NoticeElement $group Group ListViewHeaderItem)) { return }
     if (!(Test-NoticeSender @(Get-VisibleText $group) 'Title' $nonce)) { return }
-    foreach ($row in $group.children) { Get-RowOperation $row $expected }
+    foreach ($row in $group.children) { Get-RowOperation $row $expected $hit }
 }

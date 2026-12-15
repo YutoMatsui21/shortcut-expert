@@ -215,6 +215,7 @@ export const windowDiagnosticKeys = [
   "ReleaseAfterWithin32",
   "ReleaseAfterFar",
   "ReleaseAfterUnavailable",
+  "E2EKeyProcessed",
 ] as const;
 export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],

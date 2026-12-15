@@ -200,7 +200,8 @@ internal sealed class WindowSwitchPolicy
     }
 
     private bool CanReleaseAlt(SwitchKeyEvent input) =>
-        !input.Down && !held.Any(Alt) && tab && !released;
+        // Once Alt is up a later Shell event cannot corroborate a missing foreground.
+        !input.Down && !held.Any(Alt) && tab && !released && lostAt is null;
 
     private void ReleaseAlt(SwitchKeyEvent input)
     {

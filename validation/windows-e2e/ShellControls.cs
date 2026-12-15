@@ -63,6 +63,12 @@ internal sealed class ShellNode
 
 // WinApp inspection output can contain unrelated desktop data. Keep it in memory.
 // No tree, selector, exception message or command line goes into reports.
+internal enum ShellRoot
+{
+    SnapAssistRoot,
+    NotificationCenterGrid,
+}
+
 internal sealed class ShellControls(string cli)
 {
     private sealed record Snapshot(long Hwnd, ShellNode[] Elements);
@@ -74,13 +80,16 @@ internal sealed class ShellControls(string cli)
         MaxDepth = 80,
     };
 
-    internal async Task<bool> IsSnapAssist(nint window)
+    internal Task<bool> IsSnapAssist(nint window) => VisibleRoot(window, ShellRoot.SnapAssistRoot);
+
+    internal async Task<bool> VisibleRoot(nint window, ShellRoot root)
     {
+        string id = root.ToString();
         try
         {
             string buffer = await Run(
                     "inspect",
-                    "SnapAssistRoot",
+                    id,
                     "-w",
                     window.ToString(),
                     "--depth",
@@ -88,7 +97,8 @@ internal sealed class ShellControls(string cli)
                     "--json"
                 )
                 .ConfigureAwait(false);
-            return Elements(window, buffer) is [{ AutomationId: "SnapAssistRoot", Visible: true }];
+            return Elements(window, buffer) is [{ AutomationId: var found, Visible: true }]
+                && found == id;
         }
         catch (Exception)
         {

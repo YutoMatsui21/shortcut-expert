@@ -82,7 +82,7 @@ internal sealed class FixtureGesture(
 )
 {
     internal string Arguments { get; } = arguments;
-    internal int[] Events { get; } = events;
+    internal int[] Events { get; private set; } = events;
     internal Point? Start { get; } = start;
     internal bool Drag { get; } = drag;
     internal int[]? KeyBatches { get; init; }
@@ -90,6 +90,9 @@ internal sealed class FixtureGesture(
     internal ChromeFixture? Browser { get; init; }
     internal CaptionButton? Button { get; init; }
     internal bool Switcher { get; init; }
+    internal bool CycleToSource { get; init; }
+    internal bool RequiresSelection => Switcher && !Events.Contains(0x1b);
+    internal bool Overlay { get; set; }
     internal TaskbarPointReader? TaskbarPoint { get; set; }
     internal SwitchPreview? SwitchSelection { get; set; }
     internal Point? Destination { get; init; }
@@ -102,7 +105,6 @@ internal sealed class FixtureGesture(
         [FixtureAction.CloseDialog] = ("alt+f4", [0x12, 0x73]),
         [FixtureAction.Close] = ("alt+f4", [0x12, 0x73]),
         [FixtureAction.MaximizeKey] = ("win+up", [0x5b, 0x26]),
-        [FixtureAction.Switch] = ("alt+tab", [0x12, 9]),
         [FixtureAction.Restore] = ("win+down", [0x5b, 0x28]),
         [FixtureAction.SnapLeft] = ("win+left", [0x5b, 0x25]),
         [FixtureAction.SnapRight] = ("win+right", [0x5b, 0x27]),
@@ -143,15 +145,19 @@ internal sealed class FixtureGesture(
     private static FixtureGesture? SwitchKeys(FixtureAction action) =>
         action switch
         {
-            FixtureAction.SwitchTwice => new("", [0x12, 9, -9, 9, -9, -0x12])
+            FixtureAction.Switch => new("", [0x12, 9, -9, -0x12])
+            {
+                KeyBatches = [3, 1],
+                Switcher = true,
+            },
+            FixtureAction.SwitchTwice or FixtureAction.SwitchReturn => new(
+                "",
+                [0x12, 9, -9, 9, -9, -0x12]
+            )
             {
                 KeyBatches = [3, 2, 1],
                 Switcher = true,
-            },
-            FixtureAction.SwitchReturn => new("", [0x12, 9, -9, 0x10, 9, -9, -0x10, -0x12])
-            {
-                KeyBatches = [3, 4, 1],
-                Switcher = true,
+                CycleToSource = action == FixtureAction.SwitchReturn,
             },
             FixtureAction.SwitchEscape => new("", [0x12, 9, -9, 0x1B, -0x1B, -0x12])
             {
@@ -160,6 +166,15 @@ internal sealed class FixtureGesture(
             },
             _ => null,
         };
+
+    internal bool AppendTab()
+    {
+        const int maxTabs = 16;
+        if (!CycleToSource || Events.Length >= 2 + 2 * maxTabs)
+            return false;
+        Events = [.. Events[..^1], 9, -9, -0x12];
+        return true;
+    }
 
     private static FixtureGesture Quarter(int horizontal, int vertical) =>
         new("", [0x5B, horizontal, -horizontal, vertical, -vertical, -0x5B])
