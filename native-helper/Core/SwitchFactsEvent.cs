@@ -49,5 +49,6 @@ internal sealed record SwitchPollEvent(
     int Generation,
     long At,
     SwitchWindow? Current,
-    MonitorBounds? Monitor
+    MonitorBounds? Monitor,
+    SwitchWindow? LostSource = null
 ) : SwitchFactsEvent(Generation, Current?.Handle ?? 0, At);

@@ -11,8 +11,22 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args is ["--input-self-test"])
-            return FixtureInput.TestCancellation() && TestInputReadiness() ? 0 : 1;
-        if (InteractiveIssue() is { } issue)
+            return
+                FixtureInput.TestCancellation()
+                && TestInputReadiness()
+                && SwitchPreview.TestSelection()
+                && Target.TestMonitorRules()
+                && ShellSelectionTests.Verify()
+                ? 0
+                : 1;
+        var issue = InteractiveIssue();
+        if (
+            args is ["--standby-consented", var cli]
+            && Path.IsPathFullyQualified(cli)
+            && (issue == null || issue == "foreground-window-unavailable" && Standby.EmptyQueue())
+        )
+            return Standby.Run(cli);
+        if (issue != null)
         {
             Write(issue);
             return 2;
@@ -22,6 +36,10 @@ internal static class Program
 
     private static int RunInteractive(string[] args)
     {
+        if (args.Length == 0)
+            return ShellFixture.RunLaunched();
+        if (args is ["--shell-consented", var route, var cli] && Path.IsPathFullyQualified(cli))
+            return ShellTrial.Run(route, cli);
         if (args is ["--check"] or ["--check-input-consented"])
             return CheckReadiness(args[0] == "--check-input-consented");
         if (
@@ -29,9 +47,21 @@ internal static class Program
             && int.TryParse(parent, out int parentId)
         )
             return TaskbarPointReader.RunWorker(parentId);
-        return args is ["--run-consented", var executable, var winapp]
-            ? RunConsented(executable, winapp)
-            : 2;
+        if (args is ["--run-consented", var executable, var winapp])
+            return RunConsented(executable, winapp, null);
+        if (
+            args is ["--run-consented", var browserApp, var browserCli, "--chrome", var action]
+            && ChromeFixture.Supports(action)
+        )
+            return RunConsented(browserApp, browserCli, null, action);
+        if (
+            args is ["--run-consented", var package, var cliPath, "--taskbar-cold", var token]
+            && Guid.TryParseExact(token, "N", out var id)
+            && new ShellFixture(id) is { } cold
+            && cold.IsWaiting()
+        )
+            return RunConsented(package, cliPath, cold);
+        return 2;
     }
 
     private static int CheckReadiness(bool checkInput)
@@ -41,7 +71,12 @@ internal static class Program
         return issue is null ? 0 : 2;
     }
 
-    private static int RunConsented(string executable, string winapp)
+    private static int RunConsented(
+        string executable,
+        string winapp,
+        ShellFixture? cold,
+        string? chrome = null
+    )
     {
         if (!Path.IsPathFullyQualified(executable))
             return 2;
@@ -72,7 +107,10 @@ internal static class Program
             return 2;
         }
         using var process = new DesktopProcess();
-        return new Automation(process, commands, scope, winapp, appId).Run(executable);
+        using var browser = chrome == null ? null : new ChromeFixture(chrome, winapp);
+        return new Automation(process, commands, scope, winapp, appId, cold, browser).Run(
+            executable
+        );
     }
 
     private static string? InteractiveIssue()

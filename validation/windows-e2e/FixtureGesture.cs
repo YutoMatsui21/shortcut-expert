@@ -4,6 +4,7 @@ internal enum CaptionButton
 {
     Minimize = 2,
     Maximize = 3,
+    Close = 5,
 }
 
 internal enum FixtureAction
@@ -23,14 +24,54 @@ internal enum FixtureAction
     QuarterKey,
     SwitchTwice,
     SwitchEscape,
+    SwitchReturn,
+    CloseDialog,
+    BackgroundMinMax,
     BackgroundClick,
     BackgroundMax,
     BackgroundMin,
     TaskbarClick,
+    MoveDragUnknown,
+    CompoundMaxLeft,
+    CompoundMaxRight,
+    CompoundMaxUnknownLeft,
+    CompoundMaxUnknownRight,
+    CompoundQuarterLeft,
+    CompoundQuarterRight,
+    CompoundQuarterUnknown,
     CompoundMax,
     CompoundQuarter,
     DragReturn,
     DragCancel,
+    MaximizeKey,
+    MaximizeDouble,
+    MaximizeDrag,
+    RestoreButton,
+    RestoreDouble,
+    Minimize,
+    MinimizeMax,
+    MinimizeRepeat,
+    CloseButton,
+    SnapDragLeft,
+    SnapDragRight,
+    QuarterLeftBottom,
+    QuarterRight,
+    QuarterRightBottom,
+    QuarterKeyLeftBottom,
+    QuarterKeyRight,
+    QuarterKeyRightBottom,
+    MoveUnalignedLeft,
+    MoveDrag,
+    MoveLeft,
+    MoveDragLeft,
+    MoveDragRight,
+    SameClick,
+    TaskbarModifier,
+    TaskbarEmpty,
+    SnapCancel,
+    TaskView,
+    SnapLayout,
+    SelectLayout,
 }
 
 internal sealed class FixtureGesture(
@@ -46,42 +87,64 @@ internal sealed class FixtureGesture(
     internal bool Drag { get; } = drag;
     internal int[]? KeyBatches { get; init; }
     internal nint PointerWindow { get; init; }
+    internal ChromeFixture? Browser { get; init; }
     internal CaptionButton? Button { get; init; }
     internal bool Switcher { get; init; }
     internal TaskbarPointReader? TaskbarPoint { get; set; }
-    internal string? SwitchSelection { get; set; }
+    internal SwitchPreview? SwitchSelection { get; set; }
     internal Point? Destination { get; init; }
     internal FixtureAction? MultiStageDrag { get; init; }
     private static readonly Dictionary<FixtureAction, (string Chord, int[] Keys)> shortcuts = new()
     {
+        [FixtureAction.TaskView] = ("win+tab", [0x5B, 9]),
+        [FixtureAction.SnapLayout] = ("win+z", [0x5B, 0x5A]),
+        [FixtureAction.SelectLayout] = ("win+z", [0x5B, 0x5A]),
+        [FixtureAction.CloseDialog] = ("alt+f4", [0x12, 0x73]),
         [FixtureAction.Close] = ("alt+f4", [0x12, 0x73]),
+        [FixtureAction.MaximizeKey] = ("win+up", [0x5b, 0x26]),
         [FixtureAction.Switch] = ("alt+tab", [0x12, 9]),
         [FixtureAction.Restore] = ("win+down", [0x5b, 0x28]),
         [FixtureAction.SnapLeft] = ("win+left", [0x5b, 0x25]),
         [FixtureAction.SnapRight] = ("win+right", [0x5b, 0x27]),
         [FixtureAction.MoveRight] = ("win+shift+right", [0x5b, 0x10, 0x27]),
         [FixtureAction.MoveUnaligned] = ("win+shift+right", [0x5b, 0x10, 0x27]),
+        [FixtureAction.MoveLeft] = ("win+shift+left", [0x5b, 0x10, 0x25]),
+        [FixtureAction.MoveUnalignedLeft] = ("win+shift+left", [0x5b, 0x10, 0x25]),
     };
 
     internal static FixtureGesture? Keyboard(FixtureAction action, int slot)
     {
         if (HeldKeys(action) is { } held)
             return held;
-        if (action == FixtureAction.Taskbar)
+        if (action is FixtureAction.Taskbar or FixtureAction.TaskbarEmpty)
             return Shortcut($"win+{slot % 10}", [0x5b, 0x30 + slot % 10]);
+        if (action == FixtureAction.TaskbarModifier)
+            return Shortcut($"ctrl+win+{slot % 10}", [0x11, 0x5b, 0x30 + slot % 10]);
         return shortcuts.TryGetValue(action, out var keys) ? Shortcut(keys.Chord, keys.Keys) : null;
     }
 
     private static FixtureGesture? HeldKeys(FixtureAction action) =>
         action switch
         {
-            FixtureAction.QuarterKey => new("", [0x5B, 0x25, -0x25, 0x26, -0x26, -0x5B])
+            FixtureAction.QuarterKey => Quarter(0x25, 0x26),
+            FixtureAction.QuarterKeyLeftBottom => Quarter(0x25, 0x28),
+            FixtureAction.QuarterKeyRight => Quarter(0x27, 0x26),
+            FixtureAction.QuarterKeyRightBottom => Quarter(0x27, 0x28),
+            FixtureAction.MinimizeRepeat => new(
+                "",
+                [0x5B, 0x28, -0x28, -0x5B, 0x5B, 0x28, -0x28, -0x5B]
+            )
             {
-                KeyBatches = [3, 2, 1],
+                KeyBatches = [4, 2, 2],
             },
             FixtureAction.SwitchTwice => new("", [0x12, 9, -9, 9, -9, -0x12])
             {
                 KeyBatches = [3, 2, 1],
+                Switcher = true,
+            },
+            FixtureAction.SwitchReturn => new("", [0x12, 9, -9, 0x10, 9, -9, -0x10, -0x12])
+            {
+                KeyBatches = [3, 4, 1],
                 Switcher = true,
             },
             FixtureAction.SwitchEscape => new("", [0x12, 9, -9, 0x1B, -0x1B, -0x12])
@@ -90,6 +153,12 @@ internal sealed class FixtureGesture(
                 Switcher = true,
             },
             _ => null,
+        };
+
+    private static FixtureGesture Quarter(int horizontal, int vertical) =>
+        new("", [0x5B, horizontal, -horizontal, vertical, -vertical, -0x5B])
+        {
+            KeyBatches = [3, 2, 1],
         };
 
     internal static FixtureGesture ClickOther(
@@ -103,7 +172,7 @@ internal sealed class FixtureGesture(
             Button = button,
         };
 
-    private static FixtureGesture Shortcut(string chord, int[] keys) =>
+    internal static FixtureGesture Shortcut(string chord, int[] keys) =>
         new(
             $"send-keys {chord} --via send-input --allow-system-keys",
             [.. keys, .. keys.Reverse().Select(key => -key)]
@@ -114,12 +183,15 @@ internal sealed class FixtureGesture(
         var (suffix, events) = action switch
         {
             FixtureAction.Right => (" --right", new[] { 0x204, 0x205 }),
-            FixtureAction.Double => (" --double", new[] { 0x201, 0x202, 0x201, 0x202 }),
+            FixtureAction.Double or FixtureAction.MaximizeDouble or FixtureAction.RestoreDouble => (
+                " --double",
+                new[] { 0x201, 0x202, 0x201, 0x202 }
+            ),
             _ => ("", new[] { 0x201, 0x202 }),
         };
         return new($"click --at {point.X},{point.Y}{suffix}", events, point)
         {
-            Button = action == FixtureAction.Maximize ? CaptionButton.Maximize : null,
+            Button = action.Caption(),
         };
     }
 
@@ -137,7 +209,9 @@ internal sealed class FixtureGesture(
     internal static FixtureGesture DragSequence(FixtureAction action, Point start, Point end) =>
         new(
             "",
-            action == FixtureAction.DragCancel ? [0x201, 0x1b, -0x1b, 0x202] : [0x201, 0x202],
+            action is FixtureAction.DragCancel or FixtureAction.SnapCancel
+                ? [0x201, 0x1b, -0x1b, 0x202]
+                : [0x201, 0x202],
             start,
             true
         )

@@ -3,13 +3,53 @@ using ShortcutExpert.Detection;
 using static E2EWin32;
 using Point = E2EWin32.Point;
 
-internal sealed class TaskbarPointReader(string appId) : IDisposable
+internal enum ShellPoint
+{
+    Taskbar,
+    Start,
+    OtherCategory,
+}
+
+internal sealed class TaskbarPointReader(string appId, ShellPoint target = ShellPoint.Taskbar)
+    : IDisposable
 {
     internal const string WorkerMode = "--native-taskbar-point-worker";
     private const string AppPrefix = "local.shortcut-expert-e2e.";
     private readonly UiaWorker worker = new(WorkerMode, 96);
     private bool ready;
     private bool abandoned;
+
+    private nint numberBar;
+    private Task<(string? Problem, long ConfirmedAt)>? numberCheck;
+
+    internal string? PrepareNumber(int slot, bool empty)
+    {
+        numberBar = FindWindowW("Shell_TrayWnd", null);
+        if (numberBar == 0 || slot is < 1 or > 10 || empty && slot != 10)
+            return "taskbar-number-unconfirmed";
+        var command = $"number {numberBar.ToInt64()} {slot} {(empty ? 1 : 0)} {appId}";
+        if (Run(command, true) is { } problem)
+            return problem;
+        // Listing all buttons can take longer than a hook may wait. Begin the
+        // second read before launching the CLI and expire it on slow launches.
+        numberCheck = Task.Run(async () =>
+        {
+            var reply = await worker.Read<string>(command, startIfMissing: false);
+            var issue = reply == "matched" ? null : reply ?? "taskbar-number-unconfirmed";
+            return (issue, Environment.TickCount64);
+        });
+        return null;
+    }
+
+    internal string? CheckNumber()
+    {
+        if (numberCheck == null || !numberCheck.Wait(110))
+            return "taskbar-number-pending";
+        var (problem, at) = numberCheck.Result;
+        if (Environment.TickCount64 - at > 600 || FindWindowW("Shell_TrayWnd", null) != numberBar)
+            return "taskbar-number-expired";
+        return problem;
+    }
 
     internal string? Prepare(nint tray, Point point)
     {
@@ -26,7 +66,20 @@ internal sealed class TaskbarPointReader(string appId) : IDisposable
         if (abandoned)
             return "taskbar-point-worker-unconfirmed";
         string mode = preflight ? "prepare" : "press";
+        mode = target switch
+        {
+            ShellPoint.Start => "start-" + mode,
+            ShellPoint.OtherCategory => "category-" + mode,
+            _ => mode,
+        };
         string command = $"{mode} {tray.ToInt64()} {point.X} {point.Y} {appId}";
+        return Run(command, preflight);
+    }
+
+    private string? Run(string command, bool preflight)
+    {
+        if (abandoned)
+            return "taskbar-point-worker-unconfirmed";
         // No startup, pipe continuation or worker retirement runs on the hook thread.
         var query = Task.Run(() => worker.Read<string>(command, startIfMissing: preflight));
         if (!query.Wait(preflight ? 1500 : 110))
@@ -56,10 +109,42 @@ internal sealed class TaskbarPointReader(string appId) : IDisposable
     {
         if (command.Split(' ') is not [var mode, var handle, var x, var y, var appId])
             return "taskbar-point-invalid-request";
-        if (mode is not ("prepare" or "press") || !IsTestApp(appId))
+        if (
+            mode
+                is not (
+                    "prepare"
+                    or "press"
+                    or "number"
+                    or "start-prepare"
+                    or "start-press"
+                    or "category-prepare"
+                    or "category-press"
+                )
+            || !IsTestApp(appId)
+        )
             return "taskbar-point-invalid-request";
         if (ParsePlacement(handle, x, y) is not { } placement)
             return "taskbar-point-invalid-request";
+        bool category = mode.StartsWith("category-", StringComparison.Ordinal);
+        if (category || mode.StartsWith("start-", StringComparison.Ordinal))
+        {
+            var (host, where) = placement;
+            if (ShellSurface.Owner(host) != ShellSurface.Start || NativeHitRoot(where) != host)
+                return "start-surface-changed";
+            var fixture = new ShellFixture(Guid.ParseExact(appId[AppPrefix.Length..], "N"));
+            return native.StartProblem(
+                    where,
+                    category ? null : fixture.Label,
+                    mode.EndsWith("-prepare", StringComparison.Ordinal)
+                ) ?? (NativeHitRoot(where) == host ? "matched" : "start-surface-changed");
+        }
+        if (mode == "number")
+        {
+            var (bar, choice) = placement;
+            if (bar == 0 || bar != FindWindowW("Shell_TrayWnd", null))
+                return "taskbar-number-unconfirmed";
+            return native.NumberProblem(bar, choice.X, choice.Y == 1, appId) ?? "matched";
+        }
         return CheckButton(native, placement, appId, mode == "prepare");
     }
 

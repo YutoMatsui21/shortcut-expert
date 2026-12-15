@@ -21,6 +21,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private bool leftPressed,
         physicalButton;
     private bool mouse => gesture.Start is not null;
+    internal bool HoldingLeft => leftPressed && !physicalButton && Interruption == null;
     internal int MouseCount => buttons;
     internal int KeyCount => keys;
     internal bool DragEndpointReached { get; private set; }
@@ -30,6 +31,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal bool RecoveringAlt { get; set; }
     internal (SwitchSelection Selection, long Deadline)? SelectedFixture { get; set; }
     internal uint AcceptedPressAt { get; private set; }
+    private uint? downPressedAt;
+    internal uint? DownRepressedAt { get; private set; }
+    internal bool RepressedAfterRestore { get; private set; }
     internal bool Complete => observed == gesture.Events.Length;
     internal string? Interruption { get; private set; }
 
@@ -49,6 +53,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return ObserveMotion(input);
         if (!input.UnmarkedInjection)
             return ObserveOtherMouse(input);
+        if (!injecting)
+            Interruption ??= "idle-injected-button";
         return ObserveButton(message, input);
     }
 
@@ -114,6 +120,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && !Target.CaptionButtonMatches(PointerWindow, position, button)
         )
             return "fixture-caption-button-changed";
+        if (gesture.Browser?.Matches(position) == false)
+            return "browser-hit-changed";
         return gesture.TaskbarPoint?.Problem(PointerWindow, position);
     }
 
@@ -131,6 +139,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             Interruption ??= "unexpected-key-input";
             return false;
         }
+        if (!injecting)
+            Interruption ??= "idle-injected-key";
         int key = input.OrderedCode;
         if (DismissingSwitcher != 0 && Math.Abs(key) == 0x1b)
             return BlockDismissal(key);
@@ -140,10 +150,32 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return true;
         }
         int before = observed;
-        bool blocked = Observe(new(Next(input.OrderedCode), input.Released));
+        string? numberProblem =
+            key is (0x5b or >= 0x30 and <= 0x39) && Next(key) && CanPress()
+                ? gesture.TaskbarPoint?.CheckNumber()
+                : null;
+        bool blocked = Observe(
+            new(numberProblem == null && Next(key), input.Released),
+            numberProblem
+        );
         if (observed > before)
+        {
             keys++;
+            if (key == 0x28)
+                ObserveDown(input.Time);
+        }
         return blocked;
+    }
+
+    private void ObserveDown(uint tick)
+    {
+        if (downPressedAt is { } first && unchecked(tick - first) is > 0 and <= 1000)
+        {
+            DownRepressedAt = tick;
+            RepressedAfterRestore =
+                GetForegroundWindow() == target && !IsIconic(target) && !IsZoomed(target);
+        }
+        downPressedAt = tick;
     }
 
     private bool BlockDismissal(int key)

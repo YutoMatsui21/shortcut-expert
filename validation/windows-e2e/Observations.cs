@@ -18,32 +18,52 @@ internal sealed class Observations : IDisposable
         closes,
         switches;
     private FixtureInput? input;
+    private int completedKeys;
     private nint startingMonitor;
     private bool crossedMonitor;
     private uint minimizedAt;
-    private bool switchedBeforeMinimize;
+    private bool anchorForeground,
+        browserForeground;
+    private bool minimizedByDeadline;
+    private uint? sourceMinimize;
+    private uint? departure;
+    private bool switchedBeforeMinimize,
+        foregroundConfirmed;
 
-    internal Observations()
+    private readonly ShellFixture? cold;
+    private nint launched;
+
+    internal Observations(ShellFixture? cold = null, uint? observedProcess = null)
     {
+        this.cold = cold;
         onMouse = ObserveMouse;
         onKey = ObserveKey;
         onEvent = (_, kind, hwnd, obj, child, _, time) =>
         {
+            if (input == null && observedProcess.HasValue && kind == 3)
+            {
+                GetWindowThreadProcessId(hwnd, out var owner);
+                anchorForeground |= owner == Environment.ProcessId;
+                browserForeground |= owner == observedProcess;
+            }
             if (obj == 0 && child == 0)
                 ObserveWindow(kind, hwnd, time);
         };
-        uint process = (uint)Environment.ProcessId;
+        uint process = observedProcess ?? (uint)Environment.ProcessId;
         events =
         [
             SetWinEventHook(0x800b, 0x800b, 0, onEvent, process, 0, 0),
             SetWinEventHook(0x8001, 0x8003, 0, onEvent, process, 0, 0),
             // Keep foreground and minimize events in one out-of-context notification queue.
-            SetWinEventHook(3, 0x16, 0, onEvent, process, 0, 0),
+            SetWinEventHook(3, 0x16, 0, onEvent, observedProcess.HasValue ? 0 : process, 0, 0),
         ];
+        if (cold != null)
+            events = [.. events, SetWinEventHook(3, 3, 0, onEvent, 0, 0, 0)];
     }
 
     internal bool Active => events.All(hook => hook != 0);
     internal string? Interruption => input?.Interruption;
+    internal bool HoldingLeft => input?.HoldingLeft == true;
     internal bool InputComplete => input?.Complete == true;
 
     internal void StopNewPresses() => input?.StopNewPresses();
@@ -81,10 +101,27 @@ internal sealed class Observations : IDisposable
         startingMonitor = gesture.Drag ? MonitorFromWindow(window, 0) : 0;
         crossedMonitor = false;
         minimizedAt = 0;
-        switchedBeforeMinimize = false;
+        minimizedByDeadline = false;
+        sourceMinimize = departure = null;
+        switchedBeforeMinimize = foregroundConfirmed = false;
         locations = closes = switches = recipientLocations = minimizes = 0;
+        completedKeys = 0;
         input = new(target, gesture);
         return mouse != 0 && keys != 0;
+    }
+
+    internal bool Continue(OverlayKeys.Next next)
+    {
+        if (
+            input?.Complete != true
+            || Interruption != null
+            || !Neutral()
+            || GetForegroundWindow() != next.Host
+        )
+            return false;
+        completedKeys += input.KeyCount;
+        input = new(next.Host, next.Gesture);
+        return true;
     }
 
     internal void StopMonitoring()
@@ -101,7 +138,7 @@ internal sealed class Observations : IDisposable
         new
         {
             mouseCount = input?.MouseCount ?? 0,
-            keyCount = input?.KeyCount ?? 0,
+            keyCount = completedKeys + (input?.KeyCount ?? 0),
             dragEndpointReached = input?.DragEndpointReached == true,
             crossedMonitor,
             switcher = input?.Switcher,
@@ -110,7 +147,21 @@ internal sealed class Observations : IDisposable
             minimizes,
             closes,
             switches,
+            launched = launched != 0
+                && launched == GetForegroundWindow()
+                && cold?.Owns(launched) == true
+                && IsWindowVisible(launched)
+                && !Cloaked(launched),
             switchedBeforeMinimize,
+            anchorForeground,
+            browserForeground,
+            foregroundConfirmed,
+            minimizedByDeadline,
+            repressedAfterRestore = input?.RepressedAfterRestore == true,
+            minimizeFollowedPress = sourceMinimize is { } start
+                && input?.DownRepressedAt is { } press
+                && unchecked((int)(start - press)) > 0,
+            matchingDeparture = sourceMinimize != null && departure == sourceMinimize,
         };
 
     private nint ObserveMouse(int code, nint message, nint data)
@@ -135,10 +186,21 @@ internal sealed class Observations : IDisposable
     {
         if (input is null || unchecked((int)time - started) < 0)
             return;
+        if (cold != null && kind == 3 && InputPreceded(time) && cold.Owns(hwnd))
+        {
+            launched = hwnd;
+            ObserveRecipientSwitch(time);
+            return;
+        }
         if (hwnd == alternate)
             ObserveRecipient(kind, time);
         if (hwnd != window)
             return;
+        if (kind == 0x16)
+        {
+            minimizes = Math.Min(100, minimizes + 1);
+            sourceMinimize ??= time;
+        }
         if (kind == 0x800b)
             ObserveLocation();
         if (kind is 0x8001 or 0x8003)
@@ -156,6 +218,12 @@ internal sealed class Observations : IDisposable
 
     private void ObserveRecipient(uint kind, uint time)
     {
+        if (
+            input?.AcceptedPressAt is > 0 and var pressed
+            && unchecked((uint)Environment.TickCount - pressed) <= 500
+            && IsIconic(alternate)
+        )
+            minimizedByDeadline = true;
         switch (kind)
         {
             case 3:
@@ -173,6 +241,14 @@ internal sealed class Observations : IDisposable
 
     private void ObserveRecipientSwitch(uint time)
     {
+        departure ??= time;
+        if (
+            alternate != 0
+            && input?.AcceptedPressAt is > 0 and var press
+            && unchecked(time - press) <= 500
+            && GetForegroundWindow() == alternate
+        )
+            foregroundConfirmed = true;
         if (minimizedAt == 0 && InputPreceded(time))
             switchedBeforeMinimize = true;
         switches = Math.Min(100, switches + 1);

@@ -139,7 +139,8 @@ internal static class E2EInput
         const uint LeftAlt = 256 + 0xA4;
         const uint Tab = 256 + 9;
         const uint Escape = 256 + 0x1B;
-        if (token is not (Tab or Escape) || !pressed.Contains(LeftAlt) || process == 0)
+        const uint LeftShift = 256 + 0xA0;
+        if (token is not (Tab or Escape or LeftShift) || !pressed.Contains(LeftAlt) || process == 0)
             return false;
         GetWindowThreadProcessId(GetShellWindow(), out uint shell);
         if (shell != process)

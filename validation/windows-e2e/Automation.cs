@@ -8,56 +8,44 @@ internal sealed class Automation(
     DriverCommands commands,
     EventWaitHandle scope,
     string winapp,
-    string appId
+    string appId,
+    ShellFixture? cold,
+    ChromeFixture? browser
 )
 {
-    private static readonly Dictionary<string, FixtureAction> actions = new()
-    {
-        ["close"] = FixtureAction.Close,
-        ["maximize"] = FixtureAction.Maximize,
-        ["right"] = FixtureAction.Right,
-        ["double"] = FixtureAction.Double,
-        ["switch"] = FixtureAction.Switch,
-        ["restore"] = FixtureAction.Restore,
-        ["snap-left"] = FixtureAction.SnapLeft,
-        ["snap-right"] = FixtureAction.SnapRight,
-        ["quarter-left"] = FixtureAction.QuarterLeft,
-        ["move-right"] = FixtureAction.MoveRight,
-        ["move-unaligned"] = FixtureAction.MoveUnaligned,
-        ["taskbar"] = FixtureAction.Taskbar,
-        ["quarter-key"] = FixtureAction.QuarterKey,
-        ["switch-twice"] = FixtureAction.SwitchTwice,
-        ["switch-escape"] = FixtureAction.SwitchEscape,
-        ["background-click"] = FixtureAction.BackgroundClick,
-        ["background-max"] = FixtureAction.BackgroundMax,
-        ["background-min"] = FixtureAction.BackgroundMin,
-        ["taskbar-click"] = FixtureAction.TaskbarClick,
-        ["compound-max"] = FixtureAction.CompoundMax,
-        ["compound-quarter"] = FixtureAction.CompoundQuarter,
-        ["drag-return"] = FixtureAction.DragReturn,
-        ["drag-cancel"] = FixtureAction.DragCancel,
-    };
-
     private Target? target,
         alternate,
         third;
     private FixtureAction action;
     private nint window;
     private WinAppInvocation? input;
-    private readonly TaskbarPointReader taskbarPoint = new(appId);
+    private OverlayKeys? overlay;
+    private readonly TaskbarPointReader taskbarPoint = new(cold?.AppId ?? appId);
     private bool inputTerminated = true;
     private long inputRecoveryDeadline;
     private bool acted,
         success,
         taskbarIdentity;
     private long deadline;
+    private string? restoration;
+    private ForegroundSnapshot desktop;
+    private bool focusClick,
+        dismissing;
+    private (nint Window, uint Quiet)? assist;
+    private int focusStep;
+    private long focusedSince;
 
     internal int Run(string executable)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         taskbarIdentity = SetCurrentProcessExplicitAppUserModelID(appId) == 0;
-        var desktop = ForegroundSnapshot.Capture();
-        using var observations = new Observations();
+        desktop = ForegroundSnapshot.Capture();
+        if (browser?.Start() == false)
+        {
+            Write("browser-fixture-unavailable");
+            return 2;
+        }
+        using var observations = new Observations(cold, browser?.Id);
         using var reader = taskbarPoint;
         if (!StartProduct(executable, observations))
             return 2;
@@ -67,7 +55,7 @@ internal sealed class Automation(
         }
         finally
         {
-            Cleanup(observations, desktop);
+            Cleanup(observations);
         }
         return success ? 0 : 1;
     }
@@ -82,7 +70,7 @@ internal sealed class Automation(
         return false;
     }
 
-    private void Cleanup(Observations observations, ForegroundSnapshot desktop)
+    private void Cleanup(Observations observations)
     {
         if (input is not null)
             inputTerminated = input.Stop();
@@ -90,14 +78,23 @@ internal sealed class Automation(
         if (!released)
             Write("input-release-unconfirmed");
         bool restore = released && observations.Interruption is null;
-        if (restore)
-            desktop.Restore();
+        restoration ??= restore ? desktop.Restore() : "unsafe";
+        bool browserStopped = browser?.Stop() != false;
         target?.Dispose();
         alternate?.Dispose();
         third?.Dispose();
         Write(
             "cleanup",
-            new { foregroundRestored = desktop.IsForeground, winAppTerminated = inputTerminated }
+            new
+            {
+                foregroundRestored = desktop.IsForeground,
+                winAppTerminated = inputTerminated,
+                browserStopped,
+                browserStage = browser?.Stage,
+                restoration,
+                focusClick,
+                interruption = observations.Interruption,
+            }
         );
     }
 
@@ -107,6 +104,18 @@ internal sealed class Automation(
     private void Pump(Observations observations)
     {
         using var context = new ApplicationContext();
+        // ThreadContext disposes the thread's remaining forms as Application.Run exits.
+        // Return focus while a fixture still owns it, never from an unrelated window.
+        context.ThreadExit += (_, _) =>
+        {
+            if (
+                input is null
+                && inputTerminated
+                && observations.Interruption is null
+                && Released(observations)
+            )
+                restoration ??= desktop.Restore();
+        };
         using var timer = new System.Windows.Forms.Timer { Interval = 25 };
         deadline = Environment.TickCount64 + 125_000;
         timer.Tick += (_, _) => Poll(observations, context);
@@ -120,7 +129,7 @@ internal sealed class Automation(
         var stop = StopReason(observations);
         if (input is not null)
         {
-            PollInput(context, stop);
+            PollInput(context, stop, observations);
             return;
         }
         if (stop is not null)
@@ -128,6 +137,8 @@ internal sealed class Automation(
             Write(stop);
             context.ExitThread();
         }
+        else if (overlay?.Pending == true)
+            ContinueOverlay(observations, context);
         else if (commands.TryRead(out var command) && command is not null)
             Execute(command, observations, context);
     }
@@ -141,7 +152,20 @@ internal sealed class Automation(
         return Environment.TickCount64 >= deadline ? "desktop-deadline" : observations.Interruption;
     }
 
-    private void PollInput(ApplicationContext context, string? stop)
+    private void ContinueOverlay(Observations observations, ApplicationContext context)
+    {
+        if (!overlay!.TryRead(out var next))
+            return;
+        if (next == null || !observations.Continue(next))
+        {
+            Write(next == null ? overlay.Problem : "overlay-input-unconfirmed");
+            context.ExitThread();
+            return;
+        }
+        StartCommand(observations, next.Host, next.Gesture);
+    }
+
+    private void PollInput(ApplicationContext context, string? stop, Observations observations)
     {
         if (stop is not null)
             input!.Cancel(stop);
@@ -160,6 +184,22 @@ internal sealed class Automation(
         }
         input = null;
         inputRecoveryDeadline = 0;
+        if (dismissing && result.State == "injected")
+        {
+            observations.StopMonitoring();
+            dismissing = false;
+            Write("dismissed");
+            return;
+        }
+        if (focusClick && result.State == "injected")
+        {
+            observations.StopMonitoring();
+            Write("app-exit", product.ExitCode);
+            context.ExitThread();
+            return;
+        }
+        if (result.State == "injected" && overlay?.InspectNext() == true)
+            return;
         Write(result.State, result.ExitCode);
         if (result.State != "injected")
             context.ExitThread();
@@ -167,9 +207,23 @@ internal sealed class Automation(
 
     private void Execute(string command, Observations observations, ApplicationContext context)
     {
-        if (RespondToProductCommand(command, context))
+        if (RespondToProductCommand(command, context, observations))
             return;
-        if (actions.TryGetValue(command, out var requested))
+        if (cold != null && command == "taskbar-cold")
+        {
+            CreateTarget(FixtureAction.TaskbarClick);
+            return;
+        }
+        if (browser != null && command == browser.Route && target == null)
+        {
+            CreateTarget(FixtureAction.SameClick);
+            return;
+        }
+        if (
+            cold == null
+            && browser == null
+            && FixtureRoutes.ByName.TryGetValue(command, out var requested)
+        )
         {
             CreateTarget(requested);
             return;
@@ -182,27 +236,88 @@ internal sealed class Automation(
         RunTrialCommand(command, observations);
     }
 
-    private bool RespondToProductCommand(string command, ApplicationContext context)
+    private bool RespondToProductCommand(
+        string command,
+        ApplicationContext context,
+        Observations observations
+    )
     {
         if (command is not ("app-state" or "quit") && !product.Exited)
             return false;
-        Write(product.Exited ? "app-exit" : "app-running", product.ExitCode);
-        if (command == "app-state")
-            return true;
         success = command == "quit" && product.ExitCode == 0;
-        context.ExitThread();
+        if (success && TryReturnFocus(observations))
+            return true;
+        Write(product.Exited ? "app-exit" : "app-running", product.ExitCode);
+        if (command != "app-state")
+            context.ExitThread();
         return true;
+    }
+
+    private bool TryReturnFocus(Observations observations)
+    {
+        if (!inputTerminated || observations.Interruption != null || !Released(observations))
+            return false;
+        restoration = desktop.Restore();
+        if (restoration != "restore-denied")
+            return false;
+        // The Shell can deny foreground transfer after Snap Assist. Only after
+        // product exit, acquire the last input on a verified, inert fixture.
+        foreach (var form in new[] { target, alternate, third })
+        {
+            if (form?.FocusClick() is not { } gesture)
+                continue;
+            if (!observations.Begin(form.Handle, 0, gesture))
+                return false;
+            focusClick = true;
+            restoration = null;
+            StartCommand(observations, form.Handle, gesture);
+            return true;
+        }
+        return false;
     }
 
     private void RunTrialCommand(string command, Observations observations)
     {
         if (command == "measure" && acted)
         {
+            var events = observations.Report();
+            observations.StopMonitoring();
+            var os = browser?.Measure(window) ?? target!.Result(window, ResultHandle);
+            var current = GetForegroundWindow();
+            bool snapped = target!.AllowsAssist(window);
+            assist =
+                snapped && ShellSwitcher(current) == "XamlExplorerHostIslandWindow"
+                    ? (current, LastInputTick())
+                    : null;
             Write(
                 "measured",
-                new { os = target!.Result(window, ResultHandle), events = observations.Report() }
+                new
+                {
+                    os,
+                    events,
+                    snapAssist = assist != null,
+                }
             );
-            observations.StopMonitoring();
+            if (
+                IsWindowVisible(window)
+                && Neutral()
+                && (cold?.Owns(current) == true || browser?.Window == current && browser.OwnsWindow)
+            )
+                Target.Activate(window);
+            return;
+        }
+        if (acted && assist is { } host && command == "dismiss-assist")
+        {
+            DismissAssist(observations, host.Window, host.Quiet);
+            return;
+        }
+        if (acted && command == "assist-state")
+        {
+            Write(
+                GetForegroundWindow() == window && Neutral()
+                    ? "target-ready"
+                    : "target-not-foreground"
+            );
             return;
         }
         if (acted)
@@ -212,7 +327,13 @@ internal sealed class Automation(
         }
         if (command == "prepare")
         {
-            Write(target!.Prepare());
+            string state =
+                browser?.Prepare(target!, desktop)
+                ?? (action.SwitchesWithAlt() ? PrepareSwitcher() : target!.Prepare());
+            Write(
+                state,
+                state == "target-rendering" ? target?.DelayedSurface ?? "caption-settling" : null
+            );
             return;
         }
         if (ReadSlot(command) is { } slot)
@@ -221,6 +342,66 @@ internal sealed class Automation(
             StartInput(observations, 0, point);
         else
             Write("invalid-command");
+    }
+
+    private void DismissAssist(Observations observations, nint host, uint quiet)
+    {
+        // Only after FINISH. This Esc is housekeeping, outside the helper input scope.
+        assist = null;
+        var escape = FixtureGesture.Shortcut("esc", [0x1B]);
+        if (GetForegroundWindow() != host || LastInputTick() != quiet || commands.Disconnected)
+        {
+            Write("snap-assist-changed");
+            return;
+        }
+        var inspect = Task.Run(() => new ShellControls(winapp).IsSnapAssist(host));
+        if (!inspect.Wait(5600) || !inspect.Result)
+        {
+            Write("snap-assist-unconfirmed");
+            return;
+        }
+        if (
+            ShellSwitcher(host) != "XamlExplorerHostIslandWindow"
+            || !IsWindowVisible(host)
+            || Cloaked(host)
+            || !target!.AllowsAssist(window)
+            || !Neutral()
+            || commands.Disconnected
+            || GetForegroundWindow() != host
+            || LastInputTick() != quiet
+            || !observations.Begin(host, 0, escape)
+        )
+        {
+            Write("snap-assist-changed");
+            return;
+        }
+        dismissing = true;
+        StartCommand(observations, host, escape);
+    }
+
+    private string PrepareSwitcher()
+    {
+        if (focusStep == 3)
+            return SwitchProblem() ?? "target-ready";
+        var next = focusStep switch
+        {
+            0 => third!,
+            1 => alternate!,
+            _ => target!,
+        };
+        string state = next.Prepare();
+        if (state != "target-ready")
+        {
+            focusedSince = 0;
+            return state;
+        }
+        if (focusedSince == 0)
+            focusedSince = Environment.TickCount64;
+        if (Environment.TickCount64 - focusedSince < 160)
+            return "target-not-foreground";
+        focusStep++;
+        focusedSince = 0;
+        return focusStep == 3 ? SwitchProblem() ?? "target-ready" : "target-not-foreground";
     }
 
     private static Point? ReadTaskbarPoint(string command)
@@ -240,7 +421,7 @@ internal sealed class Automation(
     {
         if (action == FixtureAction.TaskbarClick)
             return null;
-        if (action != FixtureAction.Taskbar)
+        if (!action.IsTaskbar())
             return command == "act" ? 0 : null;
         if (!command.StartsWith("act-", StringComparison.Ordinal))
             return null;
@@ -250,11 +431,12 @@ internal sealed class Automation(
     }
 
     private nint AlternateHandle => alternate?.Handle ?? 0;
-    private nint ResultHandle => third?.Handle ?? AlternateHandle;
+    private nint ResultHandle =>
+        cold?.Window ?? browser?.Recipient ?? third?.Handle ?? AlternateHandle;
 
     private void CreateTarget(FixtureAction requested)
     {
-        var fixture = new Target(requested);
+        var fixture = new Target(requested) { CoverReference = desktop.Window };
         if (!TryPrepareFixture(fixture, requested, out nint bar))
         {
             fixture.Dispose();
@@ -270,29 +452,49 @@ internal sealed class Automation(
         {
             third = CreateAlternate("Shortcut Expert E2E " + appId);
         }
+        if (requested.LeavesForeground())
+        {
+            alternate = new Target(FixtureAction.Close) { ShowInTaskbar = false };
+            ShowFixture(alternate);
+        }
         if (
-            requested
-                is FixtureAction.Switch
-                    or FixtureAction.SwitchTwice
-                    or FixtureAction.SwitchEscape
-                    or FixtureAction.Taskbar
-                    or FixtureAction.TaskbarClick
-            || IsBackground(requested)
+            cold == null
+            && (
+                requested.SwitchesWithAlt()
+                || IsBackground(requested)
+                || requested
+                    is FixtureAction.Taskbar
+                        or FixtureAction.TaskbarModifier
+                        or FixtureAction.TaskbarClick
+            )
         )
-            alternate = CreateAlternate();
+            alternate = CreateAlternate(maximized: requested == FixtureAction.BackgroundMinMax);
         if (IsBackground(requested))
             fixture.PositionForBackgroundClick(alternate!);
+        if (requested.SwitchesWithAlt())
+        {
+            focusStep = third == null ? 1 : 0;
+            focusedSince = 0;
+            third?.MarkForSwitcher();
+        }
+        if (requested == FixtureAction.CloseDialog)
+            fixture.ConfirmCloseWith(winapp);
         target = fixture;
         window = ShowFixture(fixture);
+        if (requested == FixtureAction.SwitchReturn)
+            fixture.MarkForSwitcher();
         action = requested;
         acted = false;
-        Write("target-created", bar == 0 ? null : new { taskbar = bar.ToInt64(), appId });
+        Write(
+            "target-created",
+            bar == 0 ? null : new { taskbar = bar.ToInt64(), appId = cold?.AppId ?? appId }
+        );
     }
 
     private bool TryPrepareFixture(Target fixture, FixtureAction requested, out nint bar)
     {
         bar = 0;
-        if (requested is FixtureAction.Taskbar or FixtureAction.TaskbarClick)
+        if (requested.IsTaskbar())
         {
             bar = taskbarIdentity ? FindWindowW("Shell_TrayWnd", null) : 0;
             if (!HorizontalTaskbar(bar))
@@ -301,9 +503,9 @@ internal sealed class Automation(
                 return false;
             }
         }
-        if (!fixture.SetupMonitor())
+        if (!fixture.SetupMonitor(requested))
         {
-            Write("monitor-layout-unavailable");
+            Write("monitor-layout-unavailable", Target.MonitorSummary());
             return false;
         }
         return true;
@@ -313,11 +515,12 @@ internal sealed class Automation(
         requested
             is FixtureAction.BackgroundClick
                 or FixtureAction.BackgroundMax
-                or FixtureAction.BackgroundMin;
+                or FixtureAction.BackgroundMin
+                or FixtureAction.BackgroundMinMax;
 
-    private static Target CreateAlternate(string? title = null)
+    private static Target CreateAlternate(string? title = null, bool maximized = false)
     {
-        var form = new Target(FixtureAction.Close);
+        var form = new Target(maximized ? FixtureAction.Restore : FixtureAction.Close);
         if (title is not null)
             form.Text = title;
         ShowFixture(form);
@@ -339,7 +542,7 @@ internal sealed class Automation(
     private void StartInput(Observations observations, int slot, Point? point)
     {
         acted = true;
-        string? shellProblem = ShellProblem(point);
+        string? shellProblem = ShellProblem(point, slot);
         if (shellProblem is not null)
         {
             Write(shellProblem);
@@ -351,34 +554,51 @@ internal sealed class Automation(
             Write(switchProblem);
             return;
         }
-        string? issue = target!.Plan(slot, alternate, point, out var gesture);
+        FixtureGesture? gesture;
+        string? issue =
+            browser != null
+                ? browser.Plan(window, out gesture)
+                : target!.Plan(slot, alternate, point, out gesture);
+        issue ??= StopReason(observations);
         if (issue is not null)
         {
             Write(issue);
             return;
         }
-        if (action == FixtureAction.TaskbarClick)
+        if (action.IsTaskbar())
             gesture!.TaskbarPoint = taskbarPoint;
         if (action == FixtureAction.SwitchTwice)
-            gesture!.SwitchSelection = third!.Text;
-        if (!observations.Begin(window, ResultHandle, gesture!))
+            gesture!.SwitchSelection = third!.Preview;
+        if (action == FixtureAction.SwitchReturn)
+            gesture!.SwitchSelection = target!.Preview;
+        nint source = browser?.Source(window) ?? window;
+        if (!observations.Begin(source, ResultHandle, gesture!))
         {
             Write("input-hooks-unavailable");
             return;
         }
-        input = new(scope, observations);
-        if (input.Start(winapp, window, gesture!))
+        overlay = OverlayKeys.Applies(action) ? new(action, winapp) : null;
+        StartCommand(observations, source, gesture!);
+    }
+
+    private void StartCommand(Observations observations, nint recipient, FixtureGesture gesture)
+    {
+        input = new(dismissing || focusClick ? null : scope, observations);
+        if (input.Start(winapp, recipient, gesture))
             return;
         inputTerminated = input.Stop();
         input = null;
         Write("winapp-start-failed");
     }
 
-    private string? ShellProblem(Point? point) =>
+    private string? ShellProblem(Point? point, int slot) =>
         action switch
         {
-            FixtureAction.SwitchTwice => ShellUi.HookProblem(),
+            FixtureAction.TaskbarClick when cold?.IsWaiting() == false =>
+                "taskbar-fixture-not-stopped",
             FixtureAction.TaskbarClick => TaskbarButtonProblem(point!.Value),
+            FixtureAction.Taskbar or FixtureAction.TaskbarModifier or FixtureAction.TaskbarEmpty =>
+                taskbarPoint.PrepareNumber(slot, action == FixtureAction.TaskbarEmpty),
             _ => null,
         };
 
@@ -388,7 +608,7 @@ internal sealed class Automation(
     private string? SwitchProblem() =>
         action switch
         {
-            FixtureAction.Switch or FixtureAction.SwitchEscape =>
+            FixtureAction.Switch or FixtureAction.SwitchEscape or FixtureAction.SwitchReturn =>
                 ForegroundSnapshot.SwitchOrderProblem(window, AlternateHandle),
             FixtureAction.SwitchTwice => ForegroundSnapshot.SwitchOrderProblem(
                 window,

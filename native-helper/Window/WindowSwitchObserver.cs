@@ -328,11 +328,8 @@ internal sealed class WindowSwitchObserver(
     private void PollForeground()
     {
         var current = policy.Pending ? Read(GetForegroundWindow()) : null;
-        if (current is not null && Read(GetForegroundWindow()) != current)
-        {
-            detector.Cancel();
+        if (current is not null && !VerifyPoll(current))
             return;
-        }
         detector.Dispatch(
             new SwitchPollEvent(
                 generation,
@@ -341,6 +338,34 @@ internal sealed class WindowSwitchObserver(
                 current is null ? null : DisplayContext.Monitor(current.Handle)
             )
         );
+    }
+
+    private bool VerifyPoll(SwitchWindow source)
+    {
+        nint window = GetForegroundWindow();
+        // GetForegroundWindow can be null during deactivation. Unlike an
+        // unknown HWND, this requires a subsequent same-Shell transition.
+        if (window == 0)
+        {
+            detector.Dispatch(new SwitchPollEvent(generation, now(), null, null, source));
+            return false;
+        }
+        var next = Read(window);
+        if (next == source)
+            return true;
+        // A timer sample can straddle the source -> Shell transition. Treat
+        // that sample as inconclusive, never as evidence of the destination.
+        bool handoff =
+            next is null
+            && window != source.Handle
+            && policy.AllowsHandoff(
+                source,
+                KnownSwitcher(window, staging: true) || KnownSwitcher(window)
+            )
+            && GetForegroundWindow() == window;
+        if (!handoff)
+            detector.Cancel();
+        return false;
     }
 
     public void Dispose()

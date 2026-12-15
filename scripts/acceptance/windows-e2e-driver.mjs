@@ -22,6 +22,9 @@ const unavailable = new Set([
   "input-media-key-not-neutral",
   "input-not-neutral-or-interrupted",
   "hooks-or-app-launch-unavailable",
+  "existing-system-window",
+  "task-manager-elevation-boundary",
+  "browser-fixture-unavailable",
   "target-focus-timeout",
   "maximize-button-unavailable",
   "target-hit-mismatch",
@@ -53,9 +56,29 @@ export class DesktopDriver {
   #signal;
   #cleanup;
   #releaseUnconfirmed = false;
-  constructor({ driverPath, app, winapp, signal }, env) {
+  constructor(
+    {
+      driverPath,
+      app,
+      winapp,
+      signal,
+      shellRoute,
+      coldToken,
+      standby,
+      selectedCases,
+    },
+    env,
+  ) {
     this.#signal = signal;
-    this.#child = spawn(driverPath, ["--run-consented", app, winapp], {
+    const args = standby
+      ? ["--standby-consented", winapp]
+      : shellRoute
+        ? ["--shell-consented", shellRoute, winapp]
+        : ["--run-consented", app, winapp];
+    if (selectedCases?.length === 1 && selectedCases[0].startsWith("chrome-"))
+      args.push("--chrome", selectedCases[0]);
+    if (coldToken) args.push("--taskbar-cold", coldToken);
+    this.#child = spawn(driverPath, args, {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
       env,
@@ -94,14 +117,14 @@ export class DesktopDriver {
     this.#messages.push(message);
   }
 
-  async expect(expected, command) {
-    const message = await this.ask(command);
+  async expect(expected, command, timeout) {
+    const message = await this.ask(command, timeout);
     if (message.state !== expected)
       throw driverFailure(message.state, message.data);
     return message.data;
   }
 
-  async ask(command) {
+  async ask(command, timeout) {
     this.#signal.throwIfAborted();
     if (command && !this.#closed) this.#child.stdin.write(command + "\n");
     return until(
@@ -109,12 +132,13 @@ export class DesktopDriver {
         this.#messages.shift() ?? (this.#closed && { state: "driver-exited" }),
       "driver-response-timeout",
       this.#signal,
+      timeout,
     );
   }
 
-  async close() {
+  async close(timeout = 7000) {
     this.#child.stdin.end();
-    const code = await this.#awaitExit(7000);
+    const code = await this.#awaitExit(timeout);
     if (code === undefined) {
       this.#child.kill();
       await this.#awaitExit(3000);
@@ -140,6 +164,10 @@ export class DesktopDriver {
     } finally {
       cancel.abort();
     }
+  }
+
+  get pid() {
+    return this.#child.pid;
   }
 
   ensureRunning() {

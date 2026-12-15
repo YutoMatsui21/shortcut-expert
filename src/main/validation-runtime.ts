@@ -1,7 +1,5 @@
 import { EventEmitter } from "node:events";
-import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import * as electron from "electron";
 import { localDate } from "../core/dates";
 import { DurableCoach, type Capability } from "../core/durable-coach";
 import type { SerialQueue } from "../core/serial-queue";
@@ -25,7 +23,6 @@ import type {
   StandardNotifications,
   NotificationResult,
 } from "./standard-notification";
-import { notificationProbeId } from "./startup-data.ts";
 import type { StartupMode } from "./startup-mode.ts";
 import { runStorageSmoke } from "./storage-smoke";
 import { runUiAcceptance } from "./ui-acceptance";
@@ -55,13 +52,6 @@ type FixtureReport =
   | Awaited<ReturnType<typeof runSettingsSmoke>>
   | Awaited<ReturnType<typeof runActivationSmoke>>
   | undefined;
-
-function waitForPacedNotification(sequence: number): Promise<void> {
-  if (sequence === 1) console.log("V01_CADENCE paced");
-  return new Promise((resolve) =>
-    setTimeout(resolve, sequence === 1 ? 3000 : 9000),
-  );
-}
 
 // Loaded only for an explicit validation entry. It uses production commands and shutdown.
 export class ValidationRuntime {
@@ -120,14 +110,8 @@ export class ValidationRuntime {
       this.noticeResults.push(result);
   }
   get createNotification() {
-    if (this.mode.isolatedNotificationProbe) {
-      const token = notificationProbeId()!.slice(-32);
-      return (options: Electron.NotificationConstructorOptions) =>
-        new electron.Notification({
-          ...options,
-          title: `${options.title} ${token}`,
-        });
-    }
+    // Both OS acceptance modes exercise the real notification constructor.
+    // The probe's unique sender identity is configured at startup.
     const capture = this.mode.fixture && !this.mode.osAcceptance;
     return capture || this.mode.isolatedAutomation
       ? () => {
@@ -234,29 +218,17 @@ export class ValidationRuntime {
     app.once("will-quit", () => this.naturalControl?.dispose());
   }
 
-  private async runOsAcceptance({
-    coach,
-    observer,
-    showCoach,
-    ticker,
-    quit,
-  }: ValidationContext) {
+  private async runOsAcceptance(context: ValidationContext) {
+    const { coach, observer, ticker } = context;
     clearInterval(ticker);
-    if (!this.mode.isolatedNotificationProbe) showCoach();
+    if (!this.mode.isolatedNotificationProbe) context.showCoach();
     if (!(coach instanceof DurableCoach))
       throw new Error("V01 requires isolated SQLite");
     if (this.mode.isolatedNotificationProbe) {
-      const deadline = setTimeout(() => void quit(), 40_000);
+      const deadline = setTimeout(() => void context.quit(), 40_000);
       app.once("will-quit", () => clearTimeout(deadline));
     }
-    const visualProbe =
-      this.mode.isolatedNotificationProbe &&
-      process.env.COACH_E2E_VISUAL_BANNERS === "1";
-    await runNotificationAcceptance(
-      coach,
-      observer,
-      visualProbe ? waitForPacedNotification : undefined,
-    );
+    await runNotificationAcceptance(coach, observer);
   }
 
   private async runUi({ window, showCoach, quit }: ValidationContext) {

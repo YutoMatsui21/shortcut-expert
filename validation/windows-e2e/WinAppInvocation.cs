@@ -1,12 +1,13 @@
-internal sealed class WinAppInvocation(EventWaitHandle scope, Observations observations)
+internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations observations)
 {
     private readonly DesktopProcess child = new();
     private readonly long deadline = Environment.TickCount64 + 4000;
     private long? exitObservedAt;
     private string? cancellation;
     private HeldKeys? heldKeys;
-    private string? switchSelection;
+    private SwitchPreview? switchSelection;
     private Task<SwitchSelection>? selectionRead;
+    private SwitchSelection? before;
     private Task<uint>? drag;
     private readonly CancellationTokenSource dragCancellation = new();
     private bool? childStopped;
@@ -14,7 +15,7 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
 
     internal bool Start(string executable, nint window, FixtureGesture gesture)
     {
-        scope.Set();
+        scope?.Set();
         if (gesture.KeyBatches is { } batches)
         {
             heldKeys = new(gesture.Events, batches);
@@ -34,15 +35,16 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
     {
         cancellation ??= reason;
         dragCancellation.Cancel();
-        scope.Reset();
+        scope?.Reset();
         observations.StopNewPresses();
     }
 
     internal (string State, uint? ExitCode)? Poll()
     {
-        return heldKeys is { } keys
-            ? PollKeys(keys)
-            : PollExit(drag is not null ? DragExit() : child.ExitCode, Environment.TickCount64);
+        if (heldKeys is { } keys)
+            return PollKeys(keys);
+        long now = Environment.TickCount64;
+        return PollExit(drag is not null ? DragExit() : child.ExitCode, now);
     }
 
     private (string State, uint? ExitCode)? PollKeys(HeldKeys keys)
@@ -50,20 +52,19 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
         if (cancellation is not null)
             return (cancellation, null);
         long now = Environment.TickCount64;
-        if (switchSelection is not null && keys.ReadyToReleaseAlt(now))
-            return PollAltRelease(keys);
+        if (switchSelection is not null && (keys.BeforeNextTab(now) || keys.ReadyToReleaseAlt(now)))
+            return PollSelection(keys, now);
         return PollExit(keys.Poll(now), now);
     }
 
-    private (string State, uint? ExitCode)? PollAltRelease(HeldKeys keys)
+    private (string State, uint? ExitCode)? PollSelection(HeldKeys keys, long now)
     {
-        long now = Environment.TickCount64;
         if (now >= deadline)
         {
-            Cancel("switch-selection-uia-timeout");
+            Cancel("switch-selection-timeout");
             return (cancellation!, null);
         }
-        selectionRead ??= SwitchSelection.Read(switchSelection!);
+        selectionRead ??= SwitchSelection.Read(switchSelection!, before);
         if (!selectionRead.IsCompleted)
             return null;
         var selected = selectionRead.Result;
@@ -72,7 +73,20 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
             Cancel(problem);
             return (problem, null);
         }
-        observations.ConfirmSwitchSelection(selected, deadline);
+        if (before is null)
+        {
+            before = selected;
+            selectionRead = null;
+        }
+        else
+        {
+            if (!selected.IsCurrent(deadline))
+            {
+                Cancel("switch-selection-proof-expired");
+                return (cancellation!, null);
+            }
+            observations.ConfirmSwitchSelection(selected, deadline);
+        }
         return PollExit(keys.Poll(now), now);
     }
 
@@ -109,7 +123,7 @@ internal sealed class WinAppInvocation(EventWaitHandle scope, Observations obser
 
     internal bool Stop()
     {
-        scope.Reset();
+        scope?.Reset();
         dragCancellation.Cancel();
         observations.StopNewPresses();
         childStopped ??= child.Stop();
@@ -201,7 +215,7 @@ internal sealed class TimedDrag(
             1 => E2EWin32.SendPointer(null, 2),
             2 => E2EWin32.SendPointer(new(start.X + 32, start.Y), 0),
             3 => E2EWin32.SendPointer(destination, 0),
-            4 when action == FixtureAction.DragCancel => Cancel(),
+            4 when action is FixtureAction.DragCancel or FixtureAction.SnapCancel => Cancel(),
             4 when action == FixtureAction.DragReturn => E2EWin32.SendPointer(start, 0),
             4 => true,
             _ => E2EWin32.ReleaseLeftButton(),
@@ -227,6 +241,8 @@ internal sealed class HeldKeys(int[] events, int[] batches)
 
     internal bool ReadyToReleaseAlt(long now) =>
         result is null && now >= next && batch == batches.Length - 1 && events[sent] == -0x12;
+
+    internal bool BeforeNextTab(long now) => batch == 1 && now >= next;
 
     internal uint? Poll(long now)
     {

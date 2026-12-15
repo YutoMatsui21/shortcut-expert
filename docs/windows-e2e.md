@@ -8,82 +8,100 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 2. **実機で再現**するときは、同意の範囲・対象 fixture・終了条件を固定する。対象 UI の前後状態と失敗した境界を確認し、結果は版・操作名・合否・固定の失敗理由で残す。画面画像、ウィンドウタイトル、入力内容は保存・外部送信しない。プラグインのデスクトップ調整が利用できる場合も、試験側で対象確認・競合検知・中断時の復旧を行う。
 3. **定型E2E・回帰テスト**は下記のランナーに再現条件を移し、試験版と通常版を実行する。通常版の疑似入力除外、試験用データの分離、低レベルフックと WinEvent、製品結果と終了後の SQLite を照合する。プラグインの導入は任意で、ランナーには CLI のパスを渡す。OS の対象確認が成立しない試行は合格から除く。
 
-タスクバーの探索には WinApp CLI を使う。W12 のキー試行とクリック試行では、製品側観測と番号を照合する。クリック試行では独立したネイティブ UI Automation で押下時にもアイコンを確認する。複数 Tab の選択確認は Alt の解放前に行う。CLI の UI 待機は UI に現れる条件に使い、試行制御・押下と解放・WinEvent・記録確定・後片付けの判定はランナーが扱う。
+## 開始前の確認
 
-WPF UI Automation では、同じタスクバーに対して Button の一覧や座標からのアイコン取得に失敗する環境がある。製品の一覧照会と試験用の座標照会は、いずれもネイティブ UI Automation を使う別プロセスで行う。`taskbar-native-point-resolved-to-root` は、Win32 の照会でタスクバーの HWND が得られても、ネイティブ UI Automation が個別のアイコンを返さなかったことを示す。この場合はクリックを中断する。
+x64 Windows 11 のロック解除済みローカルコンソールで、通常の権限を使う。Node、.NET SDK、Electron と [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。プラグインは調査時に使う。回帰試験には CLI の実行ファイルだけを渡す。CLI のテレメトリは試験プロセスで無効にする。
 
-Win＋数字でWindows上の切り替えだけが成立した場合は、隔離試験の `nativeDiagnostics` でキーの組み合わせ、入力時の一覧、結果の照合の順に `W12` の固定カウンターを確認する。カウンターにキーの値やアプリアイコンのIDは含めない。
-
-## 実行手順
-
-x64 Windows 11、ロック解除済みのローカルコンソール、Node・.NET SDK・Electron と、公式の [WinApp CLI](https://github.com/microsoft/winappCli/releases) が必要。動作確認には v0.8.0 を使用した。デスクトップにアクセスできない実行環境では通常の Windows ユーザー環境で実行する。`--compile-only` はデスクトップなしでビルドとテスト版ヘルパーの自己試験を実行する。
-
-最初にデスクトップと前面ウィンドウだけを確認する `--check` を実行する。`default-input-desktop-required` や `default-thread-desktop-required` が出る場合は、同じチェックを通常の対話セッションで比較する。入力状態の読み取りに同意を得た後、`--check-input-consented` で中立状態を確認する。`input-media-key-not-neutral` は Windows がメディアキーの押下だけを報告している状態を示す。ほかのキーやボタンも押されていれば `input-not-neutral` になる。試験対象外の押下の解放は自動送信しない。`--run-consented` でもパッケージ準備の前と入力前に中立状態を確認する。
+1. 同意の範囲を確認する。操作、入力状態の読み取り、切り替え画面の一時的な画素照合、ピン留め、実通知などを区別する。同意済みの範囲では個々の操作の再確認は不要。試験中は他の操作をせず、デスクトップを使う試験を直列で実行する。
+2. `--compile-only` は入力なしでビルド、ドライバーと試験専用ヘルパーの自己試験を行う。`--check` は対話セッションと前面窓を確認する。デスクトップを取得できないときは同じチェックを本人の通常セッションで比較する。
+3. `--check-input-consented` でキーとボタンの中立を確認する。`input-media-key-not-neutral` はメディアキーだけの押下状態を、`input-not-neutral` はその他の押下を表す。[GetAsyncKeyState](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate) で押下元を特定することはできない。新しい入力が届かなくても試験外のキーは解放せず、操作を中断する。
 
 ```powershell
-node scripts/acceptance/windows-e2e.mjs --check
+$runner = 'scripts/acceptance/windows-e2e.mjs'
+$package = '.tools/validation/windows-e2e/package'
+$cli = (Get-Command winapp.exe).Source  # 公式配布物を展開した場合はその絶対パス
+node $runner --compile-only
+if ($LASTEXITCODE -ne 0) { throw 'compile-failed' }
+node $runner --check
 if ($LASTEXITCODE -ne 0) { throw 'desktop-check-failed' }
-# Run the following commands after consent to read input state.
-node scripts/acceptance/windows-e2e.mjs --check-input-consented
+node $runner --check-input-consented
 if ($LASTEXITCODE -ne 0) { throw 'input-check-failed' }
 npm.cmd run build
-npm.cmd run package:dir -- --config.directories.output=.tools/validation/windows-e2e/package
+if ($LASTEXITCODE -ne 0) { throw 'build-failed' }
+npm.cmd run package:dir -- --config.directories.output=$package
+if ($LASTEXITCODE -ne 0) { throw 'package-failed' }
+$product = @('--run-consented','--package-dir',$package,'--winapp',$cli)
+$shell = @('--shell-consented','--winapp',$cli)
 ```
 
-本人の同意を得て、試験中はマウス・キーボード操作がない状態で実行する。試験ウィンドウが一時的に前面になり、ポインターが移動する。試験対象の前面化を確認できない場合は入力を送らない。
+## 試験の選び方
 
-別プロセスの試験窓へ前面を引き渡す調査では、現在前面を持つ**試験プロセス**から相手のPIDだけに `AllowSetForegroundWindow` で許可を渡し、受け手の `SetForegroundWindow` 後に `GetForegroundWindow` と所有PIDを照合する。この方法で試験窓の切り替えと復元を2回確認した。未起動アプリのタスクバー試験では、起動済みの試験窓が前面を持っているうちに独立した起点へ引き渡せるかを確認し、その後に起動済みのアプリを停止する。停止・コールドクリック・記録を通した確認は未完了。 [Windows の前面権限](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow)
+まず対象の `--case` で原因を切り分け、修正後に影響する経路と回帰試験を実行する。以下はそれぞれ独立したコマンド。結果・終了コード・復旧を確認してから次へ進む。`--repeat=2` は末尾に指定する。試験版と通常版は同じアプリを使い、各ヘルパーとドライバーを一度ずつビルドし、試行ごとに新規データを作る。
 
 ```powershell
-node scripts/acceptance/windows-e2e.mjs --run-consented --package-dir .tools/validation/windows-e2e/package --winapp (Get-Command winapp.exe).Source
+node $runner @product '--case=maximize,close' --repeat=2
+node $runner @product --regression --repeat=2
+node $runner @product '--case=taskbar-cold' --repeat=2
+node $runner @product '--case=taskbar-empty' --repeat=2
+node $runner @product '--case=minimize-repeat' --repeat=2
+node $runner @product '--case=chrome-tab,chrome-tab-close,chrome-max,chrome-min,chrome-min-max' --repeat=2
+node $runner @shell '--case=guard-focus,guard-recipient,guard-release' --repeat=2
+node $runner @shell '--case=start,search' --repeat=2
+node $runner @shell '--case=settings' --repeat=2
 ```
 
-公式 ZIP を展開した場合は、`--winapp` に `winapp.exe` のパスを指定できる。CLI のテレメトリは実行時の環境変数で無効にする。
+[ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。`--extended` は8操作の代表経路、`--advanced` は保持、背後、タスクバー、別画面の複合・取消の従来セットを実行する。
 
-## 操作と判定
+| 区分           | 経路と成立条件                                                                                                                                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--regression` | 最大化・復元・最小化・閉鎖、通常／背後クリック、Alt保持＋複数Tabと取消・元窓への復帰、左右と四隅のキー／ドラッグ、タスクビュー・スナップレイアウト、Win＋数字・修飾・起動済みアイコンのクリック。加えて現在の画面構成で選べる別画面経路を実行する。                              |
+| 別画面         | 横並びの2面では左右別、上端が揃わない2面では `move-unaligned` など。移動＋最大化／四隅と、移動後に戻す・途中取消も対象。方向と2画面用キーの両方が不成立の `unknown` は3面以上が必要。元と先のモニター、配置、画面構成が不変かを照合し、試験のために画面設定を変更しない。        |
+| 個別の製品試験 | `taskbar-cold` は一時ピン、`taskbar-empty` は10番枠の空き、`chrome-*` は隔離可能なChromeが必要。`minimize-repeat` は1秒以内のWin+↓再押下でW04が1件になることを厳密に判定する。                                                                                                   |
+| 安全性の負例   | `guard-focus` と `guard-recipient` は試験窓同士で前面／受取先を意図的にずらし、所定の理由で拒否され実際の左押下が0件であることを確認する。`guard-release` は左押下を確認した時点でCLIを停止し、解放1件と中立復帰を確認する。                                                     |
+| OS 単独        | `start`・`search` は専用アプリの新規起動、`settings`・`explorer`・`task-manager` はWin+I・Win+E・Ctrl+Shift+Escによる表示と閉鎖を判定する。既存の対象窓、タスクマネージャーとの権限差などで安全な復旧を保証できない場合は実行しない。Win+Dは他の窓も隠すため定型試験に含めない。 |
 
-| 試行                                   | Windows の確認                           | テスト版の記録・通知要求    |
-| -------------------------------------- | ---------------------------------------- | --------------------------- |
-| 最大化ボタンの左クリック               | 最大化と対象の位置変更イベント           | W03 マウス1件、通知要求1件  |
-| `Alt+F4`                               | 対象の非表示または破棄と対応イベント     | W11 キー1件、通知要求0件    |
-| 試験領域内の右クリック・ダブルクリック | 各クリックを受信し、ウィンドウ状態を維持 | 各試行とも記録・通知要求0件 |
+## 合格の根拠
 
-通常版では最大化と閉鎖が成立しても候補・記録・通知要求が0件であることを照合する。終了後に隔離 SQLite を読み直し、期待する操作・入力種別・件数と余分な記録の有無を確認する。CLI は `ui click` または `ui send-keys --via send-input --allow-system-keys` で呼び出し、低レベルフックで所定の入力を観測できた試行を判定する。UI Automation の `invoke` と `post-message` は検出試験の入力に使わない。
+- 低レベルフックの入力列と件数、対象HWNDの状態変化、必要なWinEventを確認する。製品の候補、操作別の判定、入力種別、通知要求をケースと照合し、終了後に隔離SQLiteの全件数を比較する。複合操作は各操作が1件で、両項目を含む通知要求が1件。負例と通常版では候補・記録・通知要求がすべて0件であることを求める。
+- `.tools/validation/windows-e2e/run-*/report.json` で `build`・`driverSha256`、`displays`、`test` と `normal` の各試行、`cleanup`・`standby` を確認する。OS単独は `runs[].shell` を使う。終了コード0は実行対象の合格、1は失敗・中断、2は条件不足。`unavailable`、途中で止まった試行、別ビルドの結果を合格数に入れない。
+- `inProgress.stage` で準備・ARM・送信・観測・FINISH・後片付けを切り分ける。`os-evidence-mismatch` はフックと窓の状態を確認する。`detection-mismatch` では `nativeDiagnostics` と記録・通知結果を照合する。`minimize-departure-tick-mismatch` は[W04の連続条件](operations/window-state.md)で最小化開始と前面離脱の時刻が一致せず、2件を検出した失敗を表す。許容幅を広げない。
+- 合格の再現確認には、対象ケースごとに同一ビルドで連続した2回を使う。回帰試験は疑似入力の結果であり、物理入力の精度、配布版での動作、実際の通知表示はそれぞれ別に評価する。
 
-`--extended` を末尾に加えると、`Alt+Tab`（W01）、`Win+↓` による復元（W04）、`Win+←/→`（W06）、タイトルバーから左上隅へのドラッグ（W07）、`Win+Shift+→`（W02）、`Win+数字`（W12）も実行する。W02 は2画面の並びに応じて、横並びまたは非整列の既存受入ケースを選ぶ。W12 は WinApp CLI と既存のタスクバー観測ワーカーで、試験用アイコンの番号が一致した場合に実行する。条件を満たさないケースはレポートの `unavailable` に記載する。
+## 操作中の安全とデータ分離
 
-`--advanced` は保持キー、背後ウィンドウの操作、タスクバークリック、別画面への複合ドラッグと負例を実行する。特定の操作は `--case=background-click,background-max,background-min,taskbar-click` のように選べる。WinApp CLI v0.8.0 はコンボごとに修飾キーを解放するため、保持キーとドラッグ途中の分岐には、試験ドライバーから固定手順で `SendInput` を使う。背後ウィンドウとタスクバーへのクリックは、前面の試験ウィンドウを CLI の基準に据えたまま、押下位置で対象のルートを確認して送る。タスクバーの押下時は起動済み試験アイコンの ID を UI Automation で確認し、複数回の Alt+Tab では Alt 解放時に選択項目を確認する。複合試行は、操作ごとの記録と全項目を含む1件の通知要求を照合する。`--advanced` と `--case` は選んだケースの実行条件が不足した場合にも失敗を返す。
+パッケージの作業コピーに、現行ソースからビルドしたテスト専用ヘルパーと通常ヘルパーを順に同梱する。通常版の自己試験と無許可の起動が拒否されることを確認する。`current-development-package-required` が出たら現行ソースから再作成する。アプリは `COACH_TEST_DATA_DIR` を毎回新規作成した試験用ディレクトリに限定する。終了時に試験プロセスを片付け、作業コピーと隔離データを削除する。
 
-`--case` には代表経路も指定できる。たとえば非整列2画面のキー移動は `--case=move-unaligned`、代表経路の再確認は `--case=maximize,close` で実行する。試行の独立性を確認するには、同じケースを別のランナー実行で繰り返す。
+テスト版だけが `Default` デスクトップ、隔離先、対象プロセスと実行固有イベントを確認してマーカーなしの疑似入力を受け入れる。イベントは検出対象の送信中だけ有効にする。同じ形の疑似入力が同時に届くと入力元を区別できない。観測窓を限定し、別の入力や目的外の対象を検出したら新たな押下を中断する。
 
-## 入力とデータの分離
+- 専用待機窓から同一の試験実行ファイルのPIDだけに[前面化を許可](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow)する。拒否時の補助クリックは、前面の試験窓が受け取る空白領域だけに限定する。背後のボタンは押下直前にも受取先とボタンを確認する。配置後はFINISH後に WinApp CLI で同じ前面窓の `SnapAssistRoot` を確認し、スナップ補助だけを閉じる。
+- WinApp CLIのクリック・ドラッグと `send-keys --via send-input` を優先する。修飾キーを保持する連続操作やドラッグ途中の分岐には固定手順の `SendInput` を使う。Altを保持して複数回Tabを押す場合は、試験窓の前面順と切り替え画面上の固有の2色の領域を確認する。選択枠の変化、同一画面、解放直前の照合期限が確認できなければキャンセルする。解放後も目的のHWNDと製品結果を照合する。画素は一時的にメモリ内で扱う。
+- W12の送信先はCLIと製品の観測ワーカーで照合し、独立したネイティブUI Automationの照会でも確認する。`taskbar-cold` は試験ごとに専用ショートカットを作成し、試験アプリをピン留めして停止する。停止後も同じアイコンがあること、押下後の専用プロセスと前面窓、ピン解除後のアイコン順・プロセス停止・リンク削除を検証する。実際の前面切り替えだけが成立した場合は `nativeDiagnostics` でキー、一覧、結果照合の順に W12 のカウンターを確認する。`taskbar-native-point-resolved-to-root` は個別アイコンを確証できないため送信を止めたことを示す。
+- Chromeは新規の `--user-data-dir` と空白ページを使い、起動したPIDと対象窓を照合する。通常プロファイルに固定するポリシーがある場合や隔離先を証明できない他のアプリでは試行しない。
+- 中断時は送信を止めて実行中のCLIを終了し、試験自身の押下についてだけ解放を確認する。`input-release-unconfirmed`、前面復帰やピン解除の未確認があれば続行せず、対象の状態を確認する。レポートには生キー、座標、タイトル、画像、入力時刻列を含めない。
 
-パッケージを作業領域にコピーし、現行ソースでビルドした通常版とテスト専用ヘルパーを順に同梱する。操作前に、同梱アプリが現行ヘルパーの診断項目に対応することを確認する。`current-development-package-required` が出た場合は現行ソースからパッケージを作り直す。通常の疑似入力除外は通常版に残る。各実行は新規の `COACH_TEST_DATA_DIR` を使い、既存の受入ランタイムで通知要求まで照合する。Job Object が試験用アプリ・ヘルパー・CLI を片付ける。終了後に作業コピーと隔離データを削除し、固定項目の JSON レポートをローカルに残す。
+## スタートと検索
 
-テスト版は専用ビルド、`Default` デスクトップ、隔離データの指定、ドライバーが作る実行ごとのイベントを要求する。イベントは操作の送信期間中だけ有効で、同じ権限からのマーカーなし疑似入力を試験ウィンドウの前面化と合わせて受け入れる。試験中に保持した Alt に続く Tab または Esc は、既知の Windows 切り替え画面でも受け入れる。対象が閉じたり前面から外れたりする操作では、解放イベントまで照合する。ドライバーは期待するキーまたはボタンの列とクリック先を確認し、別の入力を観測した試行を中断する。マーカーなしの入力では送信元を識別できないため、同じ形の注入が同じ時間帯に重なった場合の出所は保証できない。
+`start` と `search` では、試験ごとに固有の実行ファイルとスタートメニューのショートカットを作成する。登録の確認には読み取り専用のアプリ一覧を使う。アプリ一覧の直接起動は行わない。
 
-中断時は新たな押下とテスト版への受け入れを止め、CLI の終了を期限付きで待つ。CLI を終了した後も試験で押した左ボタンが残る場合は、試験と同じデスクトップで解放を試みる。入力状態を確認できなければ `input-release-unconfirmed` を報告する。試験ウィンドウが前面のままなら、開始前の前面ウィンドウとポインター位置への復帰を試みる。
-
-終了コードは `0` が成功、`1` が失敗・中断、`2` が実行条件不足。`target-focus-timeout` なら前面化条件を確認する。`winapp-failed`、`os-evidence-mismatch`、`detection-mismatch` は順に CLI、Windows の状態、製品側の照合結果を確認する。レポートには生キー、座標、タイトル、入力時刻列を含めない。
-
-背後ウィンドウの本文は、試験対象に届くクライアント領域内の点を選ぶ。最大化・最小化ボタンは、ボタンの矩形を取得できる場合はその範囲内で点を選び、押下時にも対象ウィンドウとボタンを照合する。複数回の Alt+Tab では、Alt の解放を送る前に選択項目を専用の UI Automation 照会で確認する。解放時は同じ切り替え画面が前面にあり、入力競合がなく、照会結果が110ミリ秒以内であることを確認する。選択項目を確認できない場合は切り替えをキャンセルする。
+- スタートは Ctrl+Esc 後に実際に表示されたスタートの一覧で専用項目を探す。検索窓のプロセスが前面に報告されることがあるので、表示位置の所有者と押下座標の UI Automation 要素も確認する。カテゴリ表示で初期一覧に専用項目がない場合は「その他」を確認して開き、同じスタート画面の展開先から探す。既存の表示設定は変更しない。
+- 検索は Win+S 後に前面の検索欄のフォーカスと空欄を確認し、CLI で試験名を入力する。検索値、アプリ種別、選択項目の同一性を確認してから UI Automation で検索結果を実行する。結果選択は入力フックの検出試験に数えない。
+- 両経路とも、新しい専用プロセスとその固有マーカーを持つ可視ウィンドウを照合する。その後、メニューの閉鎖、専用プロセスの停止、リンクとコピーの削除、一覧からの登録の消失、前面の復帰まで確認する。別入力、対象の不一致、項目を特定できない場合は起動しない。
 
 ## Windows 通知の実表示
 
-同じビルドを使い、対話デスクトップで以下を単独で実行する。試験ごとの通知 ID と保存先を作成して `--os-notification-acceptance` を起動する。固定の W03／W04 通知タイトルに実行ごとの識別子を付け、要求、Electron の結果、Windows 通知履歴、通知センターの UI Automation、バナーの UI Automation を個別に報告する。通知センターでは Shell の対象ウィンドウを確認したうえで、公式 CLI に `NotificationCenterGrid` の待機と探索を任せる。画面掲載はその範囲にある可視要素のタイトルと本文で判定する。試験後は試験 ID の履歴だけをクリアし、試験 ID の登録を削除する。
-
-通知センターの開閉コマンドは、Windows PowerShell 5.1 で CLI の終了コードを取得できる起動方法を使う。終了コードが成功しても、センターの識別と可視要素の照合が必要となる。Windowsが通知を折りたたんでいる場合は、この実行の表示名と一致するグループのUI Automation要素を直接展開し、WinApp CLIで可視要素を読み直す。
+通知センターを閉じ、同じビルドで次の試験を単独で2回実行する。Windows PowerShell 5.1 を使う。
 
 ```powershell
-powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir .tools/validation/windows-e2e/package -WinApp (Get-Command winapp.exe).Source
+powershell.exe -NoProfile -File scripts/acceptance/windows-notification-probe.ps1 -PackageDir $package -WinApp $cli
 ```
 
-画面上の追加観測に同意を得た場合は、通知センターを閉じた状態で `-ObserveBannerVisually` を指定できる。別プロセスで各画面の右下をキャプチャし、メモリ内の画素をWindows OCRへ直接渡す。通知センターを開く前に観測を止める。`visualMarkerObserved` は試験識別子、`visualTitleOperations` はその識別子とタイトル、`visualBannerOperations` は同じ画面内の隣接する本文も一致した操作を示す。本文照合には日本語の Windows OCR が必要で、利用可否は `visualJapaneseOcr` に出る。画像と OCR 文字列はメモリ内で処理し、レポートには照会回数・合否・固定のエラーだけを残す。
+`--os-notification-acceptance` の実通知を、試験固有のIDとデータで通常の3秒間隔のまま送る。次の証拠を順に確認する。
 
-画面だけを調べる場合は `-VisualDiagnosticOnly` を使う。通常の3秒間隔で通知を送り、通知センターを開く入力を送らず、終了コード2を返す。通常間隔の画面取得は開始から最大30秒とし、親と観測ワーカーは同じ単調時計の締切を使う。タイトル候補、本文の一致、通知履歴はそれぞれ別の証拠として扱う。
+1. **発行**では記録確定、要求3件、APIからの復帰3件、送信失敗0件を確認する。Electronのshowイベントは参考情報。
+2. **バナー**は通知センターを開く前に最大30秒観測する。各画面右下の実際の表示点からShellのHWNDを取得し、WinApp CLIで可視のカードを読む。同一カードにある試験固有の送信者と製品そのままのタイトル・本文が完全一致し、タイトルと本文の中央がそのHWND上にある場合だけを数える。`banner` はW03とW04の両方が必要。画像やOCR文字列を保存しない。
+3. **履歴**では試験IDのW03が2件、W04が1件あることを確認する。**通知センター**は別途Win+Nで開き、CLIで `NotificationCenterGrid` の表示を待つ。試験固有のグループだけを必要に応じて展開し、同じ行にタイトルと本文があることを確認する。`centerWinApp` に両操作のタイトルと本文の照合結果があることを確認する。
+4. **復旧**では試験で開いた通知センターを閉じ、元の前面窓への復帰を確認し、試験IDの履歴・登録と試験データを削除する。`errors` が空で `cleanup` が真のときだけ集計する。
 
-表示間隔を比べる場合は、追加で `-PacedVisualDiagnostic` を指定する。隔離試験の2件目以降を9秒間隔にし、判定結果と区別するため終了コードは2になる。間隔の比較には `pacedCadenceConfirmed` が真の試行を使う。画面観測が期限までに完了しなかった場合は `visual-observation-incomplete` が出る。通知の受入試験では、通常の3秒間隔と UI Automation による W03・W04 のタイトル・本文照合を使う。
-
-WinApp CLI v0.8.0 でスタート・検索ボタンを調べる際は、要素を発見できた場合も操作パターンの対応を確認する。今回の Windows 11 では両ボタンの明示的な `--action invoke` は `InvokePattern` 非対応で失敗した。検索面を開く操作は `--action toggle` と SearchHost の前面化を照合できた。
+`-BannerOnly` は通知センターへの入力を省く診断で、終了コードは2。診断だけの成功、履歴、showイベントを完全な表示試験の合格に替えない。通知設定、優先モードやレイアウトが変わった場合は先に表示条件とShellの構造を調べ、ユーザー設定は変更しない。
 
 物理入力の認識精度と NSIS 導入版の受入範囲は、製品の受入条件を参照する。 [WinApp CLI の UI 操作](https://github.com/microsoft/winappCli/blob/v0.8.0/docs/ui-automation.md) · [SendInput の仕様](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) · [Windows 通知履歴 API](https://learn.microsoft.com/uwp/api/windows.ui.notifications.toastnotificationhistory)

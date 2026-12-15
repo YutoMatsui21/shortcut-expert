@@ -53,9 +53,11 @@ function inactiveCaptionCase(application: string, action: string): FinalCase {
   };
 }
 
-export const automationInputCases = ["normal-maximize", "normal-minimize"].map(
-  (action) => inactiveCaptionCase("WinForms", action),
-);
+export const automationInputCases = [
+  "normal-maximize",
+  "normal-minimize",
+  "maximized-minimize",
+].map((action) => inactiveCaptionCase("WinForms", action));
 
 export const finalInputCases: FinalCase[] = [
   ...["Chrome", "ChatGPT", "Obsidian"].flatMap((application) =>

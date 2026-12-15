@@ -93,7 +93,7 @@ export async function winAppVersion(executable, signal) {
 
 export async function winAppTaskbarSlot(
   executable,
-  { taskbar, appId, pointer },
+  { taskbar, appId, pointer, empty },
   signal,
 ) {
   try {
@@ -109,7 +109,7 @@ export async function winAppTaskbarSlot(
     );
     const { windows } = JSON.parse(stdout);
     const window = windows.find(({ hwnd }) => Number(hwnd) === taskbar);
-    return fixtureTaskbarSlot(window?.elements, appId, pointer);
+    return fixtureTaskbarSlot(window?.elements, appId, pointer, empty);
   } catch {
     signal.throwIfAborted();
     return 0;
@@ -118,7 +118,7 @@ export async function winAppTaskbarSlot(
 
 export async function observerTaskbarSlot(
   executable,
-  { taskbar, appId },
+  { taskbar, appId, empty },
   signal,
 ) {
   try {
@@ -136,6 +136,7 @@ export async function observerTaskbarSlot(
     const { stdout } = await request;
     const { Root, Items, Error: error } = JSON.parse(stdout);
     if (error || Root !== taskbar) return 0;
+    if (empty) return Items.length > 0 && Items.length < 10 ? 10 : 0;
     return (
       Items.findIndex(
         ({ Id }) => Id.slice(6).trim().toLowerCase() === appId.toLowerCase(),

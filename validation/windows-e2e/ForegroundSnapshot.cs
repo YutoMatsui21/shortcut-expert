@@ -12,18 +12,36 @@ internal readonly record struct ForegroundSnapshot(nint Window, uint Process, Po
 
     internal bool IsForeground => GetForegroundWindow() == Window;
 
-    internal void Restore()
+    internal string Restore()
     {
         if (InputDesktopName() != "Default")
-            return;
+            return "desktop-changed";
         GetWindowThreadProcessId(GetForegroundWindow(), out uint current);
         if (current != Environment.ProcessId)
-            return;
+            return IsForeground ? "already-restored" : "unowned-window";
         GetWindowThreadProcessId(Window, out uint existing);
-        if (existing == Process && existing != 0)
-            Target.Activate(Window);
+        bool accepted = existing == Process && existing != 0 && SetForegroundWindow(Window);
+        if (!accepted && existing == Process && existing != 0 && Neutral())
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out uint owner);
+            if (owner == Environment.ProcessId)
+                Target.ActivateWithThread(Window, Window);
+        }
         if (Cursor is { } cursor)
             SetCursorPos(cursor.X, cursor.Y);
+        if (existing != Process || existing == 0)
+            return "original-changed";
+        if (IsForeground)
+            return "immediate";
+        for (int i = 0; i < 25; i++)
+        {
+            Thread.Sleep(10);
+            if (IsForeground)
+                return "asynchronous";
+        }
+        if (!IsWindowVisible(Window) || Cloaked(Window) || IsIconic(Window))
+            return "original-hidden";
+        return accepted ? "restore-changed" : "restore-denied";
     }
 
     internal static string? SwitchOrderProblem(nint source, params nint[] expected)

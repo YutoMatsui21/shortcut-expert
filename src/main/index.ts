@@ -7,12 +7,15 @@ import { startupMode } from "./startup-mode.ts";
 const mode = startupMode(process.argv);
 configureStartupData(mode);
 
-async function loadWindow(window: BrowserWindow, mode: string): Promise<void> {
+async function loadWindow(window: BrowserWindow, view: string): Promise<void> {
+  // A delivery-only probe has no coach UI. Avoid reads from the hidden
+  // learning page when the last snapshot is published during shutdown.
+  if (mode.isolatedNotificationProbe) return;
   if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged)
-    await window.loadURL(process.env.ELECTRON_RENDERER_URL + "?mode=" + mode);
+    await window.loadURL(process.env.ELECTRON_RENDERER_URL + "?mode=" + view);
   else
     await window.loadFile(join(__dirname, "../renderer/index.html"), {
-      query: { mode },
+      query: { mode: view },
     });
 }
 

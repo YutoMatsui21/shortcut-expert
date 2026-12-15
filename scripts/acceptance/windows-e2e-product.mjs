@@ -75,21 +75,27 @@ const unavailableTargets = new Set([
   "taskbar-fixture-unavailable",
 ]);
 
-async function prepareTarget(driver, action, signal) {
+async function prepareTarget(driver, action, signal, progress) {
   const created = await driver.ask(action);
   if (unavailableTargets.has(created.state))
-    return { unavailable: created.state };
+    return { unavailable: created.state, topology: created.data };
   if (created.state !== "target-created") throw driverFailure(created.state);
   await until(
     async () => {
       const reply = await driver.ask("prepare");
-      if (reply.state === "target-not-foreground") return false;
+      if (
+        reply.state === "target-not-foreground" ||
+        reply.state === "target-rendering"
+      ) {
+        progress.preparation = reply.data ?? reply.state;
+        return false;
+      }
       if (reply.state !== "target-ready") throw driverFailure(reply.state);
       return true;
     },
     "target-focus-timeout",
     signal,
-    2000,
+    action.startsWith("chrome-") ? 9000 : 2000,
   );
   return { taskbar: created.data };
 }
@@ -100,7 +106,20 @@ const confirmation = {
   equivalence: "not-tested",
 };
 
-const resultWait = { close: 16_100, taskbar: 2900, "taskbar-click": 2900 };
+const resultWait = {
+  "close-dialog": 16_100,
+  close: 16_100,
+  "close-button": 16_100,
+  taskbar: 2900,
+  "taskbar-click": 2900,
+  "taskbar-modifier": 2900,
+  "taskbar-empty": 2900,
+  "taskbar-cold": 3400,
+};
+
+function taskbarPointer(action) {
+  return action === "taskbar-click" || action === "taskbar-cold";
+}
 
 async function matchingTaskbarSlot(
   { winapp, observer, signal },
@@ -113,13 +132,14 @@ async function matchingTaskbarSlot(
   return pointer ? cli : { slot: cli };
 }
 
-async function prepareTrial(session, action) {
+async function prepareTrial(session, action, progress) {
   const { driver, signal } = session;
-  const target = await prepareTarget(driver, action, signal);
+  const target = await prepareTarget(driver, action, signal, progress);
   if (!target.taskbar) return { ...target, slot: 1 };
   // Let the product's independent polling observe the newly added taskbar button.
   await delay(1000, undefined, { signal });
-  const pointer = action === "taskbar-click";
+  target.taskbar.empty = action === "taskbar-empty";
+  const pointer = taskbarPointer(action);
   let button = await matchingTaskbarSlot(session, target.taskbar, pointer);
   if (!button) {
     await delay(750, undefined, { signal });
@@ -133,11 +153,12 @@ async function prepareTrial(session, action) {
 async function captureTrial(session, action, progress) {
   const { driver, control, signal } = session;
   progress.stage = "prepare";
-  const { unavailable, taskbar, slot, x, y } = await prepareTrial(
+  const { unavailable, topology, taskbar, slot, x, y } = await prepareTrial(
     session,
     action,
+    progress,
   );
-  if (unavailable) return { action, unavailable };
+  if (unavailable) return { action, unavailable, topology };
   progress.stage = "arm";
   await control.send(
     "arm",
@@ -161,7 +182,7 @@ async function captureTrial(session, action, progress) {
     const next = await matchingTaskbarSlot(
       session,
       taskbar,
-      action === "taskbar-click",
+      taskbarPointer(action),
     );
     if (next?.slot !== slot || next?.x !== x || next?.y !== y)
       throw new ValidationFailure("taskbar-slot-changed");
@@ -169,11 +190,16 @@ async function captureTrial(session, action, progress) {
   await driver.expect(
     "injected",
     x !== undefined ? `act-${x},${y}` : taskbar ? `act-${slot}` : "act",
+    18_000,
   );
   // The close policy accepts up to 15s for the result and 1s for event delivery.
   progress.stage = "observe";
   await delay(resultWait[action] ?? 1750, undefined, { signal });
-  const os = await driver.expect("measured", "measure");
+  const os = await driver.expect(
+    "measured",
+    "measure",
+    action.startsWith("chrome-") ? 18000 : 7000,
+  );
   progress.os = os;
   progress.stage = "finish";
   const product = await control.send(
@@ -183,6 +209,16 @@ async function captureTrial(session, action, progress) {
     progress,
   );
   if (!product) throw new ValidationFailure("app-result-missing");
+  if (os.snapAssist) {
+    progress.stage = "dismiss-assist";
+    await driver.expect("dismissed", "dismiss-assist", 12_000);
+    await until(
+      async () => (await driver.ask("assist-state")).state === "target-ready",
+      "snap-assist-still-open",
+      signal,
+      1800,
+    );
+  }
   return { action, os, product };
 }
 
@@ -231,6 +267,7 @@ async function stopProduct({ control, driver, signal }) {
 async function executeTrials(session, report, normalBuild) {
   report.inProgress = { stage: "startup" };
   await session.driver.expect("awaiting-activation");
+  if (!session.coldToken) await session.grant?.(session.driver.pid);
   await session.driver.expect("started", "activate");
   const ready = await session.control.status(15_000);
   requireProductStatus(ready, "IDLE", report.inProgress);
@@ -251,8 +288,9 @@ async function executeTrials(session, report, normalBuild) {
       "snap-left",
       "snap-right",
       "quarter-left",
-      "move-right",
-      "move-unaligned",
+      ["move-right", "move-unaligned", "move-drag-unknown"].find((name) =>
+        session.displayCases?.includes(name),
+      ) ?? "move-right",
       "taskbar",
     );
   for (const action of actions) {
@@ -269,7 +307,91 @@ async function executeTrials(session, report, normalBuild) {
   await stopProduct(session);
 }
 
-export async function runBuild(config, { normalBuild, data, report }) {
+export async function runBuild(config, options) {
+  if (!config.selectedCases?.includes("taskbar-cold"))
+    return measureBuild(config, options);
+  if (config.selectedCases.length !== 1)
+    throw new ValidationFailure("cold-requires-separate-run");
+  return runShell(config, "taskbar-cold", options.report, (coldToken) =>
+    measureBuild({ ...config, coldToken }, options),
+  );
+}
+
+export async function runShell(config, shellRoute, report, measure) {
+  const driver = new DesktopDriver(
+    { ...config, shellRoute },
+    { ...process.env, WINAPP_CLI_TELEMETRY_OPTOUT: "1" },
+  );
+  let reason;
+  try {
+    await driver.expect("awaiting-activation");
+    await config.grant?.(driver.pid);
+    if (!measure) {
+      await driver.expect("shell-passed", "activate", 90_000);
+    } else {
+      const { token } = await driver.expect("pinned", "activate", 35_000);
+      reason = await measure(token);
+      await driver.expect("shell-passed", "restore", 35_000);
+    }
+  } finally {
+    report.shell = await driver.close(40_000);
+  }
+  if (!shellPassed(shellRoute, report.shell))
+    throw new ValidationFailure("shell-evidence-mismatch");
+  return reason;
+}
+
+function guardPassed(route, guard) {
+  if (
+    guard?.route !== route ||
+    guard.stopped !== true ||
+    guard.neutral !== true
+  )
+    return false;
+  if (route === "guard-release")
+    return guard.downVerified === true && guard.downs === 1 && guard.ups === 1;
+  return (
+    ["guard-focus", "guard-recipient"].includes(route) &&
+    guard.rejected === true &&
+    guard.downs === 0
+  );
+}
+
+export function shellPassed(route, proof) {
+  if (
+    proof?.code !== 0 ||
+    proof.interrupted !== false ||
+    proof.releaseUnconfirmed !== false
+  )
+    return false;
+  if (proof.foregroundRestored !== true || proof.shellRestored !== true)
+    return false;
+  if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
+  if (["settings", "explorer", "task-manager"].includes(route))
+    return (
+      proof.systemTool?.route === route &&
+      proof.systemTool.opened === true &&
+      proof.systemTool.closed === true
+    );
+  if (
+    proof.fixtureStopped !== true ||
+    proof.shortcutRemoved !== true ||
+    proof.catalogRemoved !== true
+  )
+    return false;
+  if (route === "taskbar-cold") {
+    return ["attempted", "stopped", "pinned", "unpinned", "restored"].every(
+      (key) => proof.taskbar?.[key] === true,
+    );
+  }
+  return (
+    proof.launch?.via === route &&
+    proof.launch.newProcess === true &&
+    proof.launch.visible === true
+  );
+}
+
+async function measureBuild(config, { normalBuild, data, report }) {
   const { signal } = config;
   await mkdir(data);
   signal.throwIfAborted();
@@ -287,15 +409,18 @@ export async function runBuild(config, { normalBuild, data, report }) {
   if (failure) throw failure;
   const reason = verifyBuild(data, report, normalBuild);
   return (
-    reason ??
-    (config.selectedCases && report.unavailable?.length
-      ? "advanced-case-unavailable"
-      : null)
+    reason ?? (report.unavailable?.length ? "selected-case-unavailable" : null)
   );
 }
 
 function verifyBuild(data, report, normalBuild) {
-  if (report.cleanup.code !== 0)
+  if (
+    report.cleanup.code !== 0 ||
+    report.cleanup.foregroundRestored !== true ||
+    report.cleanup.browserStopped !== true ||
+    report.cleanup.winAppTerminated !== true ||
+    report.cleanup.interruption
+  )
     throw new ValidationFailure("driver-cleanup-unconfirmed");
   report.persistedCounts = readPersistedCounts(data);
   const failed = report.trials.find((trial) => !trial.passed);

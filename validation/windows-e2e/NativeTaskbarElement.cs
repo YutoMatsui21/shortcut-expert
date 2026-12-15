@@ -7,8 +7,8 @@ internal sealed partial class NativeTaskbarPoint
     {
         using var source = FromWindow(Client, tray);
         nint root = source.Value;
-        using var compact = IdCondition("Appid:" + appId);
-        using var spaced = IdCondition("Appid: " + appId);
+        using var compact = IdCondition(Client, "Appid:" + appId);
+        using var spaced = IdCondition(Client, "Appid: " + appId);
         Marshal.ThrowExceptionForHR(
             Method<JoinConditions>(Client, 28)(
                 Client,
@@ -18,6 +18,17 @@ internal sealed partial class NativeTaskbarPoint
             )
         );
         using var criteria = new Reference(condition);
+        return FindUnique(root, condition);
+    }
+
+    internal static Reference UniqueId(nint client, nint root, string id)
+    {
+        using var query = IdCondition(client, id, 0);
+        return new Reference(FindUnique(root, query.Value));
+    }
+
+    private static nint FindUnique(nint root, nint condition)
+    {
         Marshal.ThrowExceptionForHR(Method<FindAll>(root, 6)(root, 4, condition, out nint array));
         using var matches = new Reference(array);
         if (Int(array, 3) != 1)
@@ -26,7 +37,7 @@ internal sealed partial class NativeTaskbarPoint
         return element;
     }
 
-    private Reference IdCondition(string id)
+    private static Reference IdCondition(nint client, string id, int flags = 1)
     {
         nint bstr = Marshal.StringToBSTR(id);
         try
@@ -34,7 +45,13 @@ internal sealed partial class NativeTaskbarPoint
             NativeVariant value = new() { Type = 8, Bstr = bstr }; // VT_BSTR
             // CreatePropertyConditionEx, AutomationIdProperty, IgnoreCase.
             Marshal.ThrowExceptionForHR(
-                Method<IdPropertyCondition>(Client, 24)(Client, 30011, value, 1, out nint condition)
+                Method<IdPropertyCondition>(client, 24)(
+                    client,
+                    30011,
+                    value,
+                    flags,
+                    out nint condition
+                )
             );
             return new(condition);
         }

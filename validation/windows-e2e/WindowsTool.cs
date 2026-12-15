@@ -1,0 +1,192 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using static E2EWin32;
+using static ShellTrial;
+
+internal sealed class WindowsTool(ShellTrial trial, string route)
+{
+    private nint launched;
+    private uint process;
+    private bool opened,
+        closed;
+
+    internal static bool Supports(string name) =>
+        name is "settings" or "explorer" or "task-manager";
+
+    internal object Report =>
+        new
+        {
+            route,
+            opened,
+            closed,
+        };
+
+    internal async Task Run()
+    {
+        if (route == "task-manager")
+        {
+            // A medium integrity runner cannot close a high integrity Task Manager.
+            // Never request elevation or leave a newly launched task behind.
+            trial.Stage = "task-manager-elevation-boundary";
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            const int tokenElevationType = 18;
+            Require(
+                GetTokenInformation(
+                    identity.Token,
+                    tokenElevationType,
+                    out var token,
+                    sizeof(int),
+                    out _
+                ) && token is 1 or 2
+            );
+        }
+        trial.Stage = "existing-system-window";
+        Require(!HasExisting());
+        var key = route switch
+        {
+            "settings" => FixtureGesture.Shortcut("win+i", [0x5B, 0x49]),
+            "explorer" => FixtureGesture.Shortcut("win+e", [0x5B, 0x45]),
+            _ => FixtureGesture.Shortcut("ctrl+shift+esc", [0x11, 0x10, 0x1b]),
+        };
+        trial.Stage = "system-input";
+        await trial.Input(trial.Anchor.Handle, key);
+        trial.Stage = "system-window-missing";
+        await Until(IsNewForeground, 10_000);
+        await Task.Delay(350);
+        trial.Guard(launched);
+        Require(IsLaunchedWindow());
+        opened = true;
+    }
+
+    internal async Task Restore()
+    {
+        if (launched == 0)
+            return;
+        trial.Stage = "system-close";
+        trial.Guard(launched);
+        Require(IsLaunchedWindow());
+        await trial.Input(launched, FixtureGesture.Shortcut("alt+f4", [0x12, 0x73]), true);
+        trial.Stage = "system-restore";
+        await Until(() => !IsWindowVisible(launched) || Cloaked(launched));
+        await Until(() => GetForegroundWindow() == trial.Anchor.Handle);
+        closed = true;
+    }
+
+    private bool HasExisting()
+    {
+        if (route == "explorer")
+            return FindWindowW("CabinetWClass", null) != 0;
+        if (route == "task-manager")
+        {
+            var running = Process.GetProcessesByName("Taskmgr");
+            foreach (var app in running)
+                app.Dispose();
+            return running.Length != 0;
+        }
+        // A suspended, hidden Settings host may survive normal closure.
+        bool found = false;
+        Require(
+            EnumWindows(
+                (w, _) =>
+                {
+                    if (IsWindowVisible(w) && !Cloaked(w) && IsSettings(w))
+                        found = true;
+                    return true;
+                },
+                0
+            )
+        );
+        return found;
+    }
+
+    private bool IsNewForeground()
+    {
+        var window = GetForegroundWindow();
+        if (window == 0 || !IsWindowVisible(window) || Cloaked(window) || !IsExpected(window))
+            return false;
+        GetWindowThreadProcessId(window, out process);
+        if (process == 0)
+            return false;
+        launched = window;
+        return true;
+    }
+
+    private bool IsLaunchedWindow()
+    {
+        GetWindowThreadProcessId(launched, out var id);
+        return id == process
+            && IsWindowVisible(launched)
+            && !Cloaked(launched)
+            && IsExpected(launched);
+    }
+
+    private bool IsExpected(nint window) =>
+        route switch
+        {
+            "settings" => IsSettings(window),
+            "explorer" => window == FindWindowW("CabinetWClass", null)
+                && HasBinary(window, "explorer.exe"),
+            _ => HasBinary(window, @"System32\Taskmgr.exe"),
+        };
+
+    [DllImport("advapi32.dll")]
+    private static extern bool GetTokenInformation(
+        nint token,
+        int info,
+        out int value,
+        int bytes,
+        out int length
+    );
+
+    private static bool IsSettings(nint window)
+    {
+        if (HasBinary(window, @"ImmersiveControlPanel\SystemSettings.exe"))
+            return true;
+        if (!HasBinary(window, @"System32\ApplicationFrameHost.exe"))
+            return false;
+        bool child = false;
+        EnumChildWindows(
+            window,
+            (w, _) =>
+            {
+                child = HasBinary(w, @"ImmersiveControlPanel\SystemSettings.exe");
+                return !child;
+            },
+            0
+        );
+        return child;
+    }
+
+    private static bool HasBinary(nint window, string expected)
+    {
+        GetWindowThreadProcessId(window, out var owner);
+        if (owner == 0)
+            return false;
+        try
+        {
+            using var proc = Process.GetProcessById((int)owner);
+            string file = Path.Join(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                expected
+            );
+            return string.Equals(
+                proc.MainModule?.FileName,
+                file,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private delegate bool Visit(nint window, nint context);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(Visit handler, nint context);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(nint parent, Visit handler, nint context);
+}

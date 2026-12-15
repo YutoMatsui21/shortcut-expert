@@ -56,6 +56,7 @@ internal sealed class DesktopProcess : IDisposable
 {
     private nint job = CreateJobObjectW(0, null);
     private nint process;
+    internal uint Id { get; private set; }
 
     internal bool Start(string executable, string arguments, bool hide = false)
     {
@@ -84,6 +85,7 @@ internal sealed class DesktopProcess : IDisposable
         )
             return false;
         process = info.Process;
+        Id = info.ProcessId;
         try
         {
             if (AssignProcessToJobObject(job, process) && ResumeThread(info.Thread) == 1)

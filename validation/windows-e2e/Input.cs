@@ -64,6 +64,7 @@ internal static partial class E2EWin32
                 {
                     0xA4 or 0xA5 => 0x12,
                     0xA0 or 0xA1 => 0x10,
+                    0xA2 or 0xA3 => 0x11,
                     _ => (int)Key,
                 };
                 return Released ? -key : key;
@@ -127,7 +128,7 @@ internal static partial class E2EWin32
     internal static extern nint GetWindow(nint window, uint relationship);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    internal static extern nint FindWindowW(string className, string? title);
+    internal static extern nint FindWindowW(string? className, string? title);
 
     [DllImport("user32.dll", ExactSpelling = true)]
     internal static extern nint GetWindowLongPtrW(nint window, int index);
@@ -187,6 +188,26 @@ internal static partial class E2EWin32
         .Where(key => key is >= 1 and <= 254)
         .Distinct()
         .ToArray();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput
+    {
+        public uint Size,
+            Tick;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInput info);
+
+    // Only compare for equality during a quiet interval. Windows does not
+    // guarantee monotonic input times. Do not report or persist this value.
+    internal static uint LastInputTick()
+    {
+        var info = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        if (!GetLastInputInfo(ref info))
+            throw new InvalidOperationException();
+        return info.Tick;
+    }
 
     internal static bool Neutral() => neutralKeys.All(key => GetAsyncKeyState(key) >= 0);
 

@@ -44,6 +44,7 @@ internal sealed class WindowSwitchPolicy
     private SwitchWindow? before,
         target,
         confirmed;
+    private long? lostAt;
     private long started,
         releasedAt;
     private readonly HashSet<nint> switcherWindows = new();
@@ -72,6 +73,10 @@ internal sealed class WindowSwitchPolicy
 
     internal void Neutral(SwitchNeutralEvent input)
     {
+        // The low-level hook runs before GetAsyncKeyState reflects the press.
+        // Only defer this sample during the first timer period of a live Alt.
+        if (key && !released && held.Any(Alt) && input.At - started is >= 0 and < 50)
+            return;
         if (input.Neutral)
         {
             ready = true;
@@ -83,6 +88,7 @@ internal sealed class WindowSwitchPolicy
     {
         if (Pending)
             Diagnostic?.Invoke(WindowDiagnosticReason.W01Cancelled);
+        lostAt = null;
         before = target = confirmed = null;
         key = released = tab = false;
         ready = false;
@@ -267,6 +273,11 @@ internal sealed class WindowSwitchPolicy
             Diagnostic?.Invoke(WindowDiagnosticReason.W01ForegroundIgnored);
             return;
         }
+        if (!ResolveGap(input))
+        {
+            Cancel();
+            return;
+        }
         Diagnostic?.Invoke(
             input.Current is null
                 ? WindowDiagnosticReason.W01ForegroundUnknown
@@ -281,6 +292,12 @@ internal sealed class WindowSwitchPolicy
         input.Target == input.CurrentWindow && eventAt >= started && eventAt <= input.At;
 
     private bool IsKeyboardSwitcher => key && tab;
+
+    internal bool AllowsHandoff(SwitchWindow source, bool knownShell) =>
+        knownShell && IsSwitchSource(source);
+
+    private bool IsSwitchSource(SwitchWindow source) =>
+        IsKeyboardSwitcher && !released && held.Any(Alt) && source == before && confirmed is null;
 
     private bool TryHandleShellForeground(SwitchForegroundEvent input)
     {
@@ -355,6 +372,35 @@ internal sealed class WindowSwitchPolicy
         Foreground(input, input.At);
     }
 
+    private bool ObserveGap(SwitchPollEvent input)
+    {
+        if (input.LostSource is { } source)
+        {
+            if (lostAt != null || !IsSwitchSource(source) || input.Current != null)
+                Cancel();
+            else
+                lostAt = input.At;
+            return true;
+        }
+        if (lostAt is not { } at)
+            return false;
+        if (input.Current != null || !PromptHandoff(input.At - at))
+            Cancel();
+        return true;
+    }
+
+    private static bool PromptHandoff(long age) => age is >= 0 and <= 50;
+
+    private bool ResolveGap(SwitchForegroundEvent input)
+    {
+        if (lostAt is not { } at)
+            return true;
+        lostAt = null;
+        return PromptHandoff(input.At - at)
+            && input.Current == null
+            && (input.KnownStaging || input.KnownSwitcher);
+    }
+
     private readonly record struct SwitchTiming(long Age, long Settle);
 
     internal SwitchCompletion? Poll(SwitchPollEvent input)
@@ -369,7 +415,7 @@ internal sealed class WindowSwitchPolicy
             Expire();
             return null;
         }
-        if (!ReadyToComplete(timing))
+        if (ObserveGap(input) || !ReadyToComplete(timing))
             return null;
         SwitchCompletion? result = Complete(current, timing);
         ReportCompletion(current, result);

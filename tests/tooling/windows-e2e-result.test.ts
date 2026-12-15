@@ -4,13 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { readPersistedCounts } from "../../scripts/acceptance/windows-e2e-product.mjs";
 import {
+  readPersistedCounts,
+  shellPassed,
+} from "../../scripts/acceptance/windows-e2e-product.mjs";
+import {
+  cases,
   compareTrial,
   fixtureTaskbarSlot,
   persistedCountsMatch,
+  regressionBatches,
   selectWindowsE2ECases,
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
+import {
+  automationInputCases,
+  finalInputCases,
+} from "../../src/main/final-input-cases.ts";
 import {
   matchesWindowDiagnosticKeys,
   windowDiagnosticKeys,
@@ -38,6 +47,70 @@ void test("individual Windows E2E reruns can select any registered case", () => 
   ]);
   assert.equal(selectWindowsE2ECases("maximize,unknown"), null);
   assert.equal(selectWindowsE2ECases(""), null);
+});
+
+void test("the Windows matrix preserves the origin and all records of each acceptance case", () => {
+  const definitions = [...finalInputCases, ...automationInputCases];
+  for (const [name, route] of Object.entries(cases)) {
+    const expected = definitions.find((item) => item.id === route.caseId);
+    assert.ok(expected, name);
+    assert.deepEqual(
+      "operations" in route
+        ? route.operations
+        : "operation" in route && route.operation
+          ? [route.operation]
+          : [],
+      expected.records,
+      name,
+    );
+    assert.equal(
+      "origin" in route ? route.origin : "negative",
+      expected.origin,
+      name,
+    );
+  }
+  const ids = new Set(Object.values(cases).map((route) => route.caseId));
+  assert.deepEqual(
+    definitions
+      .filter((c) => !ids.has(c.id))
+      .map((c) => c.id)
+      .sort(),
+    ["ChatGPT", "Obsidian"]
+      .flatMap((app) =>
+        ["normal-maximize", "normal-minimize", "maximized-minimize"].map(
+          (state) => `I152-${app}-${state}`,
+        ),
+      )
+      .sort(),
+  );
+});
+
+void test("cancelling a same-screen drag requires reaching the edge without crossing screens", () => {
+  const negative = { ...excluded, caseId: "N67-cancel" };
+  const events = {
+    mouseCount: 2,
+    keyCount: 2,
+    locations: 2,
+    dragEndpointReached: true,
+    crossedMonitor: false,
+  };
+  const measurement = { os: { matched: true }, events };
+  assert.equal(compareTrial("snap-cancel", measurement, negative, false), null);
+  for (const missing of [
+    { dragEndpointReached: false },
+    { crossedMonitor: true },
+    { keyCount: 0 },
+  ]) {
+    assert.equal(
+      compareTrial(
+        "snap-cancel",
+        { ...measurement, events: { ...events, ...missing } },
+        negative,
+        false,
+      ),
+      "os-evidence-mismatch",
+    );
+  }
 });
 
 void test("taskbar input requires a unique visible fixture slot in a fully ordered taskbar", () => {
@@ -72,6 +145,19 @@ void test("taskbar input requires a unique visible fixture slot in a fully order
       [fixture, { automationId: "Overflow", isOffscreen: false }],
       "fixture",
     ),
+    0,
+  );
+  const empty = (items: unknown[]) =>
+    fixtureTaskbarSlot(items, "fixture", false, true);
+  assert.equal(empty([]), 0);
+  assert.equal(empty([first, fixture]), 10);
+  assert.equal(empty([first, { hasMoreChildren: true }]), 0);
+  assert.equal(
+    empty([first, { automationId: "Overflow", isOffscreen: false }]),
+    0,
+  );
+  assert.equal(
+    empty(Array.from({ length: 10 }, (_, i) => item("test" + i, 50 * i))),
     0,
   );
   assert.equal(fixtureTaskbarSlot([first], "fixture"), 0);
@@ -157,6 +243,127 @@ const excluded = {
   classified: {},
 };
 
+void test("browser negatives require the actual tab transition inside the same browser", () => {
+  const original = {
+    matched: true,
+    beforeCount: 2,
+    afterCount: 2,
+    selectionChanged: false,
+  };
+  const switched = { ...original, selectionChanged: true };
+  const closed = { ...original, afterCount: 1 };
+  for (const [name, caseId, accepted] of [
+    ["chrome-tab", "N01-tab", switched],
+    ["chrome-tab-close", "N11-tab", closed],
+  ] as const) {
+    const trial = { ...excluded, caseId };
+    assert.equal(
+      compareTrial(name, { ...maximize, os: accepted }, trial, false),
+      null,
+    );
+    for (const os of [
+      original,
+      { ...accepted, matched: false },
+      { ...accepted, beforeCount: 1 },
+    ]) {
+      assert.equal(
+        compareTrial(name, { ...maximize, os }, trial, false),
+        "os-evidence-mismatch",
+      );
+    }
+    assert.equal(
+      compareTrial(
+        name,
+        { ...maximize, os: accepted },
+        { ...trial, candidates: 1 },
+        false,
+      ),
+      "unexpected-detection",
+    );
+  }
+});
+
+void test("launching through a menu requires the right route, a new window, and full cleanup", () => {
+  const result = {
+    code: 0,
+    interrupted: false,
+    releaseUnconfirmed: false,
+    foregroundRestored: true,
+    shellRestored: true,
+    fixtureStopped: true,
+    shortcutRemoved: true,
+    catalogRemoved: true,
+    launch: {
+      via: "start",
+      newProcess: true,
+      visible: true,
+      foreground: false,
+    },
+  };
+  assert.equal(shellPassed("start", result), true);
+  assert.equal(shellPassed("search", result), false);
+  for (const flag of ["newProcess", "visible"]) {
+    assert.equal(
+      shellPassed("start", {
+        ...result,
+        launch: { ...result.launch, [flag]: false },
+      }),
+      false,
+    );
+  }
+  for (const flag of [
+    "foregroundRestored",
+    "shellRestored",
+    "fixtureStopped",
+    "shortcutRemoved",
+    "catalogRemoved",
+  ]) {
+    assert.equal(shellPassed("start", { ...result, [flag]: false }), false);
+  }
+  const systemTool = { route: "settings", opened: true, closed: true };
+  assert.equal(shellPassed("settings", { ...result, systemTool }), true);
+  assert.equal(shellPassed("explorer", { ...result, systemTool }), false);
+  assert.equal(
+    shellPassed("settings", {
+      ...result,
+      systemTool: { ...systemTool, closed: false },
+    }),
+    false,
+  );
+  const taskbar = {
+    attempted: true,
+    stopped: true,
+    pinned: true,
+    unpinned: true,
+    restored: true,
+  };
+  assert.equal(shellPassed("taskbar-cold", { ...result, taskbar }), true);
+  for (const key of Object.keys(taskbar)) {
+    assert.equal(
+      shellPassed("taskbar-cold", {
+        ...result,
+        taskbar: { ...taskbar, [key]: false },
+      }),
+      false,
+    );
+  }
+});
+
+void test("a cold taskbar launch needs evidence that switching alone cannot supply", () => {
+  const product = { ...detected, caseId: "P12m", classified: { W12: 1 } };
+  const events = { ...maximize.events, switches: 1 };
+  assert.equal(
+    compareTrial("taskbar-cold", { ...maximize, events }, product, false),
+    "os-evidence-mismatch",
+  );
+  const launched = { ...maximize, events: { ...events, launched: true } };
+  assert.equal(compareTrial("taskbar-cold", launched, product, false), null);
+  assert.equal(
+    compareTrial("taskbar-cold", launched, product, true),
+    "unexpected-detection",
+  );
+});
+
 void test("automated windows E2E checks the OS outcome, detection and production exclusion", () => {
   assert.equal(compareTrial("maximize", maximize, detected, false), null);
   assert.equal(compareTrial("maximize", maximize, excluded, true), null);
@@ -238,4 +445,109 @@ void test("automated windows E2E sums durable counts from the isolated records-v
   } finally {
     rmSync(data, { recursive: true, force: true });
   }
+});
+
+void test("real guard probes require the matching rejection or release, clean exit and neutral input", () => {
+  const proof = {
+    code: 0,
+    interrupted: false,
+    releaseUnconfirmed: false,
+    foregroundRestored: true,
+    shellRestored: true,
+  };
+  for (const route of ["guard-focus", "guard-recipient", "guard-release"]) {
+    const release = route === "guard-release";
+    const guard = {
+      route,
+      stopped: true,
+      neutral: true,
+      rejected: !release,
+      downs: +release,
+      ups: 1,
+      downVerified: release,
+    };
+    assert.equal(shellPassed(route, { ...proof, guard }), true);
+    for (const drift of [
+      { route: "other" },
+      { stopped: false },
+      { neutral: false },
+      { downs: +!release },
+      ...(release
+        ? [{ ups: 0 }, { downVerified: false }]
+        : [{ rejected: false }]),
+    ]) {
+      assert.equal(
+        shellPassed(route, { ...proof, guard: { ...guard, ...drift } }),
+        false,
+      );
+    }
+    assert.equal(
+      shellPassed(route, { ...proof, interrupted: true, guard }),
+      false,
+    );
+  }
+});
+
+void test("the common regression batches have no duplicate or conditional side-effect routes", () => {
+  const names = regressionBatches.flat();
+  assert.equal(new Set(names).size, names.length);
+  assert.deepEqual(names, selectWindowsE2ECases(names.join(",")));
+  for (const action of [
+    "taskbar-cold",
+    "chrome-tab",
+    "move-left",
+    "move-unaligned",
+  ])
+    assert.ok(!names.includes(action));
+  for (const action of [
+    "switch-twice",
+    "switch-escape",
+    "switch-return",
+    "taskbar",
+    "taskbar-click",
+    "background-min-max",
+    "select-layout",
+  ])
+    assert.ok(names.includes(action));
+});
+
+void test("two W04 results after a real re-press remain a failure and require both departure events to diagnose", () => {
+  const events = {
+    mouseCount: 0,
+    keyCount: 8,
+    repressedAfterRestore: true,
+    minimizes: 1,
+    switches: 1,
+    minimizeFollowedPress: true,
+    matchingDeparture: false,
+  };
+  const measurement = { os: { matched: true }, events };
+  const trial = {
+    ...detected,
+    caseId: "S04-repeat",
+    candidates: 2,
+    classified: { W04: 2 },
+  };
+  assert.equal(
+    compareTrial("minimize-repeat", measurement, trial, false),
+    "minimize-departure-tick-mismatch",
+  );
+  for (const missing of [
+    { minimizeFollowedPress: false },
+    { switches: 0 },
+    { matchingDeparture: true },
+  ])
+    assert.equal(
+      compareTrial(
+        "minimize-repeat",
+        { ...measurement, events: { ...events, ...missing } },
+        trial,
+        false,
+      ),
+      "detection-mismatch",
+    );
+  assert.equal(
+    compareTrial("minimize-repeat", measurement, trial, true),
+    "unexpected-detection",
+  );
 });
