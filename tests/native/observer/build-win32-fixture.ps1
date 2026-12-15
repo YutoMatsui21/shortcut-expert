@@ -11,9 +11,10 @@ $output = Join-Path (Get-Location) '.tools/sonar-observer'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $env:OBSERVER_FIXTURE_VCVARS = Join-Path $installation 'VC/Auxiliary/Build/vcvars64.bat'
 $env:OBSERVER_FIXTURE_SOURCE = Join-Path $PSScriptRoot 'observer-win32.c'
+$env:OBSERVER_FIXTURE_UIA_SOURCE = Join-Path $PSScriptRoot 'taskbar-uia.c'
 Push-Location $output
 try {
-    cmd.exe /d /c 'call "%OBSERVER_FIXTURE_VCVARS%" > nul && cl /nologo /std:c17 /LD "%OBSERVER_FIXTURE_SOURCE%" /link /out:observer-win32.dll'
+    cmd.exe /d /c 'call "%OBSERVER_FIXTURE_VCVARS%" > nul && cl /nologo /std:c17 /LD "%OBSERVER_FIXTURE_SOURCE%" "%OBSERVER_FIXTURE_UIA_SOURCE%" /link oleaut32.lib /out:observer-win32.dll'
 } finally {
     Pop-Location
 }

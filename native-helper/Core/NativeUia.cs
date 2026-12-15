@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace ShortcutExpert.Detection;
 
 // The taskbar workers use UIAutomationCore directly to avoid the WPF client proxy.
-internal static class NativeUia
+internal static partial class NativeUia
 {
     internal const int CachedEnabled = 60;
     internal const int CachedId = 61;
@@ -114,8 +114,8 @@ internal static class NativeUia
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ReadBounds(nint instance, out NativeRect value);
 
-    [DllImport("ole32.dll")]
-    private static extern int CoCreateInstance(
+    [LibraryImport("ole32.dll")]
+    private static partial int CoCreateInstance(
         in Guid clsid,
         nint outer,
         uint context,

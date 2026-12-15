@@ -152,11 +152,15 @@ EXPORT Handle GetShellWindow(void) { return 2; }
 EXPORT Handle GetWindow(Handle window, unsigned command) {
     return window == other && command == 4 ? other_owner : 0;
 }
-EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) { return 2; }
+int FixtureTrayVisible(void);
+EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) {
+    return class_name && wcscmp(class_name, L"Shell_TrayWnd") == 0 ? 620 : 2;
+}
 EXPORT Handle WindowFromPoint(Point point) { return logical; }
 EXPORT Handle WindowFromPhysicalPoint(Point point) { return physical; }
 EXPORT int IsWindowVisible(Handle window) {
-    return (window == root && !root_destroyed && !root_hidden) || window == other;
+    return window == 620 ? FixtureTrayVisible() :
+        (window == root && !root_destroyed && !root_hidden) || window == other;
 }
 EXPORT int IsWindow(Handle window) {
     return window == child || (window == root && !root_destroyed) || window == other;

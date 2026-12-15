@@ -83,6 +83,7 @@ internal static partial class Program
         InactiveCaptionCancellation();
         SnapInvocationFixtures();
         SwitchProcessLookupFailure();
+        TaskbarUiaFixtures();
         Console.WriteLine("Observer fixtures passed.");
     }
 

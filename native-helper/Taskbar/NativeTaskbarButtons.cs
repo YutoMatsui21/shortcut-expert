@@ -4,7 +4,7 @@ using Rect = System.Windows.Rect;
 
 namespace ShortcutExpert.Detection;
 
-internal static class NativeTaskbarButtons
+internal static partial class NativeTaskbarButtons
 {
     internal static Rect Bounds(nint element, bool cached)
     {
@@ -24,8 +24,14 @@ internal static class NativeTaskbarButtons
         }
         finally
         {
-            VariantClear(variant);
-            Marshal.FreeCoTaskMem(variant);
+            try
+            {
+                Marshal.ThrowExceptionForHR(VariantClear(variant));
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(variant);
+            }
         }
     }
 
@@ -105,6 +111,6 @@ internal static class NativeTaskbarButtons
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ReadProperty(nint element, int id, int ignoreDefault, nint variant);
 
-    [DllImport("oleaut32.dll")]
-    private static extern int VariantClear(nint variant);
+    [LibraryImport("oleaut32.dll")]
+    private static partial int VariantClear(nint variant);
 }
