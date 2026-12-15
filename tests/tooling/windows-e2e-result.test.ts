@@ -853,6 +853,26 @@ void test("a read-only route inventory is never evidence of a successful action"
     /preexisting-shell-surface/,
   );
   assert.deepEqual(report, data);
+  const unknown = {
+    displays,
+    blockedTools: { settings: "system-query-unavailable" },
+  };
+  const partial = {};
+  assert.throws(
+    () =>
+      checkReadiness(
+        {
+          code: 2,
+          stdout: JSON.stringify({
+            state: "system-query-unavailable",
+            data: unknown,
+          }),
+        },
+        partial,
+      ),
+    { message: "system-query-unavailable", status: "unavailable" },
+  );
+  assert.deepEqual(partial, unknown);
   const clear = {};
   checkReadiness(
     { code: 0, stdout: JSON.stringify({ state: "ready", data }) },

@@ -21,6 +21,7 @@ internal static class ShellSelectionTests
         Func<bool>[] controls =
         [
             ExistingTools,
+            QueryFailure,
             Menu,
             Pin,
             Slots,
@@ -30,6 +31,17 @@ internal static class ShellSelectionTests
             SuppressedTab,
         ];
         return controls.All(check => check());
+    }
+
+    private static bool QueryFailure()
+    {
+        string[] known = ["existing-system-window", "task-manager-elevation-boundary"];
+        const string query = "system-query-unavailable";
+        const string shell = "preexisting-shell-surface";
+        return Program.ReadinessIssue(null, known) == null
+            && Program.ReadinessIssue(null, null) == null
+            && Program.ReadinessIssue(null, [.. known, query]) == query
+            && Program.ReadinessIssue(shell, [query]) == shell;
     }
 
     private static bool SuppressedTab()

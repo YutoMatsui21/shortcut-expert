@@ -82,10 +82,19 @@ internal static class Program
         return fixture.IsWaiting() ? RunConsented(files, fixture) : 2;
     }
 
+    // Existing windows and a known elevation mismatch are valid findings.
+    // An incomplete query cannot establish readiness, even with neutral input.
+    internal static string? ReadinessIssue(string? safety, IEnumerable<string>? blockers) =>
+        safety
+        ?? blockers?.FirstOrDefault(reason =>
+            reason is not ("existing-system-window" or "task-manager-elevation-boundary")
+        );
+
     private static int CheckReadiness(bool checkInput, bool routes = false)
     {
         var blockedTools = routes ? WindowsTool.Blockers() : null;
-        string? issue = checkInput ? ShellSurface.ActivationProblem() : null;
+        var safety = checkInput ? ShellSurface.ActivationProblem() : null;
+        string? issue = ReadinessIssue(safety, blockedTools?.Values);
         var inventory = routes ? new { displays = Target.MonitorSummary(), blockedTools } : null;
         Write(issue ?? "ready", inventory);
         return issue is null ? 0 : 2;
