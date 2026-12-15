@@ -4,11 +4,13 @@ using Point = E2EWin32.Point;
 internal readonly struct ForegroundSnapshot
 {
     internal nint Window { get; }
+    internal uint InitialInput { get; }
     private uint Process { get; }
     private Point? Cursor { get; }
 
     private ForegroundSnapshot(nint window)
     {
+        InitialInput = LastInputTick();
         Window = window;
         Process = Owner(window);
         Cursor = GetCursorPos(out var cursor) ? cursor : null;
@@ -24,7 +26,28 @@ internal readonly struct ForegroundSnapshot
 
     private bool OriginalExists => Process != 0 && Owner(Window) == Process;
     internal bool IsForeground => GetForegroundWindow() == Window && OriginalExists;
-    private static bool DriverActive => Owner(GetForegroundWindow()) == Environment.ProcessId;
+
+    internal static bool Owns(nint window) => Owner(window) == Environment.ProcessId;
+
+    internal bool Unchanged =>
+        (Window == 0 ? Standby.EmptyQueue() : IsForeground) && InitialInput == LastInputTick();
+
+    internal bool FromDriver()
+    {
+        if (!OriginalExists)
+            return false;
+        try
+        {
+            using var driver = System.Diagnostics.Process.GetProcessById((int)Process);
+            return Standby.IsDriver(driver) && IsForeground;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool DriverActive => Owns(GetForegroundWindow());
 
     internal string Restore()
     {

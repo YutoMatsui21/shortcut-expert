@@ -18,6 +18,7 @@ const unavailable = new Set([
   "thread-desktop-unavailable",
   "default-thread-desktop-required",
   "foreground-window-unavailable",
+  "preexisting-shell-surface",
   "input-not-neutral",
   "input-media-key-not-neutral",
   "input-not-neutral-or-interrupted",
@@ -81,7 +82,7 @@ export class DesktopDriver {
     this.#child = spawn(driverPath, args, {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
-      env,
+      env: { ...env, WINAPP_CLI_TELEMETRY_OPTOUT: "1" },
     });
     this.#child.stdin.on("error", () => {});
     this.#child.on("error", () =>

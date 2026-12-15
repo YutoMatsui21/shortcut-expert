@@ -33,7 +33,7 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
         await Warm();
         await Change(true);
         trial.Stage = "pin-stop";
-        await trial.Focus();
+        await ReturnToAnchor();
         await trial.StopApp(stop);
         stopped = true;
         await Task.Delay(500);
@@ -90,10 +90,13 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
     {
         nint current = GetForegroundWindow();
         if (current == trial.Anchor.Handle)
+        {
+            trial.Guard(current);
             return;
+        }
         Require(App.Owns(current) || current == bar || current == menu && MenuOwner(current));
         trial.Guard(current);
-        await trial.Focus();
+        await trial.Focus(current);
     }
 
     private async Task<ShellNode[]> Buttons()

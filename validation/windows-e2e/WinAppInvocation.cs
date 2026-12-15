@@ -12,13 +12,16 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
     private Task<uint>? drag;
     private readonly CancellationTokenSource dragCancellation = new();
     private bool? childStopped;
-    private long nextEscape;
+    private StartRecovery? start;
+    private nint originalSwitcher;
+    private Task<SwitchSelection>? recoveryRead;
 
     internal bool Start(string executable, nint window, FixtureGesture gesture)
     {
         deadline = Environment.TickCount64 + (gesture.CycleToSource ? 11000 : 4000);
         if (!CanSend(window, gesture))
             return false;
+        start = gesture.StartRecovery;
         scope?.Set();
         if (gesture.KeyBatches is { } batches)
         {
@@ -27,17 +30,22 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
             return true;
         }
         if (gesture.MultiStageDrag is { } action)
-        {
-            var sequence = new TimedDrag(gesture.Start!.Value, gesture.Destination!.Value, action);
-            drag = Task.Run(() => sequence.Send(dragCancellation.Token));
-            return true;
-        }
+            return StartDrag(gesture, action);
         return child.Start(executable, $"ui {gesture.Arguments} -w {window} --json", hide: true);
+    }
+
+    private bool StartDrag(FixtureGesture gesture, FixtureAction action)
+    {
+        if (gesture.Start is not { } source || gesture.Destination is not { } destination)
+            return false;
+        var sequence = new TimedDrag(source, destination, action);
+        drag = Task.Run(() => sequence.Send(dragCancellation.Token));
+        return true;
     }
 
     private bool CanSend(nint window, FixtureGesture gesture)
     {
-        if (gesture.RequiresSelection && gesture.SwitchSelection == null)
+        if (gesture.Switcher && gesture.SwitchSelection == null)
             return false;
         if (!gesture.Overlay)
             return true;
@@ -74,10 +82,19 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
 
     private (string State, uint? ExitCode)? PollKeys(HeldKeys keys)
     {
+        if (originalSwitcher == 0 && observations.HasSwitchedWithTab)
+            RememberSwitcher();
         long now = Environment.TickCount64;
         if (switchSelection is not null && keys.NeedsPreview(now))
             return PollSelection(keys, now);
         return PollExit(keys.Poll(now));
+    }
+
+    private void RememberSwitcher()
+    {
+        nint current = E2EWin32.GetForegroundWindow();
+        if (observations.OwnsAlt && SwitchSelection.IsSwitcher(current))
+            originalSwitcher = current;
     }
 
     private (string State, uint? ExitCode)? PollSelection(HeldKeys keys, long now)
@@ -102,7 +119,7 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
     {
         if (selected.Problem is { } problem)
             return problem;
-        if (!selected.IsCurrent(deadline))
+        if (!selected.SameHost(originalSwitcher) || !selected.IsCurrent(deadline))
             return "switch-selection-proof-expired";
         if (keys.PlanNext(selected.Highlighted) is { } reason)
             return reason;
@@ -151,19 +168,38 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         return (observations.InputComplete ? "injected" : "winapp-input-incomplete", code);
     }
 
+    internal async Task<bool> StopWhilePumping()
+    {
+        long limit = Environment.TickCount64 + 5000;
+        do
+        {
+            if (Stop())
+                return true;
+            await Task.Delay(25);
+        } while (Environment.TickCount64 < limit);
+        return false;
+    }
+
     internal bool Stop()
     {
         PreventPresses();
         childStopped ??= child.Stop();
         if (drag is { IsCompleted: false })
             return false;
-        if (observations.OwnsAlt && !DismissSwitcher())
-            return false;
-        if (!observations.RecoverRelease() || childStopped != true)
+        if (!RecoverInput())
             return false;
         dragCancellation.Dispose();
         observations.StopInput();
         return true;
+    }
+
+    private bool RecoverInput()
+    {
+        if (observations.OwnsAlt && !DismissSwitcher())
+            return false;
+        if (!observations.RecoverRelease() || childStopped != true)
+            return false;
+        return start?.Poll() != false;
     }
 
     private bool DismissSwitcher()
@@ -172,23 +208,38 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
             return false;
         nint foreground = E2EWin32.GetForegroundWindow();
         string? shell = E2EWin32.ShellSwitcher(foreground);
-        if (shell == "ForegroundStaging")
-            return false;
-        observations.RecoverSwitcher(shell is null ? 0 : foreground);
-        if (shell is null)
+        if (SwitchSelection.NoSwitcher(foreground, shell))
+        {
+            observations.RecoverSwitcher(0);
             return true;
-        RequestDismissal(foreground);
+        }
+        if (CanDismiss(foreground))
+            RequestDismissal(foreground);
         return false;
+    }
+
+    private bool CanDismiss(nint foreground)
+    {
+        if (switchSelection == null || foreground != originalSwitcher)
+            return false;
+        if (!SwitchSelection.IsSwitcher(foreground) || observations.DismissalAdmitted(foreground))
+            return false;
+        return E2EWin32.OnlyLeftAlt();
     }
 
     private void RequestDismissal(nint foreground)
     {
-        if (!observations.OwnsAlt || E2EWin32.GetAsyncKeyState(0xA4) >= 0)
+        // Task View and Snap Layout can share the switcher's class. Reacquire
+        // the marked preview on the same shell window, even for recovery.
+        recoveryRead ??= SwitchSelection.Read(switchSelection!, before);
+        if (!recoveryRead.IsCompletedSuccessfully)
             return;
-        long now = Environment.TickCount64;
-        if (now < nextEscape || observations.DismissalAdmitted(foreground))
+        var proof = recoveryRead.Result;
+        recoveryRead = null;
+        if (!proof.SameHost(originalSwitcher) || !proof.IsCurrent(long.MaxValue))
             return;
-        nextEscape = now + 150;
+        observations.ConfirmSwitchSelection(proof, long.MaxValue);
+        observations.RecoverSwitcher(foreground);
         SendEscape();
     }
 
@@ -231,7 +282,7 @@ internal sealed class TimedDrag(
             () => E2EWin32.SendPointer(new(start.X + 32, start.Y), 0),
             () => E2EWin32.SendPointer(destination, 0),
             FinishDrag,
-            E2EWin32.ReleaseLeftButton,
+            () => E2EWin32.SendPointer(null, 4),
         ];
 
     private bool FinishDrag() =>
@@ -258,16 +309,29 @@ internal sealed class HeldKeys(FixtureGesture gesture, int[] batches)
     private long next;
     private uint? result;
 
-    internal bool NeedsPreview(long now) => result is null && now >= next && sent > 0;
+    internal bool NeedsPreview(long now)
+    {
+        if (sent == 0)
+            return false;
+        if (result != null || now < next)
+            return false;
+        return !gesture.CancelsSwitch || gesture.Events[sent] == 0x1b;
+    }
 
     internal string? PlanNext(bool highlighted)
     {
-        if (gesture.Events[sent] == 9)
-            return highlighted ? "switch-preview-baseline-unconfirmed" : null;
-        if (gesture.Events[sent] != -0x12)
-            return "switch-sequence-invalid";
-        if (highlighted)
-            return null;
+        return gesture.Events[sent] switch
+        {
+            0x1b => highlighted ? null : "switch-cancel-target-unconfirmed",
+            9 => highlighted ? "switch-preview-baseline-unconfirmed" : null,
+            -0x12 when highlighted => null,
+            -0x12 => PlanCycle(),
+            _ => "switch-sequence-invalid",
+        };
+    }
+
+    private string? PlanCycle()
+    {
         if (!gesture.AppendTab())
             return "switch-rim-unconfirmed";
         // Repeat the same two-event Tab batch before the final Alt release.

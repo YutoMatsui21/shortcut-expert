@@ -23,7 +23,7 @@ internal sealed class LaunchMenu(ShellTrial trial)
     internal async Task Launch(bool search)
     {
         trial.Stage = "menu-already-open";
-        Require(Closed());
+        Require(ShellSurface.MenusClosed());
         // Search's application index is updated asynchronously after SHCNE_CREATE.
         await Task.Delay(search ? 20000 : 10000);
         await OpenMenu(search);
@@ -39,7 +39,7 @@ internal sealed class LaunchMenu(ShellTrial trial)
     {
         await Restore();
         trial.Stage = "start-refresh";
-        Require(Closed() && trial.App.Stopped);
+        Require(ShellSurface.MenusClosed() && trial.App.Stopped);
         reopened = true;
         await OpenMenu(false);
         return await ResolveItem(false);
@@ -48,7 +48,7 @@ internal sealed class LaunchMenu(ShellTrial trial)
     private async Task OpenMenu(bool search)
     {
         trial.Stage = "menu-open";
-        Require(Closed() && trial.App.Stopped);
+        Require(ShellSurface.MenusClosed() && trial.App.Stopped);
         await trial.Input(
             trial.Anchor.Handle,
             search
@@ -264,19 +264,18 @@ internal sealed class LaunchMenu(ShellTrial trial)
     {
         trial.Stage = "menu-restore";
         var current = GetForegroundWindow();
-        if (current == trial.Anchor.Handle && Closed())
+        if (current == trial.Anchor.Handle && ShellSurface.MenusClosed())
             return;
         Require(trial.App.Owns(current) || ActiveMenu(current));
         trial.Guard(current);
         if (OriginalMenuOpen(current))
         {
             await trial.Input(current, FixtureGesture.Shortcut("esc", [0x1B]), recovery: true);
-            await Until(Closed);
+            await Until(ShellSurface.MenusClosed);
         }
-        await trial.Focus();
-        await Until(Closed);
+        current = GetForegroundWindow();
+        Require(current == trial.Anchor.Handle || trial.App.Owns(current));
+        await trial.Focus(current);
+        await Until(ShellSurface.MenusClosed);
     }
-
-    private static bool Closed() =>
-        ShellSurface.Menu(ShellSurface.Search) == 0 && ShellSurface.Menu(ShellSurface.Start) == 0;
 }

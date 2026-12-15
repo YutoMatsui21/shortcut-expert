@@ -41,7 +41,7 @@ internal sealed partial class ChromeFixture
         // On consecutive runs Windows may keep the standby window in front.
         // Acquire our own source first before transferring to the child job.
         Stage = "browser-anchor";
-        var preparation = anchor.Prepare();
+        var preparation = anchor.Prepare(current);
         if (!IsTabTrial || preparation != "target-ready")
             return Stage = preparation;
         return TransferFocus(anchor);

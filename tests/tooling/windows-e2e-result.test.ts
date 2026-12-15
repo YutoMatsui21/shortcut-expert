@@ -89,7 +89,7 @@ void test("cancelling a same-screen drag requires reaching the edge without cros
   const negative = {
     ...excluded,
     caseId: "N67-cancel",
-    nativeDiagnostics: { E2EKeyProcessed: 2 },
+    nativeDiagnostics: { E2EKeyProcessed: 2, E2EMouseProcessed: 2 },
   };
   const events = {
     mouseCount: 2,
@@ -228,6 +228,7 @@ const maximize = {
   events: { mouseCount: 2, keyCount: 0, locations: 1, closes: 0 },
 };
 const detected = {
+  nativeDiagnostics: { E2EKeyProcessed: 0, E2EMouseProcessed: 2 },
   valid: true,
   caseId: "P03m",
   counts: { "2026-12-03": { W03: { mouse: 1, key: 0 } } },
@@ -257,6 +258,7 @@ void test("returning to the source requires forward Tab presses and a completed 
   const actual = { os: { matched: true }, events };
   const proof = {
     E2EKeyProcessed: 8,
+    E2EMouseProcessed: 0,
     W01Started: 1,
     W01TabDown: 3,
     W01Released: 1,
@@ -296,7 +298,10 @@ void test("returning to the source requires forward Tab presses and a completed 
       ),
       "os-evidence-mismatch",
     );
-  const normal = { ...trial, nativeDiagnostics: { E2EKeyProcessed: 0 } };
+  const normal = {
+    ...trial,
+    nativeDiagnostics: { E2EKeyProcessed: 0, E2EMouseProcessed: 0 },
+  };
   assert.equal(compareTrial("switch-return", actual, normal, true), null);
   const four = { ...actual, events: { ...events, tabCount: 4, keyCount: 10 } };
   assert.equal(compareTrial("switch-return", four, normal, true), null);
@@ -314,7 +319,9 @@ void test("every Shell follow-up must reach the test detector, including release
     };
     function result(received: number | null, normal = false) {
       const nativeDiagnostics =
-        received === null ? null : { E2EKeyProcessed: received };
+        received === null
+          ? null
+          : { E2EKeyProcessed: received, E2EMouseProcessed: 0 };
       return compareTrial(
         action,
         measurement,
@@ -453,7 +460,18 @@ void test("a cold taskbar launch needs evidence that switching alone cannot supp
 
 void test("automated windows E2E checks the OS outcome, detection and production exclusion", () => {
   assert.equal(compareTrial("maximize", maximize, detected, false), null);
-  assert.equal(compareTrial("maximize", maximize, excluded, true), null);
+  assert.equal(
+    compareTrial(
+      "maximize",
+      maximize,
+      {
+        ...excluded,
+        nativeDiagnostics: { E2EKeyProcessed: 0, E2EMouseProcessed: 0 },
+      },
+      true,
+    ),
+    null,
+  );
   assert.equal(
     compareTrial(
       "maximize",
@@ -534,26 +552,64 @@ void test("automated windows E2E sums durable counts from the isolated records-v
   }
 });
 
+const restoredDesktop = {
+  code: 0,
+  interrupted: false,
+  releaseUnconfirmed: false,
+  foregroundRestored: true,
+  shellRestored: true,
+};
+
+void test("shell recovery must dismiss the verified surface and restore its source", () => {
+  const proof = restoredDesktop;
+  for (const outcome of [
+    "start-restored",
+    "start-absent",
+    "start-ownership-unconfirmed",
+    null,
+  ]) {
+    const guard = {
+      route: "guard-start",
+      neutral: true,
+      stopped: true,
+      startRecovery: outcome,
+    };
+    assert.equal(
+      shellPassed("guard-start", { ...proof, guard }),
+      outcome === "start-restored",
+    );
+  }
+  for (const switchCancelled of [true, false]) {
+    const guard = {
+      route: "guard-switch",
+      neutral: true,
+      stopped: true,
+      switchCancelled,
+    };
+    assert.equal(
+      shellPassed("guard-switch", { ...proof, guard }),
+      switchCancelled,
+    );
+  }
+});
+
 void test("real guard probes require the matching rejection or release, clean exit and neutral input", () => {
-  const proof = {
-    code: 0,
-    interrupted: false,
-    releaseUnconfirmed: false,
-    foregroundRestored: true,
-    shellRestored: true,
-  };
+  const proof = restoredDesktop;
   for (const route of [
     "guard-focus",
     "guard-recipient",
     "guard-release",
     "guard-key",
+    "guard-idle",
   ]) {
-    const release = route === "guard-release" || route === "guard-key";
+    const release = ["guard-release", "guard-key", "guard-idle"].includes(
+      route,
+    );
     const guard = {
       route,
       stopped: true,
       neutral: true,
-      rejected: !release,
+      rejected: !release || route === "guard-idle",
       downs: +release,
       ups: +release,
       downVerified: release,
@@ -564,6 +620,7 @@ void test("real guard probes require the matching rejection or release, clean ex
       { stopped: false },
       { neutral: false },
       { downs: +!release },
+      ...(route === "guard-idle" ? [{ rejected: false }] : []),
       ...(release
         ? [{ ups: 0 }, { downVerified: false }]
         : [{ rejected: false }, { ups: 1 }]),
@@ -617,7 +674,7 @@ void test("two W04 results after a real re-press remain a failure and require bo
   const trial = {
     ...detected,
     caseId: "S04-repeat",
-    nativeDiagnostics: { E2EKeyProcessed: 8 },
+    nativeDiagnostics: { E2EKeyProcessed: 8, E2EMouseProcessed: 0 },
     candidates: 2,
     classified: { W04: 2 },
   };
@@ -643,4 +700,104 @@ void test("two W04 results after a real re-press remain a failure and require bo
     compareTrial("minimize-repeat", measurement, trial, true),
     "unexpected-detection",
   );
+});
+
+void test("mouse exclusions require delivery to the test helper and no admission in production", () => {
+  for (const [received, normal, expected] of [
+    [2, false, null],
+    [0, true, null],
+    [1, false, "helper-input-mismatch"],
+    [0, false, "helper-input-mismatch"],
+    [2, true, "helper-input-mismatch"],
+    [undefined, true, "helper-input-mismatch"],
+  ] as const) {
+    const trial = {
+      ...excluded,
+      caseId: "N01-same",
+      nativeDiagnostics: { E2EMouseProcessed: received, E2EKeyProcessed: 0 },
+    };
+    assert.equal(compareTrial("same-click", maximize, trial, normal), expected);
+  }
+});
+
+void test("Escape must itself cancel the pending switch, not arrive after cancellation", () => {
+  const events = {
+    mouseCount: 0,
+    keyCount: 6,
+    tabCount: 1,
+    switcher: "XamlExplorerHostIslandWindow",
+  };
+  const result = (esc: number) =>
+    compareTrial(
+      "switch-escape",
+      { os: { matched: true }, events },
+      {
+        ...excluded,
+        caseId: "N01-escape",
+        nativeDiagnostics: {
+          E2EKeyProcessed: 6,
+          E2EMouseProcessed: 0,
+          W01Started: 1,
+          W01TabDown: 1,
+          W01Released: 0,
+          W01Cancelled: 1,
+          W01EscapeCancelled: esc,
+          W01Completed: 0,
+        },
+      },
+      false,
+    );
+  assert.equal(result(1), null);
+  assert.equal(result(0), "switch-proof-mismatch");
+});
+
+void test("taskbar controls distinguish modifier and empty-slot rejection from a missing snapshot", () => {
+  for (const [name, id, keys, chord, reason] of [
+    [
+      "taskbar-modifier",
+      "N12-modifier",
+      6,
+      "W12KeyChordRejected",
+      "W12ModifierRejected",
+    ],
+    [
+      "taskbar-empty",
+      "N12-empty",
+      4,
+      "W12KeyChordAccepted",
+      "W12EmptySlotRejected",
+    ],
+  ] as const) {
+    const events = { mouseCount: 0, keyCount: keys, switches: 1 };
+    const base = {
+      E2EMouseProcessed: 0,
+      E2EKeyProcessed: keys,
+      W12KeyChordAccepted: 0,
+      W12KeyChordRejected: 0,
+      W12ResultConfirmed: 0,
+      W12ModifierRejected: 0,
+      W12EmptySlotRejected: 0,
+      W12SnapshotRejected: Number(id === "N12-empty"),
+      [chord]: 1,
+      [reason]: 1,
+    };
+    const result = (override: Record<string, number>) =>
+      compareTrial(
+        name,
+        { os: { matched: true }, events },
+        {
+          ...excluded,
+          caseId: id,
+          nativeDiagnostics: { ...base, ...override },
+        },
+        false,
+      );
+    assert.equal(result({}), null);
+    for (const missing of [
+      { [reason]: 0 },
+      { [chord]: 0 },
+      { W12ResultConfirmed: 1 },
+    ])
+      assert.equal(result(missing), "taskbar-proof-mismatch");
+  }
 });

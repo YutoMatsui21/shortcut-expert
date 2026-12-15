@@ -65,6 +65,7 @@ internal sealed class ShellNode
 // No tree, selector, exception message or command line goes into reports.
 internal enum ShellRoot
 {
+    AppsList,
     SnapAssistRoot,
     NotificationCenterGrid,
 }

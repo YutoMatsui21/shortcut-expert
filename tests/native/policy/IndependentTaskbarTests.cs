@@ -85,6 +85,7 @@ internal static partial class Program
             "taskbar diagnostics identify key, layout, and confirmation boundaries",
             TaskbarDiagnostics
         );
+        Check("taskbar exclusion reasons require direct evidence", TaskbarExclusions);
         Check(
             "taskbar diagnostics reject expiry during confirmation",
             () => TaskbarDiagnosticExpiry(TaskbarExpiryStage.Confirmation)
@@ -123,6 +124,30 @@ internal static partial class Program
         replay.At = 125;
         detector.Complete(detector.BeginQuery(103), replay.Layout, 7, null);
         Equal(winStillDown ? 1 : 0, replay.Output.Count);
+    }
+
+    private static void TaskbarExclusions()
+    {
+        foreach (string mode in new[] { "empty", "stale", "unknown", "modifier", "no-win" })
+        {
+            var replay = new TaskbarReplay("key", "valid");
+            var detector = replay.Detector;
+            var reasons = new List<WindowDiagnosticReason>();
+            detector.Diagnostic = reasons.Add;
+            detector.Complete(
+                detector.BeginQuery(50),
+                mode == "unknown" ? TaskbarSnapshot.Unknown : replay.Layout,
+                7,
+                null
+            );
+            replay.At = mode == "stale" ? 801 : 100;
+            if (mode != "no-win")
+                detector.Key(new(VK_LWIN, true, false, false));
+            detector.Key(new(0x30, true, false, mode is "modifier" or "no-win") { WinDown = true });
+            Equal(mode == "empty", reasons.Contains(WindowDiagnosticReason.W12EmptySlotRejected));
+            Equal(mode == "modifier", reasons.Contains(WindowDiagnosticReason.W12ModifierRejected));
+            Equal(0, replay.Output.Count);
+        }
     }
 
     private static void TaskbarDiagnostics()

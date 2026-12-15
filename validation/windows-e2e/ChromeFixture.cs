@@ -101,6 +101,14 @@ internal sealed partial class ChromeFixture(string route, string cli) : IDisposa
         return now - idleSince >= 700;
     }
 
+    internal bool OwnsMain(nint window)
+    {
+        if (window == 0 || browser.Exited)
+            return false;
+        using var instance = Process.GetProcessById((int)Id);
+        return instance.MainWindowHandle == window;
+    }
+
     internal bool OwnsWindow
     {
         get

@@ -91,9 +91,10 @@ internal sealed class FixtureGesture(
     internal CaptionButton? Button { get; init; }
     internal bool Switcher { get; init; }
     internal bool CycleToSource { get; init; }
-    internal bool RequiresSelection => Switcher && !Events.Contains(0x1b);
+    internal bool CancelsSwitch => Switcher && Events.Contains(0x1b);
     internal bool Overlay { get; set; }
     internal TaskbarPointReader? TaskbarPoint { get; set; }
+    internal StartRecovery? StartRecovery { get; set; }
     internal SwitchPreview? SwitchSelection { get; set; }
     internal Point? Destination { get; init; }
     internal FixtureAction? MultiStageDrag { get; init; }

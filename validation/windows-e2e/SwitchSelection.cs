@@ -15,6 +15,11 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
             surface.Contains(Bounds) && Bounds.Width * (long)Bounds.Height is > 0 and <= 20000000;
     }
 
+    internal bool SameHost(nint original) => original != 0 && Window == original;
+
+    internal static bool NoSwitcher(nint foreground, string? shell) =>
+        foreground != 0 && shell == null;
+
     internal bool IsCurrent(long deadline)
     {
         long now = Environment.TickCount64;
@@ -164,9 +169,12 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
         );
     }
 
-    private static bool IsSwitcher(nint window) =>
-        GetForegroundWindow() == window
-        && InputDesktopName() == "Default"
+    internal static bool IsSwitcher(nint window) =>
+        GetForegroundWindow() == window && InputDesktopName() == "Default" && Visible(window);
+
+    private static bool Visible(nint window) =>
+        IsWindowVisible(window)
+        && !Cloaked(window)
         && ShellSwitcher(window) is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame";
 
     private static bool Hit(nint window, Rectangle r)

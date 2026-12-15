@@ -7,7 +7,7 @@ internal sealed class FixtureKeys
 {
     private readonly List<int> down = [];
     private readonly HashSet<int> denied = [];
-    private readonly nuint recoveryTag =
+    internal readonly nuint RecoveryTag =
         (nuint)BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)) | 1;
     internal bool AltHeld => down.Contains(0xA4);
     internal bool Empty => down.Count == 0;
@@ -44,7 +44,7 @@ internal sealed class FixtureKeys
     // The recovery marker is private to this one gesture and never admits
     // injected input to the product. Recheck ownership at the actual hook.
     internal bool IsRecovery(KeyData packet) =>
-        packet.Extra == recoveryTag && packet.Released && (packet.Flags & 0x12) == 0x10;
+        packet.Extra == RecoveryTag && packet.Released && (packet.Flags & 0x12) == 0x10;
 
     internal bool BlockRecovery(KeyData packet) =>
         !IsRecovery(packet) || !down.Remove(packet.SideKey);
@@ -64,7 +64,7 @@ internal sealed class FixtureKeys
     private bool StillPressed(int key) => down.Contains(key) && GetAsyncKeyState(key) < 0;
 
     private bool TryRelease(int key) =>
-        InputDesktopName() == "Default" && SendRecoveryRelease(key, recoveryTag);
+        InputDesktopName() == "Default" && SendRecoveryRelease(key, RecoveryTag);
 
     internal static bool TestOwnership()
     {
@@ -89,6 +89,6 @@ internal sealed class FixtureKeys
         keys.External(user);
         return keys.Empty
             && keys.Block(up, false)
-            && keys.BlockRecovery(up with { Extra = keys.recoveryTag });
+            && keys.BlockRecovery(up with { Extra = keys.RecoveryTag });
     }
 }

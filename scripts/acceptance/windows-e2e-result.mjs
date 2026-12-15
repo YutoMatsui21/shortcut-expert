@@ -467,16 +467,38 @@ export function compareTrial(action, measurement, trial, normalBuild) {
 function inputEvidenceProblem(sample, events, trial, normalBuild) {
   if (!helperInputMatches(events, trial, normalBuild))
     return "helper-input-mismatch";
-  if (normalBuild || !sample.switcher) return null;
+  if (normalBuild) return null;
+  if (!sample.switcher)
+    return taskbarEvidenceProblem(sample.caseId, trial.nativeDiagnostics);
   return switchVerified(sample, events, trial.nativeDiagnostics)
     ? null
     : "switch-proof-mismatch";
 }
 
 function helperInputMatches(events, trial, normalBuild) {
-  if (events.keyCount === 0) return true;
-  const processed = trial.nativeDiagnostics?.E2EKeyProcessed;
-  return processed === (normalBuild ? 0 : events.keyCount);
+  const proof = trial.nativeDiagnostics;
+  return (
+    proof?.E2EKeyProcessed === (normalBuild ? 0 : events.keyCount) &&
+    proof.E2EMouseProcessed === (normalBuild ? 0 : events.mouseCount)
+  );
+}
+
+function taskbarEvidenceProblem(id, proof) {
+  if (id !== "N12-empty" && id !== "N12-modifier") return null;
+  const empty = id === "N12-empty";
+  const expected = {
+    W12KeyChordAccepted: Number(empty),
+    W12KeyChordRejected: Number(!empty),
+    W12ModifierRejected: Number(!empty),
+    W12SnapshotRejected: Number(empty),
+    W12EmptySlotRejected: Number(empty),
+    W12ResultConfirmed: 0,
+  };
+  return Object.entries(expected).every(
+    ([name, value]) => proof[name] === value,
+  )
+    ? null
+    : "taskbar-proof-mismatch";
 }
 
 function switchVerified(sample, events, diagnostics) {
@@ -494,7 +516,12 @@ function switchVerified(sample, events, diagnostics) {
 }
 
 function escapeVerified(diagnostics) {
-  return diagnostics.W01Released === 0 && diagnostics.W01Cancelled === 1;
+  return (
+    diagnostics.W01Released === 0 &&
+    diagnostics.W01Completed === 0 &&
+    diagnostics.W01Cancelled === 1 &&
+    diagnostics.W01EscapeCancelled === 1
+  );
 }
 
 function returnedToSource(diagnostics) {

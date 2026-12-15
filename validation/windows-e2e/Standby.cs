@@ -69,7 +69,7 @@ internal sealed class Standby(
         }
     }
 
-    private static bool IsDriver(System.Diagnostics.Process other) =>
+    internal static bool IsDriver(System.Diagnostics.Process other) =>
         Environment.ProcessPath is { } file
         && other.MainModule?.FileName == file
         && !other.HasExited;
@@ -94,8 +94,7 @@ internal sealed class Standby(
         var input = new DriverCommands();
         if (!input.Authorized())
             return 2;
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        var snapshot = ForegroundSnapshot.Capture();
+        var snapshot = input.Source;
         var shell = new ShellTrial(cli, input);
         using var form = shell.Anchor;
         return new Standby(input, shell, snapshot).RunLoop();
@@ -121,6 +120,8 @@ internal sealed class Standby(
     {
         using var context = new ApplicationContext();
         using var timer = new System.Windows.Forms.Timer { Interval = 80 };
+        if (!original.Unchanged)
+            return 2;
         ShowAnchor();
         started = Environment.TickCount64;
         timer.Tick += async (_, _) =>
@@ -138,7 +139,9 @@ internal sealed class Standby(
 
     private bool Prepare()
     {
-        if (Anchor.Prepare() == "target-ready")
+        if (LastInputTick() != original.InitialInput)
+            return false;
+        if (Anchor.Prepare(original.Window) == "target-ready")
         {
             ready = true;
             Program.Write("standing-by", Target.MonitorSummary());

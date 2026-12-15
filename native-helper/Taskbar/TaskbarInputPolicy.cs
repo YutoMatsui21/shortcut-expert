@@ -124,10 +124,16 @@ internal sealed class TaskbarConfirmation
 
     internal void Clear() => pending.Clear();
 
-    internal static bool Valid(TaskbarPending value) =>
-        KnownSnapshot(value.Snapshot)
-        && ValidSlot(value)
-        && value.At - value.SnapshotAt is >= 0 and <= 750;
+    internal static bool Valid(TaskbarPending value) => Fresh(value) && ValidSlot(value);
+
+    internal static bool EmptyNumber(TaskbarPending value) =>
+        value.Origin == "key" && value.Slot is >= 1 and <= 10 && BeyondEnd(value);
+
+    private static bool BeyondEnd(TaskbarPending value) =>
+        Fresh(value) && value.Snapshot.Items.Length > 0 && value.Slot > value.Snapshot.Items.Length;
+
+    private static bool Fresh(TaskbarPending value) =>
+        KnownSnapshot(value.Snapshot) && value.At - value.SnapshotAt is >= 0 and <= 750;
 
     private static bool KnownSnapshot(TaskbarSnapshot snapshot) =>
         snapshot.Error is null && snapshot.Root != 0;

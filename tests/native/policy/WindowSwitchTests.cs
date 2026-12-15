@@ -28,6 +28,8 @@ internal static class WindowSwitchTests
             CheckAsyncNeutral();
             CheckMissingForeground();
             CheckGapRelease();
+            CheckGapClock();
+            CheckEscapeReason();
             CheckShellIdentities();
             CheckTransientRelease();
             CheckUnrelatedInputs();
@@ -730,6 +732,50 @@ internal static class WindowSwitchTests
             injected.Neutral(new(0, 22, true));
             injected.Key(new(0, 24, 9, true, true, null));
             Check("neutral cannot admit injected Tab", !injected.Pending);
+        }
+
+        private void CheckGapClock()
+        {
+            foreach (
+                var (gap, stamp, pass) in new[]
+                {
+                    (90u, 89u, false),
+                    (90u, 90u, true),
+                    (90u, 91u, true),
+                    (0u, uint.MaxValue, false),
+                    (uint.MaxValue, 1u, true),
+                }
+            )
+            {
+                var p = Key();
+                p.Poll(new(0, 22, null, null, a, gap));
+                p.NativeForeground(
+                    new(0, 25, 98, 98, null, unchecked(gap - 10), stamp, KnownStaging: true)
+                );
+                p.Key(new(0, 30, 0xa4, false, false, null));
+                Foreground(p, b, 40);
+                Check(
+                    "a Shell event must not predate the observed gap " + stamp,
+                    (p.Poll(new(0, 340, b, null))?.Target == b) == pass
+                );
+            }
+        }
+
+        private void CheckEscapeReason()
+        {
+            foreach (bool early in new[] { false, true })
+            {
+                var p = Key();
+                var reasons = new List<WindowDiagnosticReason>();
+                p.Diagnostic = reasons.Add;
+                if (early)
+                    p.Cancel();
+                p.Key(new(0, 24, 0x1b, true, false, null));
+                Check(
+                    "Escape reason at live cancellation " + early,
+                    reasons.Contains(WindowDiagnosticReason.W01EscapeCancelled) != early
+                );
+            }
         }
 
         private void CheckGapRelease()

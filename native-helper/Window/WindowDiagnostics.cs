@@ -217,6 +217,10 @@ internal enum WindowDiagnosticReason
     ReleaseAfterFar,
     ReleaseAfterUnavailable,
     E2EKeyProcessed,
+    E2EMouseProcessed,
+    W01EscapeCancelled,
+    W12ModifierRejected,
+    W12EmptySlotRejected,
 }
 
 internal sealed record WindowDiagnosticSummary(int Generation, Dictionary<string, int> Counts);

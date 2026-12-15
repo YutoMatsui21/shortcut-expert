@@ -62,10 +62,10 @@ internal sealed partial class Target : Form
             doubleClicks++;
     }
 
-    internal string Prepare()
+    internal string Prepare(nint peer = 0)
     {
         nint window = Handle;
-        Activate(window);
+        Activate(window, peer);
         if (Issue(window) is { } issue)
             return issue;
         if (!action.FromCaption() && action.Caption() == null)
@@ -89,15 +89,24 @@ internal sealed partial class Target : Form
         return Environment.TickCount64 - verifiedSince >= 140 ? "target-ready" : "target-rendering";
     }
 
-    internal static void Activate(nint window)
+    internal static void Activate(nint window, nint peer)
     {
-        if (GetForegroundWindow() != window)
-        {
-            SetActiveWindow(window);
-            SetForegroundWindow(window);
-            if (GetForegroundWindow() != window && Neutral())
-                ActivateWithThread(window, GetForegroundWindow());
-        }
+        nint current = GetForegroundWindow();
+        if (!CanTransfer(window, current, peer))
+            return;
+        if (!Neutral() || InputDesktopName() != "Default")
+            return;
+        SetActiveWindow(window);
+        SetForegroundWindow(window);
+        if (GetForegroundWindow() == current && Neutral())
+            ActivateWithThread(window, current);
+    }
+
+    private static bool CanTransfer(nint window, nint current, nint peer)
+    {
+        if (current == window || current == 0)
+            return false;
+        return current == peer || ForegroundSnapshot.Owns(current);
     }
 
     internal static void ActivateWithThread(nint window, nint peer)

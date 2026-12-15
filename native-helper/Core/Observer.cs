@@ -477,6 +477,16 @@ internal sealed class Observer : IDisposable
             return false;
         }
 #endif
+        bool result = ProcessMouse(message, mouse);
+#if WINDOWS_E2E
+        if (message is 0x201 or 0x202 or 0x204 or 0x205)
+            windowDiagnostic?.Invoke(WindowDiagnosticReason.E2EMouseProcessed);
+#endif
+        return result;
+    }
+
+    private bool ProcessMouse(nint message, MouseData mouse)
+    {
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
         {

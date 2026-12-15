@@ -119,15 +119,22 @@ internal sealed class TaskbarDetector(
         if (facts.Down)
             mouse = null;
         int slot = ReadSlot(facts);
-        bool accepted = slot != 0 && facts.IsWinChord;
-        if (facts.IsDigitPress)
-            Diagnostic?.Invoke(
-                accepted
-                    ? WindowDiagnosticReason.W12KeyChordAccepted
-                    : WindowDiagnosticReason.W12KeyChordRejected
-            );
-        if (accepted)
+        if (slot != 0 && facts.IsWinChord)
+        {
+            Diagnostic?.Invoke(WindowDiagnosticReason.W12KeyChordAccepted);
             Add(new("key", slot, snapshot, snapshotAt, snapshotProcess));
+        }
+        else if (facts.IsDigitPress)
+            ReportRejected(facts);
+    }
+
+    private void ReportRejected(KeyFacts facts)
+    {
+        if (Diagnostic is not { } report)
+            return;
+        report(WindowDiagnosticReason.W12KeyChordRejected);
+        if (facts is { Modifiers: true, WinDown: true, Injected: false } && keys.ProtectsWinPress)
+            report(WindowDiagnosticReason.W12ModifierRejected);
     }
 
     private int ReadSlot(KeyFacts facts)
@@ -214,6 +221,8 @@ internal sealed class TaskbarDetector(
         if (!TaskbarConfirmation.Valid(fact))
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.W12SnapshotRejected);
+            if (Diagnostic != null && TaskbarConfirmation.EmptyNumber(fact))
+                Diagnostic(WindowDiagnosticReason.W12EmptySlotRejected);
             return;
         }
         if (pending.Count >= 16)

@@ -20,7 +20,7 @@
 - Esc、同じウィンドウへの復帰、別入力・追加修飾、注入、競合、入力に先行するイベント、遅着した不一致イベント、SWITCHEND／foregroundのみを除外。アプリ側の自動foreground変更との完全な因果証明は未達。
 - Alt+Tab中の**Shell中間ウィンドウ**は、それ自体を成立根拠としない。入力開始時と同じShell processに限り、可視switcher・不可視ForegroundStaging・同一Shellの不可視switcher UIを限定的に通過扱いとする。中間HWNDの一致や可視イベント到着を必須にせず、その後の**新しい通常ウィンドウforegroundと最終照会の一致**を必要とする。別process・不明状態への移行は取消す。
 - [キーのフック](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc)は非同期状態の更新より先に実行される。Altから始まった候補で、押下を観測してから50ms未満かつAlt保持中だけ、中立サンプルで保持情報を消さない。注入、他の入力や解放の判定は継続する。
-- Altを保持したTab入力後、切替先の確認前に、前面の二重照会が開始窓から上記のShell中間ウィンドウへの遷移をまたぐことがある。2回目のHWNDが再確認時も同じなら、その照会は判定に使わず次を待つ。[非アクティブ化時にHWNDが空になった](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getforegroundwindow)場合は、そこから50ms以内かつAlt解放前に、同じShellの中間窓を示す新しいforegroundイベントを要求する。確認前にAltを離せば、解放時の窓にかかわらず取り消す。候補の期限は延長しない。解放後の不一致、未確認のHWND、別の通常窓、確認のない空白は取り消す。
+- Altを保持したTab入力後、切替先の確認前に、前面の二重照会が開始窓から上記のShell中間ウィンドウへの遷移をまたぐことがある。2回目のHWNDが再確認時も同じなら、その照会は判定に使わず次を待つ。[非アクティブ化時にHWNDが空になった](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getforegroundwindow)場合は、そこから50ms以内かつAlt解放前に、同じShellの中間窓を示す新しいforegroundイベントを要求する。空白を観測したWindowsのtickより前に生成されたイベントは、後から届いても使わない。確認前にAltを離せば、解放時の窓にかかわらず取り消す。候補の期限は延長しない。解放後の不一致、未確認のHWND、別の通常窓、確認のない空白は取り消す。
 - 入力hookとWinEventの**Windows message timestampを直接比較**し、DWORD wrapを考慮する。イベント時刻をStopwatch時刻へ換算しない。期限計測だけStopwatchを用いる。この区別は実入力での見逃しを防ぐための設計理由。
 
 **既知の未対応**：Edgeのタブ切替は対象外。通常のEdgeウィンドウへのAlt+Tabは同一性を確証できず、現行キー経路では保守的に非計上。直接クリックも対象条件を満たす場合のみ。一般利用環境での成立性・未検証ケースは[#29](https://github.com/YutoMatsui21/shortcut-expert/issues/29)と[#47](https://github.com/YutoMatsui21/shortcut-expert/issues/47)で扱う。1操作へのWin+数字追加候補は将来の[#96](https://github.com/YutoMatsui21/shortcut-expert/issues/96)。

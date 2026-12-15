@@ -252,7 +252,6 @@ function isolatedEnvironment(data) {
   const env = {
     ...developmentEnvironment(),
     COACH_TEST_DATA_DIR: data,
-    WINAPP_CLI_TELEMETRY_OPTOUT: "1",
   };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_RENDERER_URL;
@@ -349,10 +348,7 @@ export async function runBuild(config, options) {
 }
 
 export async function runShell(config, shellRoute, report, measure) {
-  const driver = new DesktopDriver(
-    { ...config, shellRoute },
-    { ...process.env, WINAPP_CLI_TELEMETRY_OPTOUT: "1" },
-  );
+  const driver = new DesktopDriver({ ...config, shellRoute }, process.env);
   let reason;
   try {
     await driver.expect("awaiting-activation");
@@ -379,6 +375,14 @@ function confirmed(proof, ...fields) {
 function guardPassed(route, guard) {
   if (guard?.route !== route || !confirmed(guard, "stopped", "neutral"))
     return false;
+  if (route === "guard-switch") return guard.switchCancelled === true;
+  if (route === "guard-start") return guard.startRecovery === "start-restored";
+  return guardInputPassed(route, guard);
+}
+
+function guardInputPassed(route, guard) {
+  if (route === "guard-idle")
+    return guard.rejected === true && releasedPress(guard);
   return route === "guard-release" || route === "guard-key"
     ? releasedPress(guard)
     : rejectedClick(route, guard);

@@ -221,6 +221,10 @@ internal static partial class E2EWin32
         return info.Tick;
     }
 
+    internal static bool OnlyLeftAlt() =>
+        GetAsyncKeyState(0xA4) < 0
+        && neutralKeys.All(key => key is 0x12 or 0xA4 || GetAsyncKeyState(key) >= 0);
+
     internal static bool Neutral() => neutralKeys.All(key => GetAsyncKeyState(key) >= 0);
 
     internal static string? NonNeutralInputIssue(Func<int, short> readKey)
@@ -241,7 +245,7 @@ internal static partial class E2EWin32
             == "input-not-neutral"
         && NonNeutralInputIssue(key => key == 1 ? (short)-1 : (short)0) == "input-not-neutral";
 
-    // Emergency release for an observed test drag after WinApp CLI has stopped. x64 INPUT layout.
+    // Emergency release for an observed test button after WinApp CLI has stopped. x64 INPUT layout.
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     private struct MouseReleaseInput
     {
@@ -253,14 +257,17 @@ internal static partial class E2EWin32
 
         [FieldOffset(20)]
         internal uint Flags;
+
+        [FieldOffset(32)]
+        internal nuint Extra;
     }
 
     [DllImport("user32.dll")]
     private static extern uint SendInput(uint count, ref MouseReleaseInput input, int size);
 
-    internal static bool ReleaseLeftButton()
+    internal static bool SendButtonRelease(int button, nuint tag)
     {
-        var input = new MouseReleaseInput { Flags = 4 };
+        var input = new MouseReleaseInput { Flags = button == 1 ? 4u : 16u, Extra = tag };
         return SendInput(1, ref input, Marshal.SizeOf<MouseReleaseInput>()) == 1;
     }
 

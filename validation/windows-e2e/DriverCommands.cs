@@ -8,13 +8,20 @@ internal sealed class DriverCommands
 
     internal DriverCommands() => new Thread(Read) { IsBackground = true }.Start();
 
-    internal bool Authorized()
+    internal ForegroundSnapshot Source { get; private set; }
+
+    internal bool Authorized(bool requireDriver = false)
     {
         if (!WaitForPermission())
             return false;
-        if (E2EWin32.NonNeutralInputIssue(E2EWin32.GetAsyncKeyState) is not { } issue)
-            return true;
-        Program.Write(issue);
+        var problem = ShellSurface.ActivationProblem();
+        if (problem == null)
+        {
+            Source = ForegroundSnapshot.Capture();
+            if (!requireDriver || Source.FromDriver())
+                return Source.Unchanged;
+        }
+        Program.Write(problem ?? "driver-source-unconfirmed");
         return false;
     }
 

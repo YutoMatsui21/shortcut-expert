@@ -61,7 +61,7 @@ internal sealed class Observations : IDisposable
 
     private void ObserveBrowserPreparation(nint hwnd, uint browser)
     {
-        if (input != null)
+        if (input != null && idleSince == null)
             return;
         GetWindowThreadProcessId(hwnd, out var owner);
         anchorForeground |= owner == Environment.ProcessId;
@@ -69,8 +69,23 @@ internal sealed class Observations : IDisposable
     }
 
     internal bool Active => events.All(hook => hook != 0);
-    internal string? Interruption => input?.Interruption;
+    private uint? idleSince;
+    internal string? Interruption => input?.Interruption ?? IdleProblem();
+
+    private string? IdleProblem() =>
+        idleSince is { } tick && LastInputTick() != tick ? "input-between-trials" : null;
+
+    internal bool WatchIdle(uint since)
+    {
+        if (!Begin(0, 0, new("", [])))
+            return false;
+        StopInput();
+        idleSince = since;
+        return Interruption == null;
+    }
+
     internal bool OwnsAlt => input?.OwnsAlt == true;
+    internal bool HasSwitchedWithTab => input?.TabCount > 0;
     internal bool HoldingLeft => input?.HoldingLeft == true;
     internal bool InputComplete => input?.Complete == true;
 
@@ -98,6 +113,8 @@ internal sealed class Observations : IDisposable
 
     internal bool Begin(nint target, nint switchTarget, FixtureGesture gesture)
     {
+        if (Interruption != null)
+            return false;
         // Install after the product arms, so the verifier sees the chain before the product.
         StopMonitoring();
         nint module = GetModuleHandleW(null);
@@ -132,6 +149,7 @@ internal sealed class Observations : IDisposable
 
     internal void StopMonitoring()
     {
+        idleSince = null;
         input = null;
         if (mouse != 0)
             UnhookWindowsHookEx(mouse);

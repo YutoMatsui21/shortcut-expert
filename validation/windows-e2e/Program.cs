@@ -29,6 +29,8 @@ internal static class Program
         [
             FixtureInput.TestCancellation,
             FixtureKeys.TestOwnership,
+            FixtureButtons.TestRecovery,
+            StartRecovery.TestSequence,
             TestInputReadiness,
             SwitchPreview.TestSelection,
             Target.TestMonitorRules,
@@ -78,7 +80,7 @@ internal static class Program
 
     private static int CheckReadiness(bool checkInput)
     {
-        string? issue = checkInput ? NonNeutralInputIssue(GetAsyncKeyState) : null;
+        string? issue = checkInput ? ShellSurface.ActivationProblem() : null;
         Write(issue ?? "ready");
         return issue is null ? 0 : 2;
     }
@@ -107,7 +109,7 @@ internal static class Program
             return 2;
         SetFixtureScope(name);
         var commands = new DriverCommands();
-        if (!commands.Authorized())
+        if (!commands.Authorized(requireDriver: true))
             return 2;
         using var process = new DesktopProcess();
         using var browser = chrome == null ? null : new ChromeFixture(chrome, winapp);

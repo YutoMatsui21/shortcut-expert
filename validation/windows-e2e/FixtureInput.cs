@@ -19,15 +19,15 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private int stoppingIndex;
     private bool injecting = true;
     private bool stopping;
-    private bool leftPressed,
-        physicalButton;
+    private readonly FixtureButtons pressed = new();
     private (MouseMessage Up, Point Position, uint At)? rejected;
     private bool missingRelease;
     private readonly FixtureKeys ownership = new();
     internal bool OwnsAlt => ownership.AltHeld;
 
     private bool mouse => gesture.Start is not null;
-    internal bool HoldingLeft => leftPressed && !physicalButton && Interruption == null;
+    private bool OwnsLeft => pressed.OwnsLeft;
+    internal bool HoldingLeft => OwnsLeft && Interruption == null;
     internal int MouseCount => buttons;
     internal int KeyCount => keys;
     internal int TabCount { get; private set; }
@@ -63,6 +63,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     internal bool BlockMouse(MouseMessage message, MouseData input)
     {
+        gesture.StartRecovery?.Revoke();
+        if (input.Extra == ownership.RecoveryTag && (input.Flags & 3) == 1)
+            return pressed.BlockRecovery(message);
         // WinApp sends the down/up pair of a click in one SendInput call.
         // If we rejected its press, reject only the adjacent matching release.
         if (ConsumeRejectedRelease(message, input))
@@ -70,7 +73,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         if (message == MouseMessage.Move)
             return ObserveMotion(input);
         if (!input.UnmarkedInjection)
-            return ObserveOtherMouse(input);
+            return ObserveOtherMouse(message);
         if (!injecting)
             Interruption ??= "idle-injected-button";
         return ObserveButton(message, input);
@@ -92,8 +95,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool ObserveButton(MouseMessage message, MouseData input)
     {
-        if (message == MouseMessage.LeftUp)
-            leftPressed = false;
+        if (pressed.BlockRelease(message))
+            return true;
         bool release = message is MouseMessage.LeftUp or MouseMessage.RightUp;
         string? problem = ButtonProblem(message, input.Point, release);
         bool capture = problem is null;
@@ -101,30 +104,31 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         bool expected = Next((int)message);
         bool blocked = Observe(new(capture, release), problem);
         if (observed > before)
-            buttons++;
-        if (blocked)
         {
-            if (expected && !physicalButton)
-                RejectClick(message, input);
-            return true;
+            buttons++;
+            if (!release)
+                RecordPress(message, input);
         }
-        if (capture && message == MouseMessage.LeftDown)
-            RecordPress(input);
-        return false;
+        if (blocked && expected)
+            RejectClick(message, input);
+        return blocked;
     }
 
-    private void RecordPress(MouseData input)
+    private void RecordPress(MouseMessage message, MouseData input)
     {
-        leftPressed = true;
+        pressed.Press(message);
         AcceptedPressAt = input.Time;
     }
 
     private void RejectClick(MouseMessage message, MouseData input)
     {
-        if (gesture.Drag || leftPressed)
+        if (!mouse || !pressed.Empty)
             return;
-        if (!mouse)
+        if (gesture.Drag)
+        {
+            pressed.DenyDrag();
             return;
+        }
         rejected = message switch
         {
             MouseMessage.LeftDown => (MouseMessage.LeftUp, input.Point, input.Time),
@@ -147,7 +151,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         // SetCursorPos can generate an unflagged move to the requested start point.
         if (injecting && ExpectedMotion(motion))
         {
-            if (leftPressed)
+            if (OwnsLeft)
                 ObserveDrag(motion.Point);
             return false;
         }
@@ -167,9 +171,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private bool ExpectedMotion(MouseData motion) =>
         AtStart(motion.Point) || (gesture.Drag && motion.UnmarkedInjection);
 
-    private bool ObserveOtherMouse(MouseData input)
+    private bool ObserveOtherMouse(MouseMessage message)
     {
-        physicalButton |= (input.Flags & 1) == 0;
+        pressed.External(message);
         Interruption ??= "unexpected-mouse-input";
         return false;
     }
@@ -199,6 +203,13 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     internal bool BlockKey(KeyData input)
     {
+        bool blocked = FilterKey(input);
+        gesture.StartRecovery?.Observe(input, blocked);
+        return blocked;
+    }
+
+    private bool FilterKey(KeyData input)
+    {
         missingRelease |= rejected.HasValue;
         rejected = null;
         if (ownership.IsRecovery(input))
@@ -224,7 +235,11 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return ownership.BlockRecovery(input);
     }
 
-    private bool AltRecoverySafe() => RecoveringAlt && ShellSwitcher(GetForegroundWindow()) is null;
+    private bool AltRecoverySafe()
+    {
+        nint foreground = GetForegroundWindow();
+        return RecoveringAlt && SwitchSelection.NoSwitcher(foreground, ShellSwitcher(foreground));
+    }
 
     private bool BlockInjectedKey(KeyData input, int key)
     {
@@ -261,6 +276,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         keys++;
         if (gesture.Switcher && key == 9)
             TabCount++;
+        if (gesture.CancelsSwitch && key == 0x1b)
+            AdmittedDismissal = GetForegroundWindow();
         if (key == 0x28)
             ObserveDown(tick);
     }
@@ -282,6 +299,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return false;
         if (GetForegroundWindow() != DismissingSwitcher)
             return true;
+        if (!OnlyLeftAlt() || !HasCurrentSelection(null))
+            return true;
         AdmittedDismissal = DismissingSwitcher;
         return false;
     }
@@ -289,20 +308,27 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private string? AltReleaseProblem()
     {
         if (RecoveringAlt)
-            return ShellSwitcher(GetForegroundWindow()) is null
-                ? null
-                : "switch-recovery-surface-open";
-        return
-            gesture.RequiresSelection
-            && (Interruption is not null || !Next(-0x12) || !HasCurrentSelection(true))
-            ? "switch-selection-proof-expired"
-            : null;
+            return AltRecoverySafe() ? null : "switch-recovery-surface-open";
+        if (!gesture.Switcher)
+            return null;
+        if (Interruption != null || !Next(-0x12))
+            return "switch-interrupted";
+        return SelectionProblem();
     }
 
-    private bool HasCurrentSelection(bool highlighted) =>
-        selectedFixture is { } proof
-        && proof.Selection.Highlighted == highlighted
-        && proof.Selection.IsCurrent(proof.Deadline);
+    private string? SelectionProblem()
+    {
+        if (gesture.CancelsSwitch)
+            return GetForegroundWindow() == target ? null : "switch-cancel-unconfirmed";
+        return HasCurrentSelection(true) ? null : "switch-selection-proof-expired";
+    }
+
+    private bool HasCurrentSelection(bool? highlighted)
+    {
+        if (selectedFixture is not { } proof || !proof.Selection.IsCurrent(proof.Deadline))
+            return false;
+        return highlighted == null || proof.Selection.Highlighted == highlighted;
+    }
 
     private bool Next(int value)
     {
@@ -354,7 +380,37 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return input.KeyCount == 0
             && input.Interruption is null
             && TestWrongPointer()
+            && TestMouseConflicts()
             && TestDragStop();
+    }
+
+    private static bool TestMouseConflicts()
+    {
+        var gesture = FixtureGesture.ClickOther(new(10, 10), 0);
+        var packet = new MouseData { Point = new(20, 10), Flags = 1 };
+        var conflict = new FixtureInput(0, gesture);
+        if (conflict.BlockMouse(MouseMessage.LeftDown, packet with { Flags = 0 }))
+            return false;
+        if (!conflict.BlockMouse(MouseMessage.LeftDown, packet))
+            return false;
+        return conflict.BlockMouse(MouseMessage.LeftUp, packet)
+            && TestDragConflict(MouseMessage.RightDown, true)
+            && TestDragConflict((MouseMessage)0x20A, true)
+            && TestDragConflict(MouseMessage.LeftDown, false)
+            && TestDragConflict(MouseMessage.LeftUp, false);
+    }
+
+    private static bool TestDragConflict(MouseMessage other, bool shouldRecover)
+    {
+        var gesture = new FixtureGesture("", [0x201, 0x202], new(2, 4), drag: true);
+        var input = new FixtureInput(0, gesture);
+        input.RecordPress(MouseMessage.LeftDown, new MouseData { Flags = 1 });
+        bool blocked = input.BlockMouse(other, new MouseData());
+        if (blocked || input.Interruption == null)
+            return false;
+        if (input.OwnsLeft != shouldRecover)
+            return false;
+        return input.BlockMouse(MouseMessage.LeftUp, new MouseData { Flags = 1 }) != shouldRecover;
     }
 
     private static bool TestDragStop()
@@ -427,7 +483,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         Switcher = ShellSwitcher(window);
         if (Switcher is not ("XamlExplorerHostIslandWindow" or "MultitaskingViewFrame"))
             return false;
-        return OwnsAlt && (!gesture.RequiresSelection || HasCurrentSelection(false));
+        return OwnsAlt && HasCurrentSelection(gesture.CancelsSwitch);
     }
 
     internal bool RecoverRelease()
@@ -454,16 +510,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return ownership.Release() && WaitForRelease(() => ownership.Empty);
     }
 
-    private bool ReleaseOwnedButton()
-    {
-        if (!leftPressed || GetAsyncKeyState(1) >= 0)
-            return true;
-        if (physicalButton)
-            return false;
-        if (!ReleaseLeftButton())
-            return false;
-        return WaitForRelease(() => GetAsyncKeyState(1) >= 0);
-    }
+    private bool ReleaseOwnedButton() =>
+        pressed.Release(ownership.RecoveryTag) && WaitForRelease(() => pressed.Empty);
 
     private static bool WaitForRelease(Func<bool> released)
     {

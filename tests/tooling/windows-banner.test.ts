@@ -92,6 +92,18 @@ void test(
           $group.children += $other
           CheckCenter ''
 
+          $nonce = [guid]::NewGuid().ToString('N')
+          $id = "local.shortcut-expert-e2e.$nonce"
+          . ./scripts/acceptance/windows-notification-registration.ps1
+          if (!(Test-ProbeId)) { throw 'fresh fixture rejected' }
+          $id = 'local.window-shortcut-coach'
+          if (Test-ProbeId) { throw 'ordinary sender admitted' }
+          if (Test-SenderLeaf settings 1 @('LastNotificationAddedTime')) { throw 'nested sender data' }
+          if (Test-SenderLeaf settings 0 @('Enabled')) { throw 'custom sender data' }
+          if (Test-SenderLeaf unknown 0 @()) { throw 'unknown sender leaf' }
+          if (!(Test-SenderLeaf settings 0 @('LastNotificationAddedTime','PeriodicNotificationCount'))) { throw 'test metadata' }
+          if (!(Test-SenderLeaf backup 0 @('appType','Setting','wnsId'))) { throw 'test backup' }
+
           . ./scripts/acceptance/windows-notification-driver.ps1
           $mode = '--isolated-notification-probe'
           $id = 'COACH_E2E_NOTIFICATION_ID'

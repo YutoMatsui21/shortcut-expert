@@ -4,7 +4,23 @@ using static FixtureAction;
 internal static class ShellSelectionTests
 {
     internal static bool Verify() =>
-        Menu() && Pin() && Slots() && InputCommands() && Overlays() && Returning();
+        Menu() && Pin() && Slots() && InputCommands() && Overlays() && Switches();
+
+    private static bool Switches()
+    {
+        var selection = new SwitchSelection(2, 3);
+        if (selection.SameHost(0) || selection.SameHost(1))
+            return false;
+        if (
+            SwitchSelection.NoSwitcher(0, null)
+            || SwitchSelection.NoSwitcher(2, "ForegroundStaging")
+        )
+            return false;
+        return selection.SameHost(2)
+            && SwitchSelection.NoSwitcher(3, null)
+            && FixedTabs(SwitchEscape)
+            && Returning();
+    }
 
     private static bool Returning()
     {
@@ -17,15 +33,13 @@ internal static class ShellSelectionTests
         var expected = new[] { 0x12 }
             .Concat(Enumerable.Range(0, 16).SelectMany(_ => new[] { 9, -9 }))
             .Append(-0x12);
-        return cycle.RequiresSelection
-            && !cycle.AppendTab()
-            && cycle.Events.SequenceEqual(expected);
+        return cycle.Switcher && !cycle.AppendTab() && cycle.Events.SequenceEqual(expected);
     }
 
     private static bool FixedTabs(FixtureAction action)
     {
         var gesture = FixtureGesture.Keyboard(action, 0)!;
-        return gesture.RequiresSelection && !gesture.AppendTab();
+        return gesture.Switcher && !gesture.AppendTab();
     }
 
     private static bool Slots()

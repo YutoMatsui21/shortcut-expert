@@ -9,6 +9,27 @@ internal static class ShellSurface
     internal const string Start = "StartMenuExperienceHost";
     internal const string Shell = "ShellExperienceHost";
 
+    // Check before creating any window. Showing the anchor can dismiss a
+    // pre-existing Start or Search panel, even when all keys are already up.
+    internal static string? ActivationProblem()
+    {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        if (NonNeutralInputIssue(GetAsyncKeyState) is { } pressed)
+            return pressed;
+        uint quiet = LastInputTick();
+        nint foreground = GetForegroundWindow();
+        if (HasShellFocus(foreground) || !MenusClosed())
+            return "preexisting-shell-surface";
+        if (GetForegroundWindow() != foreground || LastInputTick() != quiet)
+            return "input-not-neutral-or-interrupted";
+        return NonNeutralInputIssue(GetAsyncKeyState);
+    }
+
+    private static bool HasShellFocus(nint window) =>
+        Owner(window) is Start or Search or Shell or "ShellHost" || ShellSwitcher(window) != null;
+
+    internal static bool MenusClosed() => Menu(Search) == 0 && Menu(Start) == 0;
+
     // A hidden SearchHost window can be foreground while Start is on screen.
     // Get the actual CoreWindow from the compositor rather than EnumWindows.
     internal static nint Menu(string host)

@@ -22,9 +22,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     {
         if (idle == null)
             return;
-        Require(idle.Begin(0, 0, new("", [])));
-        idle.StopInput();
         menuIdle = LastInputTick();
+        Require(idle.WatchIdle(menuIdle.Value));
     }
 
     private string? focusIssue;
@@ -49,10 +48,9 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             return 2;
         var baseline = LastInputTick();
         var commands = new DriverCommands();
-        if (!commands.Authorized())
+        if (!commands.Authorized(requireDriver: route != NotificationCenter.Route))
             return 2;
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        var desktop = ForegroundSnapshot.Capture();
+        var desktop = commands.Source;
         var probe = new ShellTrial(cli, commands, route);
         if (route == NotificationCenter.Route)
         {
@@ -61,6 +59,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             probe.center = new(probe, baseline);
         }
         using var form = probe.Anchor;
+        if (route == "guard-switch")
+            form.ShowInTaskbar = true;
         int result = 2;
         using var context = new ApplicationContext();
         probe.Anchor.Shown += async (_, _) =>
@@ -68,6 +68,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             result = await probe.Execute(desktop);
             context.ExitThread();
         };
+        if (!desktop.Unchanged)
+            return 2;
         probe.Anchor.Show();
         if (!IsWindowVisible(probe.Anchor.Handle))
             ShowWindow(probe.Anchor.Handle, 1);
@@ -209,9 +211,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
 
     private async Task Register(ShellShortcut shortcut)
     {
+        StartWaitingGuard();
         await Focus();
-        if (route != "taskbar-cold")
-            StartWaitingGuard();
         Stage = "shell-install";
         shortcut.Install(route != "search");
         Stage = "shell-catalog";
@@ -263,8 +264,20 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     private async Task WaitForTests()
     {
         Stage = "shell-waiting";
-        Program.Write("pinned", new { token = App.Token });
-        await WaitForRestore(125_000);
+        Guard(Anchor.Handle);
+        // The product driver owns the input hooks only for the launch.
+        // Guard all waits before pinning and again before unpinning.
+        idle!.StopMonitoring();
+        menuIdle = null;
+        try
+        {
+            Program.Write("pinned", new { token = App.Token });
+            await WaitForRestore(125_000);
+        }
+        finally
+        {
+            ObserveWaiting();
+        }
     }
 
     internal async Task WaitForRestore(int timeout)
@@ -282,10 +295,20 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         throw new InvalidOperationException();
     }
 
-    internal async Task Focus()
+    private bool PrepareAnchor(nint peer)
+    {
+        var current = GetForegroundWindow();
+        Guard(current);
+        Require(current == peer || ForegroundSnapshot.Owns(current));
+        focusIssue = Anchor.Prepare(peer);
+        return focusIssue == "target-ready";
+    }
+
+    internal async Task Focus(nint source = 0)
     {
         Stage = "shell-anchor";
-        await Until(() => (focusIssue = Anchor.Prepare()) == "target-ready");
+        nint peer = source != 0 ? source : commands.Source.Window;
+        await Until(() => PrepareAnchor(peer));
         await Task.Delay(200);
         Guard(Anchor.Handle);
     }
@@ -351,7 +374,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         }
         finally
         {
-            bool released = command.Stop();
+            bool released = await command.StopWhilePumping();
             interrupted |= !released || observations.Interruption != null;
             if (!interrupted)
                 ObserveWaiting();

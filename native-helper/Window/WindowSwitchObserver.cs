@@ -347,7 +347,8 @@ internal sealed class WindowSwitchObserver(
         // unknown HWND, this requires a subsequent same-Shell transition.
         if (window == 0)
         {
-            detector.Dispatch(new SwitchPollEvent(generation, now(), null, null, source));
+            uint tick = unchecked((uint)Environment.TickCount);
+            detector.Dispatch(new SwitchPollEvent(generation, now(), null, null, source, tick));
             return false;
         }
         var next = Read(window);

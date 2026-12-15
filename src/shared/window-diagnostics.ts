@@ -216,6 +216,10 @@ export const windowDiagnosticKeys = [
   "ReleaseAfterFar",
   "ReleaseAfterUnavailable",
   "E2EKeyProcessed",
+  "E2EMouseProcessed",
+  "W01EscapeCancelled",
+  "W12ModifierRejected",
+  "W12EmptySlotRejected",
 ] as const;
 export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],

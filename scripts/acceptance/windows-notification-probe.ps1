@@ -50,7 +50,7 @@ $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notificat
 $nonce = [Guid]::NewGuid().ToString('N')
 $id = "local.shortcut-expert-e2e.$nonce"
 $marker = "Shortcut Expert E2E $nonce"
-$key = "HKCU:\Software\Classes\AppUserModelId\$id"
+. (Join-Path $probeDirectory 'windows-notification-registration.ps1')
 $workRoot = Join-Path (Resolve-Path .).Path '.tools/validation/windows-e2e'
 $work = Join-Path $workRoot "notice-$nonce"
 $data = Join-Path $work 'data'
@@ -74,7 +74,7 @@ $centerDriver = $null
 $centerClosed = $false
 $workCreated = $false
 $profileRemoved = $false
-$keyCreated = $false
+$script:keyCreated = $false
 $previousData = $env:COACH_TEST_DATA_DIR
 $previousId = $env:COACH_E2E_NOTIFICATION_ID
 $previousTelemetry = $env:WINAPP_CLI_TELEMETRY_OPTOUT
@@ -125,21 +125,30 @@ function Expand-ProbeGroup([long]$window) {
     (Invoke-ProbeCommand $shell "-NoProfile -NonInteractive -STA -EncodedCommand $encoded").ExitCode -eq 0
 }
 
+function Read-VisibleGroup($group, [long]$window) {
+    $hit = { param($element) Test-WindowHit $element $window }
+    Get-CenterEvidence $group $nonce $noticeText $hit | Sort-Object -Unique
+}
+
+function Read-GroupAfterExpansion([long]$window, [string]$grid) {
+    if (!(Test-CenterActive $window) -or !(Expand-ProbeGroup $window)) {
+        $result.centerGroup = 'expansion-unconfirmed'
+        return
+    }
+    $after = @(Wait-ExpandedNotices $window $grid)
+    $result.centerGroup = if ($after.Count -eq 2) { 'expanded-visible' } else { 'expanded-visibility-unconfirmed' }
+    return $after
+}
+
 function Get-VisibleCenterNotices($root, [long]$window, [string]$grid) {
     $group = @(Find-TestNotificationGroup $root)
     if ($group.Count -ne 1) {
         $result.centerGroup = 'test-group-unconfirmed'
         return
     }
-    $hit = { param($element) Test-WindowHit $element $window }
-    $visible = @(Get-CenterEvidence $group[0] $nonce $noticeText $hit | Sort-Object -Unique)
+    $visible = @(Read-VisibleGroup $group[0] $window)
     if ($visible.Count -eq 2) { return $visible }
-    if (!(Test-CenterActive $window) -or !(Expand-ProbeGroup $window)) {
-        $result.centerGroup = 'expansion-unconfirmed'
-        return $visible
-    }
-    $after = @(Wait-ExpandedNotices $window $grid)
-    $result.centerGroup = if ($after.Count -eq 2) { 'expanded-visible' } else { 'expanded-visibility-unconfirmed' }
+    $after = @(Read-GroupAfterExpansion $window $grid)
     if ($after.Count) { return $after }
     return $visible
 }
@@ -159,8 +168,7 @@ function Read-ExpandedNotices([long]$window, [string]$grid) {
     if ($expanded.Count -ne 1) { return }
     $confirmed = @(Find-TestNotificationGroup $expanded[0])
     if ($confirmed.Count -ne 1 -or $confirmed[0].expandState -ne 'Expanded') { return }
-    $hit = { param($element) Test-WindowHit $element $window }
-    Get-CenterEvidence $confirmed[0] $nonce $noticeText $hit | Sort-Object -Unique
+    Read-VisibleGroup $confirmed[0] $window
 }
 
 function Wait-CenterGrid([long]$window, [string]$grid) {
@@ -293,8 +301,11 @@ function Stop-NotificationProbe {
     if (!$child.WaitForExit(45000)) {
         $result.errors += 'probe-process-timeout'
         $child.Kill()
-        $child.WaitForExit()
     }
+    # Drain redirected output before counting late delivery failures.
+    $child.WaitForExit()
+    # Electron can report a failure asynchronously, including during center inspection.
+    Read-NotificationDelivery $log
     if ($child.ExitCode -ne 0) { $result.errors += 'probe-process-error' }
 }
 
@@ -304,24 +315,6 @@ function Clear-ProbeProfile {
         $result.errors += 'probe-profile-cleanup-unconfirmed'
     } catch { $result.errors += 'probe-profile-cleanup-failed' }
     return $false
-}
-
-function Remove-ProbeRegistration {
-    if (!$keyCreated) { return $true }
-    $cleared = $false
-    try {
-        [Windows.UI.Notifications.ToastNotificationManager]::History.Clear($id)
-        $remaining = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id) | ForEach-Object { $_ })
-        $cleared = $remaining.Count -eq 0
-    } catch { $result.errors += 'history-cleanup-unconfirmed' }
-    try { Remove-Item -LiteralPath $key -ErrorAction Stop }
-    catch { $result.errors += 'registration-cleanup-failed' }
-    return $cleared -and !(Test-Path -LiteralPath $key)
-}
-
-function Assert-FreshProbe {
-    if (Test-Path -LiteralPath $key) { throw 'notification-id-already-exists' }
-    if (Test-Path -LiteralPath $work) { throw 'probe-directory-already-exists' }
 }
 
 function Test-ProbeCleanup {
@@ -335,10 +328,7 @@ function Invoke-NotificationProbe {
         $stage = 'notification-desktop-unavailable'
         Confirm-ProbeDesktop
         $stage = 'notification-registration-failed'
-        Assert-FreshProbe
-        New-Item -Path $key -Force | Out-Null
-        $keyCreated = $true
-        New-ItemProperty -LiteralPath $key -Name DisplayName -Value $marker -Type String | Out-Null
+        Register-ProbeSender
         New-Item -ItemType Directory -Path $data -Force | Out-Null
         $workCreated = $true
         if (!$BannerOnly) {
@@ -357,7 +347,6 @@ function Invoke-NotificationProbe {
             -RedirectStandardOutput $log -WindowStyle Hidden -PassThru
         $null = $child.Handle
         $result.fixtureCommitted = Watch-NotificationFixture $child $log $observationDeadline
-        Read-NotificationDelivery $log
         try { $result.history = @(Get-ProbeHistory) }
         catch { $result.errors += 'history-unavailable' }
         if (!$BannerOnly) {

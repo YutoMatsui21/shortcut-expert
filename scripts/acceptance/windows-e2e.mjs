@@ -45,6 +45,9 @@ const shellRoutes = [
   "guard-recipient",
   "guard-release",
   "guard-key",
+  "guard-idle",
+  "guard-start",
+  "guard-switch",
 ];
 function invalidOptions() {
   throw new ValidationFailure(
