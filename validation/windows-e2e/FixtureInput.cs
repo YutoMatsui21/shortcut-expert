@@ -108,7 +108,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         string? problem = ButtonProblem(message, input.Point, release);
         bool capture = problem is null;
         int before = observed;
-        bool expected = Next((int)message);
+        bool dragStart = gesture.Drag && message == MouseMessage.LeftDown && Next((int)message);
         bool blocked = Observe(new(capture, release), problem);
         if (observed > before)
         {
@@ -116,8 +116,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             if (!release)
                 RecordPress(message, input);
         }
-        if (blocked && expected)
-            RejectClick(message, input);
+        if (blocked)
+            RejectClick(message, input, dragStart);
         return blocked;
     }
 
@@ -127,11 +127,12 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         AcceptedPressAt = input.Time;
     }
 
-    private void RejectClick(MouseMessage message, MouseData input)
+    private void RejectClick(MouseMessage message, MouseData input, bool dragStart)
     {
-        if (!mouse || !pressed.Empty)
-            return;
-        if (gesture.Drag)
+        // Only the planned drag separates its down/up across movement.
+        // Pair every other refused click, including a different button
+        // during a drag, without changing ownership of the held button.
+        if (dragStart && pressed.Empty)
         {
             pressed.DenyDrag();
             return;
@@ -414,6 +415,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             TestFinalRelease,
             TestDeniedKeyAfterRelease,
             TestDelayedPress,
+            TestLateClicks,
+            TestOtherDragButton,
+            TestButtonDuringKeys,
             () => TestRejectedPair(key: false),
             () => TestRejectedPair(key: true),
             () => TestDragConflict(MouseMessage.RightDown, true),
@@ -481,6 +485,41 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && input.Interruption == "unexpected-pointer-motion"
             && !finished.BlockMouse(MouseMessage.Move, unexpected)
             && finished.Interruption == "unexpected-pointer-motion";
+    }
+
+    private static bool RejectBoth(FixtureInput input, MouseMessage down, MouseMessage up)
+    {
+        var packet = new MouseData { Point = new(4, 6), Flags = 1 };
+        return input.BlockMouse(down, packet) && input.BlockMouse(up, packet);
+    }
+
+    private static bool TestLateClicks()
+    {
+        var input = new FixtureInput(0, FixtureGesture.ClickOther(new(4, 6), 0)) { observed = 2 };
+        return RejectBoth(input, MouseMessage.LeftDown, MouseMessage.LeftUp)
+            && RejectBoth(input, MouseMessage.RightDown, MouseMessage.RightUp)
+            && !input.RejectedClickOnly;
+    }
+
+    private static bool TestOtherDragButton()
+    {
+        var gesture = FixtureGesture.DragSequence(
+            FixtureAction.DragReturn,
+            new(4, 6),
+            new(210, 90)
+        );
+        var input = new FixtureInput(0, gesture) { observed = 1 };
+        input.RecordPress(MouseMessage.LeftDown, new MouseData { Flags = 1 });
+        return RejectBoth(input, MouseMessage.RightDown, MouseMessage.RightUp)
+            && input.OwnsLeft
+            && !input.BlockMouse(MouseMessage.LeftUp, new MouseData { Flags = 1 })
+            && !input.OwnsLeft;
+    }
+
+    private static bool TestButtonDuringKeys()
+    {
+        var input = new FixtureInput(0, FixtureGesture.Keyboard(FixtureAction.Close, 0)!);
+        return RejectBoth(input, MouseMessage.LeftDown, MouseMessage.LeftUp);
     }
 
     private static bool TestDelayedPress()
