@@ -156,7 +156,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             return false;
         }
         Interruption ??= "unexpected-pointer-motion";
-        return false;
+        return motion.UnmarkedInjection && gesture.MultiStageDrag != null;
     }
 
     private bool BlockDragMotion(MouseData motion) =>
@@ -169,7 +169,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     }
 
     private bool ExpectedMotion(MouseData motion) =>
-        AtStart(motion.Point) || (gesture.Drag && motion.UnmarkedInjection);
+        gesture.MultiStageDrag is { } sequence
+            ? sequence.Consume(motion, OwnsLeft)
+            : AtStart(motion.Point) || (gesture.Drag && motion.UnmarkedInjection);
 
     private bool ObserveOtherMouse(MouseMessage message)
     {
@@ -198,7 +200,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     private bool AtStart(Point position) => gesture.Start is { } start && Near(start, position);
 
-    private static bool Near(Point start, Point position) =>
+    internal static bool Near(Point start, Point position) =>
         Math.Abs(start.X - position.X) <= 1 && Math.Abs(start.Y - position.Y) <= 1;
 
     internal bool BlockKey(KeyData input)
@@ -381,7 +383,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && input.Interruption is null
             && TestWrongPointer()
             && TestMouseConflicts()
-            && TestDragStop();
+            && TestDragStop()
+            && TestDragInterference();
     }
 
     private static bool TestMouseConflicts()
@@ -411,6 +414,21 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         if (input.OwnsLeft != shouldRecover)
             return false;
         return input.BlockMouse(MouseMessage.LeftUp, new MouseData { Flags = 1 }) != shouldRecover;
+    }
+
+    private static bool TestDragInterference()
+    {
+        var gesture = FixtureGesture.DragSequence(
+            FixtureAction.DragReturn,
+            new(4, 6),
+            new(210, 90)
+        );
+        var input = new FixtureInput(0, gesture);
+        input.RecordPress(MouseMessage.LeftDown, new MouseData { Flags = 1 });
+        var unexpected = new MouseData { Point = new(210, 90), Flags = 1 };
+        // A correct coordinate at the wrong time is still an unrelated move.
+        return input.BlockMouse(MouseMessage.Move, unexpected)
+            && input.Interruption == "unexpected-pointer-motion";
     }
 
     private static bool TestDragStop()

@@ -29,24 +29,60 @@ internal sealed class Standby(
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool AllowSetForegroundWindow(uint processId);
 
-    private string? CommandProblem(string? command, nint anchor)
+    // A missing tick means the child owns the desktop. Only its confirmed
+    // return can arm the next batch, even if the anchor is already active.
+    private uint? verified = original.InitialInput;
+
+    private readonly record struct Request(string? Command)
+    {
+        internal bool Restore => Command == "restore";
+        internal bool NeedsGrant => !Restore && Command != "check";
+
+        internal bool Resuming(uint current) => DriverCommands.Accepts(Command, "resume", current);
+
+        internal int? Child()
+        {
+            if (Command?.StartsWith("grant-", StringComparison.Ordinal) != true)
+                return null;
+            return int.TryParse(Command.AsSpan(6), out int child) && child > 0 ? child : null;
+        }
+    }
+
+    private string? CheckHandoff(Request request)
+    {
+        uint current = LastInputTick();
+        if (verified != null)
+            return CheckIdleCommand(request, current);
+        if (!request.Resuming(current))
+            return "standby-handoff-unconfirmed";
+        verified = current;
+        return null;
+    }
+
+    private string? CheckIdleCommand(Request request, uint current)
+    {
+        if (verified != current)
+            return "standby-input-changed";
+        if (!request.NeedsGrant)
+            return null;
+        if (request.Child() is not { } id)
+            return "standby-command-invalid";
+        var problem = Grant(id, Anchor.Handle);
+        if (problem != null)
+            return problem;
+        if (!DriverCommands.Offer(current))
+            return "standby-input-changed";
+        verified = null;
+        return null;
+    }
+
+    private string? CommandProblem(Request request)
     {
         if (NonNeutralInputIssue(GetAsyncKeyState) is { } pressed)
             return pressed;
-        if (GetForegroundWindow() != anchor)
+        if (GetForegroundWindow() != Anchor.Handle)
             return "standby-focus-lost";
-        if (command is "check" or "restore")
-            return null;
-        return GrantRequested(command, anchor);
-    }
-
-    private string? GrantRequested(string? command, nint anchor)
-    {
-        if (command?.StartsWith("grant-", StringComparison.Ordinal) != true)
-            return "standby-command-invalid";
-        if (!int.TryParse(command.AsSpan(6), out int id) || id <= 0)
-            return "standby-command-invalid";
-        return Grant(id, anchor);
+        return CheckHandoff(request);
     }
 
     private string? Grant(int id, nint anchor)
@@ -153,15 +189,18 @@ internal sealed class Standby(
         return false;
     }
 
-    private async Task<string?> RetryGrant(string? command)
+    private async Task<string?> RetryGrant(Request request)
     {
+        if (verified != LastInputTick())
+            return "standby-input-changed";
         if (Anchor.FocusClick() is not { } gesture)
             return "standby-panel-covered";
         try
         {
             await trial.Input(Anchor.Handle, gesture);
+            verified = LastInputTick();
             clicked = true;
-            return CommandProblem(command, Anchor.Handle);
+            return CommandProblem(request);
         }
         catch (Exception)
         {
@@ -177,20 +216,20 @@ internal sealed class Standby(
             return Prepare();
         if (!commands.TryRead(out var command))
             return true;
-        return await HandleCommand(command);
+        return await HandleCommand(new(command));
     }
 
-    private async Task<bool> HandleCommand(string? command)
+    private async Task<bool> HandleCommand(Request request)
     {
-        string? problem = CommandProblem(command, Anchor.Handle);
+        string? problem = CommandProblem(request);
         if (problem == "standby-grant-denied")
-            problem = await RetryGrant(command);
+            problem = await RetryGrant(request);
         if (problem != null)
         {
             Program.Write(problem, denied);
             return false;
         }
-        if (command == "restore")
+        if (request.Restore)
         {
             Restore();
             return false;

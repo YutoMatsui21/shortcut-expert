@@ -26,6 +26,7 @@ internal static class WindowSwitchTests
             CheckStagingContinuity();
             CheckPollHandoff();
             CheckAsyncNeutral();
+            CheckTabWithoutAlt();
             CheckMissingForeground();
             CheckGapRelease();
             CheckGapClock();
@@ -56,7 +57,7 @@ internal static class WindowSwitchTests
             var p = new WindowSwitchPolicy();
             p.Neutral(new(0, 0, true));
             p.Key(new(0, 0, 0xa4, true, false, a));
-            p.Key(new(0, 10, 9, true, false, null));
+            p.Key(new(0, 10, 9, true, false, null) { AltContext = true });
             p.Key(new(0, 20, 9, false, false, null));
             return p;
         }
@@ -86,9 +87,9 @@ internal static class WindowSwitchTests
                         p.Diagnostic = reasons.Add;
                     p.Neutral(new(0, 0, mode != "no-neutral"));
                     p.Key(new(0, 0, 0xa4, true, false, a));
-                    p.Key(new(0, 10, 9, true, false, null));
+                    p.Key(new(0, 10, 9, true, false, null) { AltContext = true });
                     p.Key(new(0, 20, 9, false, false, null));
-                    p.Key(new(0, 25, 9, true, false, null));
+                    p.Key(new(0, 25, 9, true, false, null) { AltContext = true });
                     p.Key(new(0, 26, 9, false, false, null));
                     if (mode == "extra-key")
                         p.Key(new(0, 27, 0x41, true, false, null));
@@ -366,8 +367,8 @@ internal static class WindowSwitchTests
         private SwitchCompletion CompleteKeyboardSwitch()
         {
             var multi = Key();
-            multi.Key(new(0, 25, 9, true, false, null));
-            multi.Key(new(0, 26, 9, true, false, null));
+            multi.Key(new(0, 25, 9, true, false, null) { AltContext = true });
+            multi.Key(new(0, 26, 9, true, false, null) { AltContext = true });
             multi.Key(new(0, 27, 9, false, false, null));
             Foreground(multi, c);
             multi.Key(new(0, 40, 0xa4, false, false, c));
@@ -695,7 +696,7 @@ internal static class WindowSwitchTests
             Check("an unknown window is not a handoff", !p.AllowsHandoff(a, false));
             Check("another ordinary window is not the source", !p.AllowsHandoff(b, true));
             Check("mouse cannot skip a conflicting poll", !Mouse().AllowsHandoff(a, true));
-            p.Key(new(0, 35, 9, true, false, null));
+            p.Key(new(0, 35, 9, true, false, null) { AltContext = true });
             p.Key(new(0, 40, 9, false, false, null));
             p.Key(new(0, 45, 0xa4, false, false, null));
             Check("released Alt cannot skip a poll", !p.AllowsHandoff(a, true));
@@ -711,6 +712,19 @@ internal static class WindowSwitchTests
             Check("an established new target cannot skip a poll", !changed.AllowsHandoff(a, true));
         }
 
+        private void CheckTabWithoutAlt()
+        {
+            var suppressed = new WindowSwitchPolicy();
+            suppressed.Neutral(new(0, 0, true));
+            suppressed.Key(new(0, 0, 0xa4, true, false, a));
+            suppressed.Neutral(new(0, 12, true));
+            suppressed.Key(new(0, 13, 9, true, false, null));
+            Check("ordinary Tab after suppressed Alt", !suppressed.Pending);
+            var lost = Key();
+            lost.Key(new(0, 26, 9, true, false, null));
+            Check("loss of Alt context on second Tab", !lost.Pending);
+        }
+
         private void CheckAsyncNeutral()
         {
             foreach (int sampleAt in new[] { 0, 12, 49, 50, 250 })
@@ -719,7 +733,7 @@ internal static class WindowSwitchTests
                 p.Neutral(new(0, 0, true));
                 p.Key(new(0, 0, 0xa4, true, false, a));
                 p.Neutral(new(0, sampleAt, true));
-                p.Key(new(0, sampleAt + 1, 9, true, false, null));
+                p.Key(new(0, sampleAt + 1, 9, true, false, null) { AltContext = true });
                 p.Key(new(0, sampleAt + 2, 9, false, false, null));
                 p.Key(new(0, sampleAt + 3, 0xa4, false, false, null));
                 Foreground(p, b, sampleAt + 4);
@@ -730,7 +744,7 @@ internal static class WindowSwitchTests
             }
             var injected = Key();
             injected.Neutral(new(0, 22, true));
-            injected.Key(new(0, 24, 9, true, true, null));
+            injected.Key(new(0, 24, 9, true, true, null) { AltContext = true });
             Check("neutral cannot admit injected Tab", !injected.Pending);
         }
 

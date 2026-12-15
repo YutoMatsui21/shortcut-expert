@@ -11,7 +11,10 @@ internal sealed record SwitchKeyEvent(
     bool Down,
     bool Injected,
     SwitchWindow? Foreground
-) : SwitchFactsEvent(Generation, Foreground?.Handle ?? 0, At);
+) : SwitchFactsEvent(Generation, Foreground?.Handle ?? 0, At)
+{
+    internal bool AltContext { get; init; }
+}
 
 internal sealed record SwitchMouseEvent(
     int Generation,

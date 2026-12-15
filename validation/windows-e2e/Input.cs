@@ -354,8 +354,10 @@ internal static partial class E2EWin32
         uint bytes
     );
 
-    internal static bool Cloaked(nint window) =>
-        DwmGetWindowAttribute(window, 14, out uint value, 4) == 0 && value != 0;
+    internal static uint? CloakReason(nint window) =>
+        DwmGetWindowAttribute(window, 14, out uint value, 4) == 0 ? value : null;
+
+    internal static bool Cloaked(nint window) => CloakReason(window) is > 0;
 
     internal static string? ShellSwitcher(nint window)
     {

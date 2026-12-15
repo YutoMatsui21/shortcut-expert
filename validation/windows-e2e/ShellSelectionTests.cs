@@ -3,8 +3,33 @@ using static FixtureAction;
 // Offline controls for Shell selection. No windows, COM clients or input.
 internal static class ShellSelectionTests
 {
-    internal static bool Verify() =>
-        Menu() && Pin() && Slots() && InputCommands() && Overlays() && Switches();
+    private static bool ExistingTools()
+    {
+        (bool Visible, uint? Cloak, bool Protect)[] cases =
+        [
+            (true, 0, true),
+            (false, 2, true),
+            (false, 4, true),
+            (false, null, true),
+            (false, 1, false),
+        ];
+        return cases.All(c => WindowsTool.ExistingSettings(c.Visible, c.Cloak) == c.Protect);
+    }
+
+    internal static bool Verify()
+    {
+        Func<bool>[] controls =
+        [
+            ExistingTools,
+            Menu,
+            Pin,
+            Slots,
+            InputCommands,
+            Overlays,
+            Switches,
+        ];
+        return controls.All(check => check());
+    }
 
     private static bool Switches()
     {

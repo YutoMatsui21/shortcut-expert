@@ -28,6 +28,7 @@ internal sealed class Automation(
         taskbarIdentity;
     private long deadline;
     private string? restoration;
+    private uint? returning;
     private StartRecovery? startRecovery;
     private ForegroundSnapshot desktop;
     private bool focusClick,
@@ -85,10 +86,24 @@ internal sealed class Automation(
         if (!released)
             Write("input-release-unconfirmed");
         bool restore = released && observations.Interruption is null;
-        restoration ??= restore ? desktop.Restore() : "unsafe";
+        restoration ??= restore ? ReturnToDriver() : "unsafe";
         bool browserStopped = browser?.Stop() != false;
         DisposeTargets();
+        if (restore)
+            ReturnIdleCheck();
         ReportCleanup(observations, browserStopped);
+    }
+
+    private void ReturnIdleCheck()
+    {
+        if (returning is { } baseline && desktop.IsForeground)
+            DriverCommands.Offer(baseline);
+    }
+
+    private string ReturnToDriver()
+    {
+        returning = LastInputTick();
+        return desktop.Restore();
     }
 
     private void ReportCleanup(Observations observations, bool browserStopped)
@@ -130,7 +145,7 @@ internal sealed class Automation(
         context.ThreadExit += (_, _) =>
         {
             if (input is null && CanRestore(observations))
-                restoration ??= desktop.Restore();
+                restoration ??= ReturnToDriver();
         };
         using var timer = new System.Windows.Forms.Timer { Interval = 25 };
         deadline = Environment.TickCount64 + 125_000;
@@ -302,7 +317,7 @@ internal sealed class Automation(
         if (!CanRestore(observations))
             return false;
         observations.StopMonitoring();
-        restoration = desktop.Restore();
+        restoration = ReturnToDriver();
         if (restoration != "restore-denied")
             return false;
         // The Shell can deny foreground transfer after Snap Assist. Only after

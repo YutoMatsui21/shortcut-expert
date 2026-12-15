@@ -199,9 +199,14 @@ async function withStandby(config, report, run) {
   try {
     await driver.expect("awaiting-activation");
     report.displays = await driver.expect("standing-by", "activate");
-    await run((pid) =>
-      driver.expect("standing-by", pid ? `grant-${pid}` : "check"),
-    );
+    await run({
+      grant: async (pid) => {
+        if (!pid) return driver.expect("standing-by", "check");
+        await driver.expect("standing-by", `grant-${pid}`);
+        return driver.handoff("activate");
+      },
+      resume: (command) => driver.expect("standing-by", command),
+    });
   } catch (error) {
     failure = error;
   } finally {
@@ -248,16 +253,16 @@ async function runShellTrials(desk, config, report) {
 async function runDesktop(driverPath, config, work, report) {
   const { mode, winapp } = config;
   const desk = { driverPath, signal, winapp };
-  await withStandby(desk, report, async (ready) => {
+  await withStandby(desk, report, async (handoff) => {
     await preflight(driverPath, signal, true);
     if (mode === "--run-consented")
       return runPackage(
-        { ...desk, grant: ready },
+        { ...desk, ...handoff },
         { ...config, displayCases: report.displays.available },
         work,
         report,
       );
-    await runShellTrials({ ...desk, grant: ready }, config, report);
+    await runShellTrials({ ...desk, ...handoff }, config, report);
   });
 }
 

@@ -277,8 +277,8 @@ async function stopProduct({ control, driver, signal }) {
 async function startSession(session, report) {
   report.inProgress = { stage: "startup" };
   await session.driver.expect("awaiting-activation");
-  if (!session.coldToken) await session.grant?.(session.driver.pid);
-  await session.driver.expect("started", "activate");
+  const activation = await session.grant(session.driver.pid);
+  await session.driver.expect("started", activation);
   const ready = await session.control.status(15_000);
   requireProductStatus(ready, "IDLE", report.inProgress);
   if (!matchesWindowDiagnosticKeys(ready.diagnosticKeys))
@@ -342,8 +342,8 @@ export async function runBuild(config, options) {
     return measureBuild(config, options);
   if (config.selectedCases.length !== 1)
     throw new ValidationFailure("cold-requires-separate-run");
-  return runShell(config, "taskbar-cold", options.report, (coldToken) =>
-    measureBuild({ ...config, coldToken }, options),
+  return runShell(config, "taskbar-cold", options.report, (child) =>
+    measureBuild({ ...config, ...child }, options),
   );
 }
 
@@ -352,19 +352,23 @@ export async function runShell(config, shellRoute, report, measure) {
   let reason;
   try {
     await driver.expect("awaiting-activation");
-    await config.grant?.(driver.pid);
+    const activation = await config.grant(driver.pid);
     if (!measure) {
-      await driver.expect("shell-passed", "activate", 90_000);
+      await driver.expect("shell-passed", activation, 90_000);
     } else {
-      const { token } = await driver.expect("pinned", "activate", 35_000);
-      reason = await measure(token);
-      await driver.expect("shell-passed", "restore", 35_000);
+      const { token } = await driver.expect("pinned", activation, 35_000);
+      reason = await measure({
+        coldToken: token,
+        grant: () => driver.handoff("activate"),
+        resume: (command) => driver.expect("shell-passed", command, 35_000),
+      });
     }
   } finally {
     report.shell = await driver.close(40_000);
   }
   if (!shellPassed(shellRoute, report.shell))
     throw new ValidationFailure("shell-evidence-mismatch");
+  await config.resume(driver.handoff("resume"));
   return reason;
 }
 
@@ -456,6 +460,8 @@ async function measureBuild(config, { normalBuild, data, report }) {
   }
   if (report.cleanup.reason) throw new ValidationFailure(report.cleanup.reason);
   if (failure) throw failure;
+  verifyCleanup(report.cleanup);
+  await config.resume(driver.handoff("resume"));
   const reason = verifyBuild(data, report, normalBuild);
   return (
     reason ?? (report.unavailable?.length ? "selected-case-unavailable" : null)
@@ -477,7 +483,6 @@ function verifyCleanup(cleanup) {
 }
 
 function verifyBuild(data, report, normalBuild) {
-  verifyCleanup(report.cleanup);
   report.persistedCounts = readPersistedCounts(data);
   const failed = report.trials.find((trial) => !trial.passed);
   if (failed) return failed.reason;

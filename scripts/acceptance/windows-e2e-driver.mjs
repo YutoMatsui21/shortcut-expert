@@ -56,6 +56,7 @@ export class DesktopDriver {
   #closed = false;
   #signal;
   #cleanup;
+  #idle;
   #releaseUnconfirmed = false;
   constructor(
     {
@@ -106,6 +107,11 @@ export class DesktopDriver {
 
   #receive(message) {
     switch (message.state) {
+      case "handoff":
+        // Only relay the current session's idle check to its peer. Never
+        // include a last-input value in errors, cleanup, or a report.
+        this.#idle = message.data;
+        return;
       case "cleanup":
         this.#cleanup = message.data;
         return;
@@ -116,6 +122,15 @@ export class DesktopDriver {
         break;
     }
     this.#messages.push(message);
+  }
+
+  handoff(verb) {
+    const value = this.#idle;
+    this.#idle = undefined;
+    // GetLastInputInfo returns a DWORD, including zero after wraparound.
+    if (value >>> 0 !== value)
+      throw new ValidationFailure("input-handoff-unconfirmed");
+    return `${verb}-${value}`;
   }
 
   async expect(expected, command, timeout) {

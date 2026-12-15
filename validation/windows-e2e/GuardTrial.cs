@@ -165,7 +165,10 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         try
         {
             Require(command.Start(cli, trial.Anchor.Handle, hold));
-            await Until(() => SwitchOpen(command, observations, commands));
+            // Send the first batch, then cut the usual polling path off.
+            // Recovery must acquire the host without a second PollKeys.
+            Require(command.Poll() == null);
+            await Until(() => SwitchOpen(observations, commands));
             trial.Stage = "guard-switch-restore";
         }
         finally
@@ -178,17 +181,12 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         }
     }
 
-    private static bool SwitchOpen(
-        WinAppInvocation command,
-        Observations observations,
-        DriverCommands commands
-    )
+    private static bool SwitchOpen(Observations observations, DriverCommands commands)
     {
         Require(!commands.Disconnected && observations.Interruption == null);
-        if (command.Poll() is not { } status)
-            return false;
-        Require(status.State == "injected" && observations.OwnsAlt);
-        return SwitchSelection.IsSwitcher(GetForegroundWindow());
+        return observations.InputComplete
+            && observations.OwnsAlt
+            && SwitchSelection.IsSwitcher(GetForegroundWindow());
     }
 
     private async Task ChallengePanel(string cli, DriverCommands commands)

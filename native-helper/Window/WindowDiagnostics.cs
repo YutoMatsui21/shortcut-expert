@@ -221,6 +221,8 @@ internal enum WindowDiagnosticReason
     W01EscapeCancelled,
     W12ModifierRejected,
     W12EmptySlotRejected,
+    InjectedKeyObserved,
+    InjectedButtonObserved,
 }
 
 internal sealed record WindowDiagnosticSummary(int Generation, Dictionary<string, int> Counts);

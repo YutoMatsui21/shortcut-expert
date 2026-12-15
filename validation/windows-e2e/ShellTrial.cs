@@ -15,14 +15,14 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     internal void StartWaitingGuard()
     {
         idle = new();
-        ObserveWaiting();
+        ObserveWaiting(commands.Source.InitialInput);
     }
 
-    private void ObserveWaiting()
+    private void ObserveWaiting(uint? baseline = null)
     {
         if (idle == null)
             return;
-        menuIdle = LastInputTick();
+        menuIdle = baseline ?? LastInputTick();
         Require(idle.WatchIdle(menuIdle.Value));
     }
 
@@ -94,9 +94,13 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     private async Task<int> Execute(ForegroundSnapshot desktop)
     {
         string? failure = await Exercise();
+        returning = LastInputTick();
+        interrupted |= OtherInput();
         idle?.Dispose();
         idle = null;
         string restoration = await RestoreDesktop(desktop);
+        if (Restored(desktop) && center == null)
+            DriverCommands.Offer(returning);
         Program.Write(
             "cleanup",
             new
@@ -241,6 +245,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         }
     }
 
+    private uint returning;
+
     private async Task<string> RestoreDesktop(ForegroundSnapshot desktop)
     {
         string restoration = interrupted || !Neutral() ? "unsafe" : desktop.Restore();
@@ -251,6 +257,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             try
             {
                 await Input(Anchor.Handle, gesture);
+                returning = LastInputTick();
                 restoration = desktop.Restore();
             }
             catch (Exception)
@@ -267,27 +274,35 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         Guard(Anchor.Handle);
         // The product driver owns the input hooks only for the launch.
         // Guard all waits before pinning and again before unpinning.
+        Require(menuIdle != null && DriverCommands.Offer(menuIdle.Value));
         idle!.StopMonitoring();
         menuIdle = null;
-        try
-        {
-            Program.Write("pinned", new { token = App.Token });
-            await WaitForRestore(125_000);
-        }
-        finally
-        {
-            ObserveWaiting();
-        }
+        interrupted = true;
+        Program.Write("pinned", new { token = App.Token });
+        await WaitForRestore();
+        interrupted = false;
     }
 
-    internal async Task WaitForRestore(int timeout)
+    private void ResumePinned(string? command)
     {
-        long deadline = Environment.TickCount64 + timeout;
+        Stage = "pin-handoff";
+        var current = LastInputTick();
+        Require(DriverCommands.Accepts(command, "resume", current));
+        Require(Neutral() && GetForegroundWindow() == Anchor.Handle);
+        ObserveWaiting(current);
+    }
+
+    internal async Task WaitForRestore()
+    {
+        long deadline = Environment.TickCount64 + (route == "taskbar-cold" ? 125_000 : 35_000);
         while (!commands.Disconnected && Environment.TickCount64 < deadline)
         {
             if (commands.TryRead(out string? command))
             {
-                Require(command == "restore");
+                if (route == "taskbar-cold")
+                    ResumePinned(command);
+                else
+                    Require(command == "restore");
                 return;
             }
             await Task.Delay(75);
@@ -351,6 +366,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         Require(!interrupted && InputDesktopName() == "Default");
         Require(Neutral() && window != 0 && GetForegroundWindow() == window);
     }
+
+    internal bool CanUnpin => !interrupted && !commands.Disconnected;
 
     internal bool CanSubmitSearch() =>
         !commands.Disconnected && idle?.Interruption == null && menuIdle == LastInputTick();

@@ -29,7 +29,9 @@ internal static class Program
         [
             FixtureInput.TestCancellation,
             FixtureKeys.TestOwnership,
+            DriverCommands.TestHandoff,
             FixtureButtons.TestRecovery,
+            TimedDrag.TestMotion,
             StartRecovery.TestSequence,
             TestInputReadiness,
             SwitchPreview.TestSelection,

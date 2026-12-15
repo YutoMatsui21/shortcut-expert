@@ -469,6 +469,8 @@ internal sealed class Observer : IDisposable
     private bool ObserveMouse(nint message, nint data)
     {
         var mouse = Marshal.PtrToStructure<MouseData>(data);
+        if (IsButton(message) && (mouse.Flags & LLMHF_INJECTED) != 0)
+            windowDiagnostic?.Invoke(WindowDiagnosticReason.InjectedButtonObserved);
 #if WINDOWS_E2E
         if (!E2EInput.TryAdmit(ref mouse, message))
         {
@@ -479,11 +481,13 @@ internal sealed class Observer : IDisposable
 #endif
         bool result = ProcessMouse(message, mouse);
 #if WINDOWS_E2E
-        if (message is 0x201 or 0x202 or 0x204 or 0x205)
+        if (IsButton(message))
             windowDiagnostic?.Invoke(WindowDiagnosticReason.E2EMouseProcessed);
 #endif
         return result;
     }
+
+    private static bool IsButton(nint message) => message is 0x201 or 0x202 or 0x204 or 0x205;
 
     private bool ProcessMouse(nint message, MouseData mouse)
     {
@@ -715,6 +719,8 @@ internal sealed class Observer : IDisposable
     private bool ObserveKey(nint message, nint data)
     {
         var key = Marshal.PtrToStructure<KeyData>(data);
+        if ((key.Flags & LLKHF_INJECTED) != 0)
+            windowDiagnostic?.Invoke(WindowDiagnosticReason.InjectedKeyObserved);
 #if WINDOWS_E2E
         if (!E2EInput.TryAdmit(ref key))
         {

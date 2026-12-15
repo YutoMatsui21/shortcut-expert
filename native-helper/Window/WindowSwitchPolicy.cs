@@ -196,17 +196,19 @@ internal sealed class WindowSwitchPolicy
 
     private void ContinueTab(SwitchKeyEvent input)
     {
-        if (!released && held.Any(Alt))
+        // Another hook may have suppressed the Alt press. The context bit on
+        // each Tab-down is independent of the held-key and neutral samples.
+        if (!input.Down && released)
+            return;
+        if (!AltHeld || input is { Down: true, AltContext: false })
         {
-            if (input.Down)
-            {
-                tab = true;
-                Diagnostic?.Invoke(WindowDiagnosticReason.W01TabDown);
-            }
+            Cancel();
             return;
         }
-        if (input.Down || !released)
-            Cancel();
+        if (!input.Down)
+            return;
+        tab = true;
+        Diagnostic?.Invoke(WindowDiagnosticReason.W01TabDown);
     }
 
     private bool CanReleaseAlt(SwitchKeyEvent input) =>

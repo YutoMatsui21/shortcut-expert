@@ -89,7 +89,7 @@ void test("cancelling a same-screen drag requires reaching the edge without cros
   const negative = {
     ...excluded,
     caseId: "N67-cancel",
-    nativeDiagnostics: { E2EKeyProcessed: 2, E2EMouseProcessed: 2 },
+    nativeDiagnostics: hookProof(2, 2),
   };
   const events = {
     mouseCount: 2,
@@ -223,12 +223,21 @@ void test("compound and canceled trials require their own Windows and product ev
   assert.equal(compareTrial("drag-return", moved, canceled, false), null);
 });
 
+function hookProof(keys: number, buttons: number, normal = false) {
+  return {
+    InjectedKeyObserved: keys,
+    InjectedButtonObserved: buttons,
+    E2EKeyProcessed: normal ? 0 : keys,
+    E2EMouseProcessed: normal ? 0 : buttons,
+  };
+}
+
 const maximize = {
   os: { matched: true },
   events: { mouseCount: 2, keyCount: 0, locations: 1, closes: 0 },
 };
 const detected = {
-  nativeDiagnostics: { E2EKeyProcessed: 0, E2EMouseProcessed: 2 },
+  nativeDiagnostics: hookProof(0, 2),
   valid: true,
   caseId: "P03m",
   counts: { "2026-12-03": { W03: { mouse: 1, key: 0 } } },
@@ -257,8 +266,7 @@ void test("returning to the source requires forward Tab presses and a completed 
   };
   const actual = { os: { matched: true }, events };
   const proof = {
-    E2EKeyProcessed: 8,
-    E2EMouseProcessed: 0,
+    ...hookProof(8, 0),
     W01Started: 1,
     W01TabDown: 3,
     W01Released: 1,
@@ -300,11 +308,23 @@ void test("returning to the source requires forward Tab presses and a completed 
     );
   const normal = {
     ...trial,
-    nativeDiagnostics: { E2EKeyProcessed: 0, E2EMouseProcessed: 0 },
+    nativeDiagnostics: hookProof(8, 0, true),
   };
   assert.equal(compareTrial("switch-return", actual, normal, true), null);
   const four = { ...actual, events: { ...events, tabCount: 4, keyCount: 10 } };
-  assert.equal(compareTrial("switch-return", four, normal, true), null);
+  assert.equal(
+    compareTrial("switch-return", four, normal, true),
+    "helper-input-mismatch",
+  );
+  assert.equal(
+    compareTrial(
+      "switch-return",
+      four,
+      { ...normal, nativeDiagnostics: hookProof(10, 0, true) },
+      true,
+    ),
+    null,
+  );
 });
 
 void test("every Shell follow-up must reach the test detector, including releases", () => {
@@ -321,7 +341,7 @@ void test("every Shell follow-up must reach the test detector, including release
       const nativeDiagnostics =
         received === null
           ? null
-          : { E2EKeyProcessed: received, E2EMouseProcessed: 0 };
+          : { ...hookProof(count, 0), E2EKeyProcessed: received };
       return compareTrial(
         action,
         measurement,
@@ -466,7 +486,7 @@ void test("automated windows E2E checks the OS outcome, detection and production
       maximize,
       {
         ...excluded,
-        nativeDiagnostics: { E2EKeyProcessed: 0, E2EMouseProcessed: 0 },
+        nativeDiagnostics: hookProof(0, 2, true),
       },
       true,
     ),
@@ -674,7 +694,7 @@ void test("two W04 results after a real re-press remain a failure and require bo
   const trial = {
     ...detected,
     caseId: "S04-repeat",
-    nativeDiagnostics: { E2EKeyProcessed: 8, E2EMouseProcessed: 0 },
+    nativeDiagnostics: hookProof(8, 0),
     candidates: 2,
     classified: { W04: 2 },
   };
@@ -714,7 +734,7 @@ void test("mouse exclusions require delivery to the test helper and no admission
     const trial = {
       ...excluded,
       caseId: "N01-same",
-      nativeDiagnostics: { E2EMouseProcessed: received, E2EKeyProcessed: 0 },
+      nativeDiagnostics: { ...hookProof(0, 2), E2EMouseProcessed: received },
     };
     assert.equal(compareTrial("same-click", maximize, trial, normal), expected);
   }
@@ -735,8 +755,7 @@ void test("Escape must itself cancel the pending switch, not arrive after cancel
         ...excluded,
         caseId: "N01-escape",
         nativeDiagnostics: {
-          E2EKeyProcessed: 6,
-          E2EMouseProcessed: 0,
+          ...hookProof(6, 0),
           W01Started: 1,
           W01TabDown: 1,
           W01Released: 0,
@@ -770,8 +789,7 @@ void test("taskbar controls distinguish modifier and empty-slot rejection from a
   ] as const) {
     const events = { mouseCount: 0, keyCount: keys, switches: 1 };
     const base = {
-      E2EMouseProcessed: 0,
-      E2EKeyProcessed: keys,
+      ...hookProof(keys, 0),
       W12KeyChordAccepted: 0,
       W12KeyChordRejected: 0,
       W12ResultConfirmed: 0,
@@ -799,5 +817,21 @@ void test("taskbar controls distinguish modifier and empty-slot rejection from a
       { W12ResultConfirmed: 1 },
     ])
       assert.equal(result(missing), "taskbar-proof-mismatch");
+  }
+});
+
+void test("production exclusion needs evidence at the input hook before filtering", () => {
+  for (const observed of [undefined, 0, 1, 2, 3]) {
+    const nativeDiagnostics = {
+      InjectedButtonObserved: observed,
+      InjectedKeyObserved: 0,
+      E2EMouseProcessed: 0,
+      E2EKeyProcessed: 0,
+    };
+    const trial = { ...excluded, nativeDiagnostics };
+    assert.equal(
+      compareTrial("maximize", maximize, trial, true),
+      observed === 2 ? null : "helper-input-mismatch",
+    );
   }
 });

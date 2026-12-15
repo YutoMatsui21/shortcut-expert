@@ -12,23 +12,48 @@ internal sealed class DriverCommands
 
     internal bool Authorized(bool requireDriver = false)
     {
-        if (!WaitForPermission())
+        if (!WaitForPermission(out var command))
             return false;
         var problem = ShellSurface.ActivationProblem();
         if (problem == null)
         {
             Source = ForegroundSnapshot.Capture();
-            if (!requireDriver || Source.FromDriver())
+            if (CanStart(command, requireDriver))
                 return Source.Unchanged;
         }
         Program.Write(problem ?? "driver-source-unconfirmed");
         return false;
     }
 
-    private bool WaitForPermission()
+    private bool CanStart(string? command, bool requireDriver) =>
+        requireDriver
+            ? Accepts(command, "activate", Source.InitialInput) && Source.FromDriver()
+            : command == "activate";
+
+    // Cross-process token for the last known neutral input state. It never
+    // goes to the app, the CLI, command-line arguments or a report.
+    internal static bool Accepts(string? command, string verb, uint current) =>
+        command == $"{verb}-{current}";
+
+    internal static bool Offer(uint expected)
+    {
+        if (!E2EWin32.Neutral() || E2EWin32.LastInputTick() != expected)
+            return false;
+        Program.Write("handoff", expected);
+        return true;
+    }
+
+    internal static bool TestHandoff() =>
+        Accepts("resume-0", "resume", 0)
+        && !Accepts("activate-0", "resume", 0)
+        && !Accepts("activate-3", "activate", 4)
+        && !Accepts("restore", "resume", 0)
+        && !Accepts(null, "activate", 0);
+
+    private bool WaitForPermission(out string? command)
     {
         Program.Write("awaiting-activation");
-        return commands.TryTake(out string? command, 5000) && command == "activate";
+        return commands.TryTake(out command, 5000);
     }
 
     internal bool TryRead(out string? command) => commands.TryTake(out command);

@@ -220,6 +220,8 @@ export const windowDiagnosticKeys = [
   "W01EscapeCancelled",
   "W12ModifierRejected",
   "W12EmptySlotRejected",
+  "InjectedKeyObserved",
+  "InjectedButtonObserved",
 ] as const;
 export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],

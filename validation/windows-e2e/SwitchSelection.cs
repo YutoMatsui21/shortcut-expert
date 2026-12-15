@@ -17,6 +17,9 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
 
     internal bool SameHost(nint original) => original != 0 && Window == original;
 
+    internal bool FreshOn(nint original, long deadline) =>
+        SameHost(original) && IsCurrent(deadline);
+
     internal static bool NoSwitcher(nint foreground, string? shell) =>
         foreground != 0 && shell == null;
 

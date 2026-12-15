@@ -99,7 +99,9 @@ internal static partial class Program
         private void PressAltTab()
         {
             detector.Dispatch(new SwitchKeyEvent(1, 0, 0xa4, true, mode == "injected", source));
-            detector.Dispatch(new SwitchKeyEvent(1, 10, 9, true, false, null));
+            detector.Dispatch(
+                new SwitchKeyEvent(1, 10, 9, true, false, null) { AltContext = true }
+            );
             detector.Dispatch(new SwitchKeyEvent(1, 20, 9, false, false, null));
         }
 

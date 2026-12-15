@@ -195,6 +195,9 @@ internal sealed class WindowSwitchObserver(
                 (input.Flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0,
                 input.Key is 0x12 or 0xa4 or 0xa5 ? Read(GetForegroundWindow(), diagnostic) : null
             )
+            {
+                AltContext = (input.Flags & LLKHF_ALTDOWN) != 0,
+            }
         );
         Capture(stamp);
     }

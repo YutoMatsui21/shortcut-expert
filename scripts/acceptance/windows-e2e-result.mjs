@@ -477,8 +477,13 @@ function inputEvidenceProblem(sample, events, trial, normalBuild) {
 
 function helperInputMatches(events, trial, normalBuild) {
   const proof = trial.nativeDiagnostics;
+  if (
+    proof?.InjectedKeyObserved !== events.keyCount ||
+    proof.InjectedButtonObserved !== events.mouseCount
+  )
+    return false;
   return (
-    proof?.E2EKeyProcessed === (normalBuild ? 0 : events.keyCount) &&
+    proof.E2EKeyProcessed === (normalBuild ? 0 : events.keyCount) &&
     proof.E2EMouseProcessed === (normalBuild ? 0 : events.mouseCount)
   );
 }

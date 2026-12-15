@@ -97,7 +97,7 @@ internal sealed class FixtureGesture(
     internal StartRecovery? StartRecovery { get; set; }
     internal SwitchPreview? SwitchSelection { get; set; }
     internal Point? Destination { get; init; }
-    internal FixtureAction? MultiStageDrag { get; init; }
+    internal TimedDrag? MultiStageDrag { get; init; }
     private static readonly Dictionary<FixtureAction, (string Chord, int[] Keys)> shortcuts = new()
     {
         [FixtureAction.TaskView] = ("win+tab", [0x5B, 9]),
@@ -239,6 +239,6 @@ internal sealed class FixtureGesture(
         )
         {
             Destination = end,
-            MultiStageDrag = action,
+            MultiStageDrag = new(start, end, action),
         };
 }

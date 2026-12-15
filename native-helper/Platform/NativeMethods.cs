@@ -55,6 +55,7 @@ internal static class NativeMethods
         VK_RMENU = 0xA5;
     internal const uint LLMHF_INJECTED = 1,
         LLMHF_LOWER_IL_INJECTED = 2,
+        LLKHF_ALTDOWN = 0x20,
         LLKHF_INJECTED = 0x10,
         LLKHF_LOWER_IL_INJECTED = 2;
     internal const uint SW_SHOWNORMAL = 1,

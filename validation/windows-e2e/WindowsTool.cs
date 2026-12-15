@@ -82,13 +82,14 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
             return FindWindowW("CabinetWClass", null) != 0;
         if (route == "task-manager")
             return TaskManagerRunning();
-        // A suspended, hidden Settings host may survive normal closure.
+        // A suspended host may outlive normal closure. Do not reactivate
+        // a live Settings window hidden by the shell on another desktop.
         bool found = false;
         Require(
             EnumWindows(
                 (w, _) =>
                 {
-                    if (Displayed(w) && IsSettings(w))
+                    if (IsSettings(w) && ExistingSettings(IsWindowVisible(w), CloakReason(w)))
                         found = true;
                     return true;
                 },
@@ -97,6 +98,9 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         );
         return found;
     }
+
+    internal static bool ExistingSettings(bool visible, uint? cloak) =>
+        visible || cloak is not (0 or 1); // unknown, DWM_CLOAKED_SHELL or INHERITED
 
     private static bool TaskManagerRunning()
     {

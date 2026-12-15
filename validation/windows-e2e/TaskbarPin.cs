@@ -65,6 +65,7 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
         trial.Stage = "pin-restore";
         if (baseline == null)
             return;
+        Require(trial.CanUnpin);
         await ReturnToAnchor();
         if (attempted)
         {

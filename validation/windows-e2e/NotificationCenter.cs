@@ -22,7 +22,7 @@ internal sealed class NotificationCenter(ShellTrial trial, uint initialInput)
         await FindGrid();
         opened = true;
         Program.Write("center-open", new { window = window.ToInt64() });
-        await trial.WaitForRestore(35_000);
+        await trial.WaitForRestore();
     }
 
     private bool VisibleShell()
