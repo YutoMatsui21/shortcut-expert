@@ -22,7 +22,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private readonly FixtureButtons pressed = new();
     private (MouseMessage Up, Point Position, uint At)? rejected;
     private bool missingRelease;
-    internal bool RejectedClickOnly { get; private set; }
+    private bool rejectedPair,
+        laterInput;
+    internal bool RejectedClickOnly => rejectedPair && !laterInput;
     private readonly FixtureKeys ownership = new();
     internal bool OwnsAlt => ownership.AltHeld;
 
@@ -64,7 +66,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     internal bool BlockMouse(MouseMessage message, MouseData input)
     {
-        RejectedClickOnly = false;
+        laterInput |= rejectedPair;
         gesture.StartRecovery?.Revoke();
         if (input.Extra == ownership.RecoveryTag && (input.Flags & 3) == 1)
             return pressed.BlockRecovery(message);
@@ -92,13 +94,9 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && input.Point == click.Position
             && unchecked(input.Time - click.At) <= 150;
         missingRelease |= !matches;
-        if (matches && gesture.Events.Length == 2)
-        {
-            // The guard probes submit exactly one click. A later packet,
-            // even at the same location, invalidates this isolated pair.
-            RejectedClickOnly = true;
-            Stop();
-        }
+        // Keep guarding late presses until the CLI stops. Even a second
+        // rejected pair cannot make the first one isolated again.
+        rejectedPair |= matches && gesture.Events.Length == 2;
         return matches;
     }
 
@@ -114,20 +112,13 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         bool blocked = Observe(new(capture, release), problem);
         if (observed > before)
         {
-            RecordButton(message, input, release);
+            buttons++;
+            if (!release)
+                RecordPress(message, input);
         }
         if (blocked && expected)
             RejectClick(message, input);
         return blocked;
-    }
-
-    private void RecordButton(MouseMessage message, MouseData input, bool release)
-    {
-        buttons++;
-        if (!release)
-            RecordPress(message, input);
-        else if (Complete)
-            Stop(); // Do not suppress anyone else's movement while verifying the hooks.
     }
 
     private void RecordPress(MouseMessage message, MouseData input)
@@ -160,12 +151,17 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return release ? null : PointerProblem(position);
     }
 
+    // The sender can still be alive during hook verification. Its final
+    // release ends motion filtering, not key/button ownership or rejection.
+    private int Position => stopping ? stoppingIndex : observed;
+    private bool SendingMotion => injecting && Position < gesture.Events.Length;
+
     private bool ObserveMotion(MouseData motion)
     {
         if (gesture.Drag && BlockDragMotion(motion))
             return true;
         // SetCursorPos can generate an unflagged move to the requested start point.
-        if (injecting && ExpectedMotion(motion))
+        if (SendingMotion && ExpectedMotion(motion))
         {
             if (OwnsLeft)
                 ObserveDrag(motion.Point);
@@ -177,11 +173,11 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     private bool RejectUnexpectedMotion(MouseData motion)
     {
         Interruption ??= "unexpected-pointer-motion";
-        return injecting && motion.UnmarkedInjection && gesture.MultiStageDrag != null;
+        return SendingMotion && motion.UnmarkedInjection && gesture.MultiStageDrag != null;
     }
 
     private bool BlockDragMotion(MouseData motion) =>
-        motion.UnmarkedInjection && injecting && (stopping || Interruption != null);
+        motion.UnmarkedInjection && SendingMotion && (stopping || Interruption != null);
 
     private void ObserveDrag(Point point)
     {
@@ -226,7 +222,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
 
     internal bool BlockKey(KeyData input)
     {
-        RejectedClickOnly = false;
+        laterInput |= rejectedPair;
         bool blocked = FilterKey(input);
         gesture.StartRecovery?.Observe(input, blocked);
         return blocked;
@@ -374,11 +370,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return highlighted == null || proof.Selection.Highlighted == highlighted;
     }
 
-    private bool Next(int value)
-    {
-        int index = stopping ? stoppingIndex : observed;
-        return index < gesture.Events.Length && gesture.Events[index] == value;
-    }
+    private bool Next(int value) =>
+        Position < gesture.Events.Length && gesture.Events[Position] == value;
 
     private bool Observe(InputEvidence evidence, string? problem = null)
     {
@@ -419,6 +412,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             TestDragStop,
             TestDragInterference,
             TestFinalRelease,
+            TestDeniedKeyAfterRelease,
+            TestDelayedPress,
             () => TestRejectedPair(key: false),
             () => TestRejectedPair(key: true),
             () => TestDragConflict(MouseMessage.RightDown, true),
@@ -486,6 +481,37 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             && input.Interruption == "unexpected-pointer-motion"
             && !finished.BlockMouse(MouseMessage.Move, unexpected)
             && finished.Interruption == "unexpected-pointer-motion";
+    }
+
+    private static bool TestDelayedPress()
+    {
+        var gesture = FixtureGesture.ClickOther(new(5, 6), 0);
+        var input = new FixtureInput(0, gesture);
+        bool Denied(MouseData packet) =>
+            input.BlockMouse(MouseMessage.LeftDown, packet)
+            && input.BlockMouse(MouseMessage.LeftUp, packet);
+        var early = new MouseData { Point = new(2, 4), Flags = 1 };
+        return Denied(early)
+            && input.RejectedClickOnly
+            && Denied(early with { Point = new(40, 30) })
+            && !input.RejectedClickOnly;
+    }
+
+    private static bool TestDeniedKeyAfterRelease()
+    {
+        var gesture = FixtureGesture.DragSequence(
+            FixtureAction.DragReturn,
+            new(4, 6),
+            new(210, 90)
+        );
+        var input = new FixtureInput(0, gesture) { observed = 1 };
+        var packet = new MouseData { Point = new(4, 6), Flags = 1 };
+        var key = new KeyData { Key = 0x42, Flags = 0x10 };
+        input.RecordPress(MouseMessage.LeftDown, packet);
+        return input.BlockKey(key)
+            && !input.BlockMouse(MouseMessage.LeftUp, packet)
+            && input.BlockKey(key with { Flags = 0x90 })
+            && !input.ownership.WaitingForRejectedRelease;
     }
 
     private static bool TestFinalRelease()
