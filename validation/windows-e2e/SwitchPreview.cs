@@ -110,40 +110,66 @@ internal sealed class SwitchPreview(nint target)
     internal static bool Selected(Bitmap image, Rectangle r, double scale)
     {
         var rim = new SelectionRim(image, scale);
-        return rim.Surrounds(r, 1) && rim.Surrounds(r, 2) && rim.Surrounds(r, 3);
+        return rim.SidesAndBottom(r, 1)
+            && rim.SidesAndBottom(r, 2)
+            && rim.SidesAndBottom(r, 3)
+            && rim.AlignedTop(r);
     }
 
     private sealed class SelectionRim(Bitmap image, double scale)
     {
         private Color? rim;
 
-        internal bool Surrounds(Rectangle r, int fraction)
+        internal bool SidesAndBottom(Rectangle r, int fraction)
         {
             int x = r.Left + r.Width * fraction / 4;
             int y = r.Top + r.Height * fraction / 4;
             return Edge(new(r.Left, y), new(-1, 0))
                 && Edge(new(r.Right, y), new(1, 0))
-                && Edge(new(x, r.Bottom), new(0, 1))
-                && Edge(new(x, r.Top), new(0, -1));
+                && Edge(new(x, r.Bottom), new(0, 1));
         }
 
         private bool Edge(Point start, Point direction)
         {
-            Color At(int distance) =>
-                image.GetPixel(start.X + direction.X * distance, start.Y + direction.Y * distance);
-            int offset = direction.Y < 0 ? 64 : 0;
-            int gap = (int)Math.Ceiling(3 * scale);
-            for (int i = (int)((offset + 7) * scale); i <= (offset + 13) * scale; i++)
+            for (int i = (int)(7 * scale); i <= 13 * scale; i++)
             {
-                Color candidate = At(i);
-                if (rim is { } known && !Same(known, candidate))
-                    continue;
-                if (!Contrast(candidate, At(i - gap), At(i + gap)))
-                    continue;
-                rim = candidate;
-                return true;
+                if (RimAt(start, direction, i) is { } candidate)
+                {
+                    rim = candidate;
+                    return true;
+                }
             }
             return false;
+        }
+
+        internal bool AlignedTop(Rectangle r)
+        {
+            // The header height varies. All three top samples must share a
+            // single row and match the rim already found on the other sides.
+            for (int i = (int)(63 * scale); i <= 77 * scale; i++)
+                if (SameRow(r, i))
+                    return true;
+            return false;
+        }
+
+        private bool SameRow(Rectangle r, int distance)
+        {
+            for (int fraction = 1; fraction <= 3; fraction++)
+                if (
+                    RimAt(new(r.Left + r.Width * fraction / 4, r.Top), new(0, -1), distance) is null
+                )
+                    return false;
+            return true;
+        }
+
+        private Color? RimAt(Point start, Point direction, int distance)
+        {
+            Color At(int i) => image.GetPixel(start.X + direction.X * i, start.Y + direction.Y * i);
+            var candidate = At(distance);
+            if (rim is { } known && !Same(known, candidate))
+                return null;
+            int gap = (int)Math.Ceiling(3 * scale);
+            return Contrast(candidate, At(distance - gap), At(distance + gap)) ? candidate : null;
         }
 
         private static bool Contrast(Color rim, Color inside, Color outside) =>
@@ -168,10 +194,51 @@ internal sealed class SwitchPreview(nint target)
         canvas.DrawRectangle(pen, rim);
         if (!Selected(image, panel, 1))
             return false;
+        return TestTopRim(marker, image, canvas, panel)
+            && TestMarkerUniqueness(marker, image, canvas, panel);
+    }
+
+    private static bool TestMarkerUniqueness(
+        SwitchPreview marker,
+        Bitmap image,
+        Graphics canvas,
+        Rectangle panel
+    )
+    {
         marker.Paint(canvas, new Rectangle(295, 105, 180, 110));
         if (marker.Locate(image, out bool ambiguous) != null || !ambiguous)
             return false;
         canvas.Clear(Color.Black);
         return marker.Locate(image, out _) == null && !marker.Matches(image, panel);
+    }
+
+    private static bool TestTopRim(
+        SwitchPreview marker,
+        Bitmap image,
+        Graphics canvas,
+        Rectangle panel
+    )
+    {
+        // The measured distance varied with the windows in the switcher.
+        // Both shapes must meet the same contrast on all four sides.
+        using var pen = new Pen(Color.White, 4);
+        foreach (int top in new[] { 40, 36 })
+        {
+            canvas.Clear(Color.Black);
+            marker.Paint(canvas, panel);
+            canvas.DrawRectangle(pen, Rectangle.FromLTRB(60, top, 260, 225));
+            if (!Selected(image, panel, 1))
+                return false;
+        }
+
+        canvas.DrawLine(Pens.Black, 60, 36, 260, 36);
+        canvas.FillRectangle(Brushes.Black, 62, 32, 196, 8);
+        for (int i = 1; i <= 3; i++)
+        {
+            int x = panel.Left + panel.Width * i / 4;
+            int y = panel.Top - (62 + 5 * i);
+            canvas.DrawLine(pen, x - 6, y, x + 6, y);
+        }
+        return !Selected(image, panel, 1);
     }
 }
