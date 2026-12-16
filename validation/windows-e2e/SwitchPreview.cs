@@ -135,7 +135,7 @@ internal sealed class SwitchPreview(nint target)
             {
                 if (RimAt(start, direction, i) is { } candidate)
                 {
-                    rim = candidate;
+                    rim ??= candidate;
                     return true;
                 }
             }
@@ -195,7 +195,27 @@ internal sealed class SwitchPreview(nint target)
         if (!Selected(image, panel, 1))
             return false;
         return TestTopRim(marker, image, canvas, panel)
-            && TestMarkerUniqueness(marker, image, canvas, panel);
+            && TestMarkerUniqueness(marker, image, canvas, panel)
+            && TestRimColorDrift(marker, image, canvas, panel);
+    }
+
+    private static bool TestRimColorDrift(
+        SwitchPreview marker,
+        Bitmap image,
+        Graphics canvas,
+        Rectangle panel
+    )
+    {
+        marker.Paint(canvas, panel);
+        using var white = new Pen(Color.White, 4);
+        using var middle = new Pen(Color.FromArgb(243, 243, 243), 4);
+        using var darker = new Pen(Color.FromArgb(231, 231, 231), 4);
+        canvas.DrawRectangle(white, Rectangle.FromLTRB(60, 36, 260, 225));
+        // Successive samples are close, but the far ends of the color
+        // range cannot be evidence of a single rim.
+        canvas.DrawLine(middle, 198, 225, 212, 225);
+        canvas.DrawLine(darker, 60, 36, 260, 36);
+        return !Selected(image, panel, 1);
     }
 
     private static bool TestMarkerUniqueness(
