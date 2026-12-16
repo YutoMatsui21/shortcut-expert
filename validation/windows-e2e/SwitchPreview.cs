@@ -216,14 +216,13 @@ internal sealed class SwitchPreview(nint target)
         private static bool ContainsAnyColor(Color[] colors, Color lower)
         {
             foreach (var color in colors)
-                if (
-                    InRange(color.R, lower.R)
-                    && InRange(color.G, lower.G)
-                    && InRange(color.B, lower.B)
-                )
+                if (FitsColorRange(color, lower))
                     return true;
             return false;
         }
+
+        private static bool FitsColorRange(Color color, Color lower) =>
+            InRange(color.R, lower.R) && InRange(color.G, lower.G) && InRange(color.B, lower.B);
 
         private static bool InRange(int value, int lower) =>
             value >= lower && value <= lower + ColorTolerance;
@@ -247,6 +246,21 @@ internal sealed class SwitchPreview(nint target)
         using var image = new Bitmap(500, 320);
         var panel = new Rectangle(70, 105, 180, 110);
         using var canvas = Graphics.FromImage(image);
+        return TestSingleEdge(marker, image, canvas, panel)
+            && TestTopRim(marker, image, canvas, panel)
+            && TestMarkerUniqueness(marker, image, canvas, panel)
+            && TestRimColorDrift(marker, image, canvas, panel)
+            && TestAlternateEdgeSample(marker, image, canvas, panel)
+            && TestAlternateTopRow(marker, image, canvas, panel);
+    }
+
+    private static bool TestSingleEdge(
+        SwitchPreview marker,
+        Bitmap image,
+        Graphics canvas,
+        Rectangle panel
+    )
+    {
         canvas.Clear(Color.Black);
         marker.Paint(canvas, panel);
         if (marker.Locate(image, out _) != panel || Selected(image, panel, 1))
@@ -257,13 +271,7 @@ internal sealed class SwitchPreview(nint target)
         if (Selected(image, panel, 1))
             return false;
         canvas.DrawRectangle(pen, rim);
-        if (!Selected(image, panel, 1))
-            return false;
-        return TestTopRim(marker, image, canvas, panel)
-            && TestMarkerUniqueness(marker, image, canvas, panel)
-            && TestRimColorDrift(marker, image, canvas, panel)
-            && TestAlternateEdgeSample(marker, image, canvas, panel)
-            && TestAlternateTopRow(marker, image, canvas, panel);
+        return Selected(image, panel, 1);
     }
 
     private static bool TestAlternateTopRow(
