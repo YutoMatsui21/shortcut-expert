@@ -34,6 +34,7 @@ internal static class Program
             TimedDrag.TestMotion,
             StartRecovery.TestSequence,
             StartRecovery.TestReadCancellation,
+            StartListRead.TestDeadline,
             TestInputReadiness,
             SwitchPreview.TestSelection,
             Target.TestMonitorRules,

@@ -5,17 +5,21 @@ using static E2EWin32;
 internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls shell)
 {
     private const uint Limit = 4000;
-    private CancellationTokenSource? reading;
+    private StartListRead? reading;
     private int next;
     private uint last;
     private nint foreground,
         panel;
-    private Task<bool>? visible;
     private bool requested;
     internal string? Activation { get; private set; }
     internal string? Result { get; private set; }
 
-    internal void Revoke() => next = -1;
+    internal void Revoke()
+    {
+        next = -1;
+        // A missing release can keep Stop from polling this object again.
+        reading?.Cancel();
+    }
 
     internal void Observe(KeyData packet, bool blocked)
     {
@@ -50,7 +54,7 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
             return FinishRead();
         if (!Quiet())
             return Done("start-input-changed");
-        if (Age > Limit)
+        if (Age >= Limit)
             return Done(TimeoutReason());
         if (Age < 350)
             return false;
@@ -63,14 +67,14 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     {
         if (requested)
             return "start-return-timeout";
-        return visible == null ? "start-panel-timeout" : "start-list-timeout";
+        return reading == null ? "start-panel-timeout" : "start-list-timeout";
     }
 
     private bool Advance()
     {
         if (requested)
             return ConfirmReturn();
-        return visible == null ? Inspect() : ReturnToFixture();
+        return reading == null ? Inspect() : ReturnToFixture();
     }
 
     private bool Inspect()
@@ -99,8 +103,10 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         uint age = Age;
         if (age >= Limit)
             return Done("start-panel-timeout");
-        reading = new((int)(Limit - age));
-        visible = shell.VisibleRoot(panel, ShellRoot.AppsList, reading.Token);
+        reading = new(
+            (int)(Limit - age),
+            token => shell.VisibleRoot(panel, ShellRoot.AppsList, token)
+        );
         return false;
     }
 
@@ -114,10 +120,10 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     {
         if (!ReturningToSameMenu())
             return Done("start-ownership-changed");
-        if (!visible!.IsCompleted)
+        if (!reading!.Ready)
             return false;
-        if (!visible.IsCompletedSuccessfully || !visible.Result)
-            return Done("start-list-unconfirmed");
+        if (reading.Failure(Age >= Limit) is { } problem)
+            return Done(problem);
         if (!CanReturn())
             return Done("start-ownership-changed");
         // No extra chord or Esc. Activate only the still-owned inert source.
@@ -156,7 +162,7 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         return ShellSurface.Menu(ShellSurface.Start) == panel
             && GetForegroundWindow() == foreground
             && Quiet()
-            && Age <= Limit;
+            && Age < Limit;
     }
 
     private bool FixturePresent() => ForegroundSnapshot.Owns(anchor) && IsWindowVisible(anchor);
@@ -178,12 +184,8 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
 
     private bool FinishRead()
     {
-        if (reading == null)
-            return true;
-        reading.Cancel();
-        if (visible is { IsCompleted: false })
+        if (reading?.Finish() == false)
             return false;
-        reading.Dispose();
         reading = null;
         return true;
     }
@@ -191,10 +193,19 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     internal static bool TestReadCancellation()
     {
         var pending = new TaskCompletionSource<bool>();
-        var guard = new StartRecovery([], 0, new("")) { reading = new(), visible = pending.Task };
-        var token = guard.reading.Token;
+        var guard = new StartRecovery([], 0, new(""));
+        CancellationToken token = default;
+        guard.reading = new(
+            Timeout.Infinite,
+            t =>
+            {
+                token = t;
+                return pending.Task;
+            }
+        );
         guard.Revoke();
-        if (guard.Poll() || !token.IsCancellationRequested)
+        // Cancellation must work even if a refused input never releases and Poll is skipped.
+        if (!token.IsCancellationRequested || guard.Poll())
             return false;
         pending.SetResult(false);
         return guard.Poll() && guard.reading == null && !guard.requested;
