@@ -187,6 +187,24 @@ internal static partial class E2EWin32
     [DllImport("user32.dll")]
     internal static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
 
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageTimeoutW(
+        nint window,
+        uint message,
+        nuint wParam,
+        nint lParam,
+        uint flags,
+        uint milliseconds,
+        out nuint result
+    );
+
+    internal static bool Responsive(nint window)
+    {
+        const uint abortIfHungOrExited = 0x2 | 0x20;
+        // WM_NULL. Do not join an unresponsive shell thread's input queue.
+        return SendMessageTimeoutW(window, 0, 0, 0, abortIfHungOrExited, 40, out _) != 0;
+    }
+
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     internal static extern nint ReadTitleBar(
         nint window,

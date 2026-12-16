@@ -4,6 +4,8 @@ using static E2EWin32;
 // evidence exists only for this CLI invocation, never for an existing menu.
 internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls shell)
 {
+    private const uint Limit = 4000;
+    private CancellationTokenSource? reading;
     private int next;
     private uint last;
     private nint foreground,
@@ -45,10 +47,10 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     internal bool Poll()
     {
         if (!Complete || Result != null)
-            return true;
+            return FinishRead();
         if (!Quiet())
             return Done("start-input-changed");
-        if (Age > 4000)
+        if (Age > Limit)
             return Done(TimeoutReason());
         if (Age < 350)
             return false;
@@ -76,20 +78,42 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         nint current = GetForegroundWindow();
         if (foreground != 0 && current != foreground)
             return Done("start-owner-changed");
-        if (current == anchor && ShellSurface.MenusClosed())
-            return Age >= 800 && Done("start-absent");
+        if (current == anchor)
+            return ObserveSource();
         foreground = current;
         if (ShellSurface.Owner(foreground) is not (ShellSurface.Search or ShellSurface.Start))
             return Done("start-owner-changed");
         panel = ShellSurface.Menu(ShellSurface.Start);
-        if (panel == 0)
-            return false;
-        visible = shell.VisibleRoot(panel, ShellRoot.AppsList);
+        return panel != 0 && ReadList();
+    }
+
+    private bool ObserveSource()
+    {
+        if (!ShellSurface.MenusClosed())
+            return Done("start-owner-changed");
+        return Age >= 800 && Done("start-absent");
+    }
+
+    private bool ReadList()
+    {
+        uint age = Age;
+        if (age >= Limit)
+            return Done("start-panel-timeout");
+        reading = new((int)(Limit - age));
+        visible = shell.VisibleRoot(panel, ShellRoot.AppsList, reading.Token);
         return false;
     }
 
+    private bool ReturningToSameMenu() =>
+        GetForegroundWindow() == foreground
+        && IsWindowVisible(panel)
+        && !Cloaked(panel)
+        && FixturePresent();
+
     private bool ReturnToFixture()
     {
+        if (!ReturningToSameMenu())
+            return Done("start-ownership-changed");
         if (!visible!.IsCompleted)
             return false;
         if (!visible.IsCompletedSuccessfully || !visible.Result)
@@ -112,6 +136,13 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         Activation = "denied";
         if (!CanReturn())
             return;
+        if (Age >= Limit - 40 || !Responsive(foreground))
+        {
+            Activation = "denied-no-response";
+            return;
+        }
+        if (!CanReturn())
+            return;
         Activation = "denied-attached-attempt";
         Target.ActivateWithThread(anchor, foreground, CanReturn);
     }
@@ -125,7 +156,7 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         return ShellSurface.Menu(ShellSurface.Start) == panel
             && GetForegroundWindow() == foreground
             && Quiet()
-            && Age <= 4000;
+            && Age <= Limit;
     }
 
     private bool FixturePresent() => ForegroundSnapshot.Owns(anchor) && IsWindowVisible(anchor);
@@ -142,7 +173,31 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     private bool Done(string result)
     {
         Result = result;
+        return FinishRead();
+    }
+
+    private bool FinishRead()
+    {
+        if (reading == null)
+            return true;
+        reading.Cancel();
+        if (visible is { IsCompleted: false })
+            return false;
+        reading.Dispose();
+        reading = null;
         return true;
+    }
+
+    internal static bool TestReadCancellation()
+    {
+        var pending = new TaskCompletionSource<bool>();
+        var guard = new StartRecovery([], 0, new("")) { reading = new(), visible = pending.Task };
+        var token = guard.reading.Token;
+        guard.Revoke();
+        if (guard.Poll() || !token.IsCancellationRequested)
+            return false;
+        pending.SetResult(false);
+        return guard.Poll() && guard.reading == null && !guard.requested;
     }
 
     internal static bool TestSequence()

@@ -83,12 +83,17 @@ internal sealed class ShellControls(string cli)
 
     internal Task<bool> IsSnapAssist(nint window) => VisibleRoot(window, ShellRoot.SnapAssistRoot);
 
-    internal async Task<bool> VisibleRoot(nint window, ShellRoot root)
+    internal async Task<bool> VisibleRoot(
+        nint window,
+        ShellRoot root,
+        CancellationToken cancellation = default
+    )
     {
         string id = root.ToString();
         try
         {
             string buffer = await Run(
+                    cancellation,
                     "inspect",
                     id,
                     "-w",
@@ -149,7 +154,9 @@ internal sealed class ShellControls(string cli)
             "--json"
         );
 
-    private async Task<string> Run(params string[] args)
+    private Task<string> Run(params string[] args) => Run(CancellationToken.None, args);
+
+    private async Task<string> Run(CancellationToken cancellation, params string[] args)
     {
         var info = new ProcessStartInfo(cli)
         {
@@ -163,19 +170,27 @@ internal sealed class ShellControls(string cli)
         foreach (string arg in args)
             info.ArgumentList.Add(arg);
         info.Environment["WINAPP_CLI_TELEMETRY_OPTOUT"] = "1";
+        cancellation.ThrowIfCancellationRequested();
         using var command = Process.Start(info)!;
         var text = command.StandardOutput.ReadToEndAsync();
         var errors = command.StandardError.ReadToEndAsync();
-        using var limit = new CancellationTokenSource(5000);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(5000);
         try
         {
-            await command.WaitForExitAsync(limit.Token);
+            await command.WaitForExitAsync(limit.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            if (!command.HasExited)
-                command.Kill();
-            await command.WaitForExitAsync();
+            try
+            {
+                if (!command.HasExited)
+                    command.Kill();
+            }
+            finally
+            {
+                await command.WaitForExitAsync().ConfigureAwait(false);
+            }
             throw;
         }
         await errors;

@@ -33,6 +33,7 @@ internal static class Program
             FixtureButtons.TestRecovery,
             TimedDrag.TestMotion,
             StartRecovery.TestSequence,
+            StartRecovery.TestReadCancellation,
             TestInputReadiness,
             SwitchPreview.TestSelection,
             Target.TestMonitorRules,
