@@ -246,6 +246,7 @@ internal sealed class Standby(
             {
                 restoration = problem,
                 originalActive = original.IsForeground,
+                awaitingReturn = verified is null,
                 clicked,
                 denied,
             }

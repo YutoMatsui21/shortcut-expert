@@ -442,7 +442,7 @@ internal sealed class Automation(
                 os,
                 events,
                 snapAssist = assist != null,
-                foreground = ForegroundSnapshot.Surface(current, window, ResultHandle),
+                foreground = ForegroundSnapshot.Surface(current, InputSource, ResultHandle),
             }
         );
         if (observations.Interruption == null && CanReturnToTarget(current))
@@ -532,6 +532,8 @@ internal sealed class Automation(
         };
 
     private nint AlternateHandle => alternate?.Handle ?? 0;
+    private nint InputSource => browser?.Source(window) ?? window;
+
     private nint ResultHandle =>
         cold?.Window ?? browser?.Recipient ?? third?.Handle ?? AlternateHandle;
 
@@ -679,7 +681,7 @@ internal sealed class Automation(
             return;
         }
         ConfigureGesture(gesture!);
-        nint source = browser?.Source(window) ?? window;
+        nint source = InputSource;
         if (!observations.Begin(source, ResultHandle, gesture!))
         {
             Write("input-hooks-unavailable");
