@@ -266,6 +266,17 @@ export const regressionBatches = [
   ["taskbar", "taskbar-click", "taskbar-modifier"],
 ];
 
+// Finish both controls of a short group before risking interruption in a
+// later group. Keep consecutive repeats together on the same helper.
+export function* productTrials(groups, repeat) {
+  for (const [index, selectedCases] of groups.entries()) {
+    for (const normalBuild of [false, true]) {
+      for (let iteration = 1; iteration <= repeat; iteration++)
+        yield { index, selectedCases, normalBuild, iteration };
+    }
+  }
+}
+
 export function selectWindowsE2ECases(names) {
   const selected = names.split(",");
   return selected.every((action) => Object.hasOwn(cases, action))

@@ -442,6 +442,7 @@ internal sealed class Automation(
                 os,
                 events,
                 snapAssist = assist != null,
+                foreground = ForegroundSnapshot.Surface(current, window, ResultHandle),
             }
         );
         if (observations.Interruption == null && CanReturnToTarget(current))

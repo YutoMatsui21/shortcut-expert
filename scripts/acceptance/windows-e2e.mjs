@@ -1,19 +1,12 @@
 import { createHash } from "node:crypto";
-import {
-  cp,
-  readFile,
-  mkdir,
-  mkdtemp,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   build,
   buildTestHelper,
   preflight,
   preparePackage,
+  stageHelper,
   verifyDriverInput,
   winAppVersion,
 } from "./windows-e2e-build.mjs";
@@ -21,6 +14,7 @@ import { DesktopDriver, ValidationFailure } from "./windows-e2e-driver.mjs";
 import { runBuild, runShell } from "./windows-e2e-product.mjs";
 import {
   advancedCases,
+  productTrials,
   regressionBatches,
   selectWindowsE2ECases,
 } from "./windows-e2e-result.mjs";
@@ -145,15 +139,17 @@ function checkResult(reason) {
 }
 
 async function runTrials(desktop, plan, work, report) {
-  const { normalBuild } = desktop;
-  for (const { index, item: selectedCases, iteration } of plan) {
+  for (const { index, selectedCases, normalBuild, iteration } of plan) {
+    const key = normalBuild ? "normal" : "test";
+    if (iteration === 1) await stageHelper(desktop.files, normalBuild);
+    report[key] ??= desktop.singleTrial ? { trials: [] } : { runs: [] };
     await desktop.grant();
     const reason = await runBuild(
       { ...desktop, selectedCases },
       {
         normalBuild,
         data: join(work, `data-${normalBuild}-${index}-${iteration}`),
-        report: trialReport(report, index, iteration),
+        report: trialReport(report[key], index, iteration),
       },
     );
     checkResult(reason);
@@ -161,26 +157,21 @@ async function runTrials(desktop, plan, work, report) {
 }
 
 async function runPackage(desk, config, work, report) {
-  const { app, helper, normalHelper, testHelper, identity } =
-    await preparePackage(config.packageDir, work, signal);
-  report.build = identity;
-  const plan = [...iterations(batches(config), config.repeat)];
-  for (const normalBuild of [false, true]) {
-    await rm(helper, { recursive: true });
-    if (normalBuild) await rename(normalHelper, helper);
-    else await cp(testHelper, helper, { recursive: true });
-    const key = normalBuild ? "normal" : "test";
-    const desktop = {
-      ...desk,
-      app,
-      observer: join(helper, "WindowObserver.exe"),
-      extended: config.extended,
-      displayCases: config.displayCases,
-      normalBuild,
-    };
-    report[key] = plan.length === 1 ? { trials: [] } : { runs: [] };
-    await runTrials(desktop, plan, work, report[key]);
-  }
+  const files = await preparePackage(config.packageDir, work, signal);
+  report.build = files.identity;
+  const groups = batches(config);
+  if (config.regression) report.plannedBatches = groups;
+  const plan = [...productTrials(groups, config.repeat)];
+  const desktop = {
+    ...desk,
+    files,
+    singleTrial: groups.length === 1 && config.repeat === 1,
+    app: files.app,
+    observer: join(files.helper, "WindowObserver.exe"),
+    extended: config.extended,
+    displayCases: config.displayCases,
+  };
+  await runTrials(desktop, plan, work, report);
 }
 
 async function restoreStandby(driver, report) {

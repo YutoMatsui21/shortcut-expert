@@ -32,7 +32,7 @@ Windowsの定型試験には [Windows 11 自動操作 E2E](../../../docs/windows
 - 製品検出は `--run-consented` の `--case` で対象を絞り、フック、WinEvent、実際の窓、候補、全記録、通知要求、隔離SQLite、通常版の除外を照合する。製品とOS操作を組み合わせない調査は `--shell-consented` を使う。入力の安全性を変更したら `guard-focus,guard-recipient,guard-release,guard-key,guard-idle,guard-start,guard-switch` で、前面・受取先・待機中の競合とマウス・キー・Shellの中断復旧を検証する。
 - 失敗したら `inProgress.stage` と固定の理由、診断カウンターから層を特定する。成立しなかった操作を製品の不検出として扱わない。新しい仮説を検証してから再試験する。両ビルドの除外前到達数と試験版の処理数を[合格の根拠](../../../docs/windows-e2e.md#合格の根拠)に沿って確認し、Alt+Tabでは `W01TabDown` と完了・取消・元窓復帰の内訳も見る。連続Win＋↓は `W04RepeatJoined` を確認し、時刻差による2件と片方の検出漏れを区別する。
 - 安全性の負例は `runs[].shell.guard` で拒否理由・実際の押下と解放・中立・復帰を照合する。Win＋数字の中断時は `cleanup.startRecovery` と `startActivation` で一覧照会と前面復帰を切り分ける。`guard-start` の復旧は `start-restored` と `esc-released` の両方を確認する。試験由来と確認できないキーやShell画面に触れず、復旧が未確認のまま次の入力を送らない。
-- 最終状態で `--regression --repeat=2` と影響した個別経路を検証する。ビルド識別子、未実行・構成不足、試験後の復旧を記録する。通知要求・履歴・センター・可視バナーを区別し、UI Automation直接操作や疑似入力の成功を物理入力の精度に読み替えない。
+- 最終状態で `--regression --repeat=2` と影響した個別経路を検証する。中断時は `plannedBatches` と両版の `batch`・`iteration`、`os.foreground` と `standby` を確認し、割り込みを解消してから `--case` で独立に再検証する。ビルド識別子、未実行・構成不足、試験後の復旧を記録する。通知要求・履歴・センター・可視バナーを区別し、UI Automation直接操作や疑似入力の成功を物理入力の精度に読み替えない。
 
 原因が明白でない失敗では、推測で判定条件を変える前に次を行う。軽微で原因が明白な修正に形式的な調査書は不要。
 

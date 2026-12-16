@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { checkReadiness } from "../../scripts/acceptance/windows-e2e-build.mjs";
+import {
+  checkReadiness,
+  stageHelper,
+} from "../../scripts/acceptance/windows-e2e-build.mjs";
 import {
   readPersistedCounts,
   shellPassed,
@@ -14,6 +25,7 @@ import {
   compareTrial,
   fixtureTaskbarSlot,
   persistedCountsMatch,
+  productTrials,
   regressionBatches,
   selectWindowsE2ECases,
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
@@ -663,6 +675,66 @@ void test("real guard probes require the matching rejection or release, clean ex
       shellPassed(route, { ...proof, interrupted: true, guard }),
       false,
     );
+  }
+});
+
+void test("each group completes both helper comparisons before a later group starts", () => {
+  const groups = [["maximize", "close"], ["switch"]];
+  const runs = [...productTrials(groups, 2)];
+  assert.deepEqual(
+    runs.map((r) => [r.index, r.normalBuild, r.iteration]),
+    [
+      [0, false, 1],
+      [0, false, 2],
+      [0, true, 1],
+      [0, true, 2],
+      [1, false, 1],
+      [1, false, 2],
+      [1, true, 1],
+      [1, true, 2],
+    ],
+  );
+  for (const entry of runs)
+    assert.deepEqual(entry.selectedCases, groups[entry.index]);
+  assert.deepEqual(
+    [...productTrials([null], 1)].map((r) => r.normalBuild),
+    [false, true],
+  );
+});
+
+void test("switching helper copies must verify the measured binary on every install", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paired-helpers-"));
+  const helper = join(dir, "active");
+  function fake(name: string) {
+    const path = join(dir, name);
+    mkdirSync(path);
+    writeFileSync(join(path, "WindowObserver.dll"), name);
+    return path;
+  }
+  const dllHash = (name: string) =>
+    createHash("sha256").update(name).digest("hex");
+  try {
+    const testHelper = fake("test");
+    const normalHelper = fake("normal");
+    const identity = {
+      testHelperSha256: dllHash("test"),
+      normalHelperSha256: dllHash("normal"),
+    };
+    const files = { helper, normalHelper, testHelper, identity };
+    mkdirSync(helper);
+    writeFileSync(join(testHelper, "only-test"), "");
+    for (const normal of [false, true, false, true]) {
+      await stageHelper(files, normal);
+      assert.equal(
+        readFileSync(join(helper, "WindowObserver.dll"), "utf8"),
+        normal ? "normal" : "test",
+      );
+      assert.equal(existsSync(join(helper, "only-test")), !normal);
+    }
+    writeFileSync(join(normalHelper, "WindowObserver.dll"), "test");
+    await assert.rejects(stageHelper(files, true), /helper-copy-mismatch/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

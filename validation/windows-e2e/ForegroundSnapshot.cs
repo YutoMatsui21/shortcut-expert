@@ -29,6 +29,23 @@ internal readonly struct ForegroundSnapshot
 
     internal static bool Owns(nint window) => Owner(window) == Environment.ProcessId;
 
+    // A foreground event alone cannot prove the intended window is still
+    // active at measurement. Report a category only, never a HWND or name.
+    internal static string Surface(nint current, nint source, nint recipient)
+    {
+        if (current == 0)
+            return "none";
+        if (current == source)
+            return "source";
+        if (current == recipient)
+            return "recipient";
+        if (Owns(current))
+            return "fixture";
+        if (ShellSwitcher(current) != null)
+            return "shell";
+        return IsWindowVisible(current) && !Cloaked(current) ? "other-visible" : "other-hidden";
+    }
+
     internal bool Unchanged =>
         (Window == 0 ? Standby.EmptyQueue() : IsForeground) && InitialInput == LastInputTick();
 

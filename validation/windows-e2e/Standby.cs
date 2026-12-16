@@ -226,6 +226,7 @@ internal sealed class Standby(
             problem = await RetryGrant(request);
         if (problem != null)
         {
+            ReportFailure(problem);
             Program.Write(problem, denied);
             return false;
         }
@@ -237,6 +238,18 @@ internal sealed class Standby(
         Program.Write("standing-by");
         return true;
     }
+
+    private void ReportFailure(string problem) =>
+        Program.Write(
+            "cleanup",
+            new
+            {
+                restoration = problem,
+                originalActive = original.IsForeground,
+                clicked,
+                denied,
+            }
+        );
 
     private void Restore()
     {

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, readFile, realpath } from "node:fs/promises";
+import { cp, readFile, realpath, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { dotnet, dotnetEnvironment } from "../dev/dotnet.mjs";
@@ -212,6 +212,21 @@ function hash(content) {
 
 async function helperHash(folder) {
   return hash(await readFile(join(folder, "WindowObserver.dll")));
+}
+
+// Both published helpers stay read-only for the whole run. Never let a
+// leftover test file become part of the normal build or accept a changed DLL.
+export async function stageHelper(files, normalBuild) {
+  const { helper, normalHelper, testHelper, identity } = files;
+  const expected = normalBuild
+    ? identity.normalHelperSha256
+    : identity.testHelperSha256;
+  await rm(helper, { recursive: true, maxRetries: 3, retryDelay: 250 });
+  await cp(normalBuild ? normalHelper : testHelper, helper, {
+    recursive: true,
+  });
+  if ((await helperHash(helper)) !== expected)
+    throw new ValidationFailure("helper-copy-mismatch");
 }
 
 export async function preparePackage(packageDir, work, signal) {
