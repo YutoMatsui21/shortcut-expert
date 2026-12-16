@@ -33,9 +33,12 @@ internal readonly record struct SwitchSelection(nint Window, nint Target)
             && now - ReadStarted <= 110;
     }
 
-    internal static Task<SwitchSelection> Read(SwitchPreview preview, SwitchSelection? before)
+    internal static Task<SwitchSelection> Read(
+        nint window,
+        SwitchPreview preview,
+        SwitchSelection? before
+    )
     {
-        nint window = GetForegroundWindow();
         return Task.Run(() =>
         {
             var snapshot = ReadPanel(preview, window, before);

@@ -68,7 +68,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     {
         laterInput |= rejectedPair;
         gesture.StartRecovery?.Revoke();
-        if (input.Extra == ownership.RecoveryTag && (input.Flags & 3) == 1)
+        if (pressed.IsRecovery(message, input))
             return pressed.BlockRecovery(message);
         // WinApp sends the down/up pair of a click in one SendInput call.
         // If we rejected its press, reject only the adjacent matching release.
@@ -418,6 +418,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
             TestLateClicks,
             TestOtherDragButton,
             TestMissingRelease,
+            FixtureButtons.TestMarker,
             TestButtonDuringKeys,
             () => TestRejectedPair(key: false),
             () => TestRejectedPair(key: true),
@@ -536,7 +537,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
                 MouseMessage.LeftUp,
                 packet with
                 {
-                    Extra = input.ownership.RecoveryTag,
+                    Extra = input.pressed.BeginRecovery(),
                 }
             );
         bool keysChecked = false;
@@ -719,8 +720,7 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
         return ownership.Release() && WaitForRelease(() => ownership.Empty);
     }
 
-    private bool ReleaseOwnedButton() =>
-        pressed.Release(ownership.RecoveryTag) && WaitForRelease(() => pressed.Empty);
+    private bool ReleaseOwnedButton() => pressed.Release() && WaitForRelease(() => pressed.Empty);
 
     private static bool WaitForRelease(Func<bool> released)
     {

@@ -13,6 +13,7 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
         rejected;
     private StartRecovery? start;
     private bool switchCancelled;
+    private string? inputIssue;
     private bool Recovery => route is "guard-release" or "guard-key";
 
     internal static bool Supports(string name) =>
@@ -37,7 +38,9 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             ups,
             neutral = Neutral(),
             startRecovery = start?.Result,
+            startActivation = start?.Activation,
             switchCancelled,
+            inputIssue,
         };
 
     private FixtureGesture ArmKey(Observations observations)
@@ -263,7 +266,8 @@ internal sealed class GuardTrial(ShellTrial trial, string route)
             Interrupted = true;
             trial.ObserveWaiting();
             rejected &= observations.RejectedClickOnly;
-            Interrupted = !stopped || (observations.Interruption != null && !rejected);
+            inputIssue = observations.Interruption;
+            Interrupted = !stopped || (inputIssue != null && !rejected);
             observations.StopMonitoring();
         }
     }

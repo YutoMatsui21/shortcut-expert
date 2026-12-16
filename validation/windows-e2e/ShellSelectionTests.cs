@@ -29,6 +29,8 @@ internal static class ShellSelectionTests
             Overlays,
             Switches,
             SuppressedTab,
+            InitialStaging,
+            ReturnRelease,
         ];
         return controls.All(check => check());
     }
@@ -43,6 +45,47 @@ internal static class ShellSelectionTests
             && Program.ReadinessIssue(null, [.. known, query]) == query
             && Program.ReadinessIssue(shell, [query]) == shell;
     }
+
+    private static bool InitialStaging() =>
+        WinAppInvocation.InitialStaging(0, "ForegroundStaging")
+        && !WinAppInvocation.InitialStaging(1, "ForegroundStaging")
+        && !WinAppInvocation.InitialStaging(0, null)
+        && WinAppInvocation.InitialStaging(0, "XamlExplorerHostIslandWindow")
+        && WinAppInvocation.InitialStaging(0, "MultitaskingViewFrame")
+        && !WinAppInvocation.InitialStaging(1, "XamlExplorerHostIslandWindow")
+        && !WinAppInvocation.InitialStaging(0, "other");
+
+    private static bool ReturnRelease()
+    {
+        var cycle = FixtureGesture.Keyboard(SwitchReturn, 0)!;
+        var keys = new HeldKeys(cycle, cycle.KeyBatches!);
+        var sent = new List<int>();
+        int Emit(IEnumerable<int> packet)
+        {
+            int prior = sent.Count;
+            sent.AddRange(packet);
+            return sent.Count - prior;
+        }
+
+        keys.Poll(0, Emit);
+        if (keys.PlanNext(true) == null || keys.PlanNext(false) != null)
+            return false;
+        keys.Poll(360, Emit);
+        if (!keys.DeferReturn(true, 720))
+            return false;
+        keys.Poll(1169, Emit);
+        return sent.SequenceEqual(cycle.Events[..^1])
+            && StableReturn(keys)
+            && keys.Poll(1170, Emit) == 0
+            && sent.SequenceEqual(cycle.Events);
+    }
+
+    private static bool StableReturn(HeldKeys keys) =>
+        !keys.NeedsPreview(1169)
+        && keys.NeedsPreview(1170)
+        && keys.PlanNext(false) == "switch-return-selection-changed"
+        && keys.PlanNext(true) == null
+        && !keys.DeferReturn(true, 1170);
 
     private static bool SuppressedTab()
     {

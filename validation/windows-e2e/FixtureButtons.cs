@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using static E2EWin32;
 
 // Track the matching up event, independent of interruption. A wheel or a
@@ -6,6 +7,19 @@ internal sealed class FixtureButtons
 {
     private MouseMessage? owned;
     private MouseMessage? suppressed;
+
+    // On Windows 11 the mouse hook can receive only the low 32 bits of a
+    // pointer-sized tag. Compare every bit on receipt.
+    private nuint recoveryTag;
+
+    internal nuint BeginRecovery() =>
+        recoveryTag = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
+
+    internal bool IsRecovery(MouseMessage message, MouseData packet) =>
+        recoveryTag != 0
+        && message is MouseMessage.LeftUp or MouseMessage.RightUp
+        && packet.Extra == recoveryTag
+        && (packet.Flags & 3) == 1;
 
     internal bool OwnsLeft => owned == MouseMessage.LeftUp;
     internal bool Empty => !owned.HasValue;
@@ -64,13 +78,28 @@ internal sealed class FixtureButtons
             && buttons.Empty;
     }
 
-    internal bool Release(nuint tag)
+    internal static bool TestMarker()
+    {
+        var buttons = new FixtureButtons();
+        var release = MouseMessage.LeftUp;
+        var up = new MouseData { Flags = 1 };
+        if (buttons.IsRecovery(release, up))
+            return false;
+        up.Extra = (uint)buttons.BeginRecovery();
+        return up.Extra != 0
+            && buttons.IsRecovery(release, up)
+            && !buttons.IsRecovery(release, up with { Extra = up.Extra | ((nuint)1 << 32) })
+            && !buttons.IsRecovery(release, up with { Flags = 3 })
+            && !buttons.IsRecovery(MouseMessage.LeftDown, up);
+    }
+
+    internal bool Release()
     {
         if (owned is not { } message)
             return true;
         int button = message == MouseMessage.LeftUp ? 1 : 2;
         if (GetAsyncKeyState(button) < 0)
-            return InputDesktopName() == "Default" && SendButtonRelease(button, tag);
+            return InputDesktopName() == "Default" && SendButtonRelease(button, BeginRecovery());
         owned = null;
         return true;
     }

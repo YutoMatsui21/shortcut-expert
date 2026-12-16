@@ -10,6 +10,7 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         panel;
     private Task<bool>? visible;
     private bool requested;
+    internal string? Activation { get; private set; }
     internal string? Result { get; private set; }
 
     internal void Revoke() => next = -1;
@@ -45,12 +46,22 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     {
         if (!Complete || Result != null)
             return true;
-        uint age = unchecked((uint)Environment.TickCount - last);
-        if (!Quiet() || age > 4000)
-            return Done("start-ownership-unconfirmed");
-        if (age < 350)
+        if (!Quiet())
+            return Done("start-input-changed");
+        if (Age > 4000)
+            return Done(TimeoutReason());
+        if (Age < 350)
             return false;
         return Advance();
+    }
+
+    private uint Age => unchecked((uint)Environment.TickCount - last);
+
+    private string TimeoutReason()
+    {
+        if (requested)
+            return "start-return-timeout";
+        return visible == null ? "start-panel-timeout" : "start-list-timeout";
     }
 
     private bool Advance()
@@ -62,14 +73,17 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
 
     private bool Inspect()
     {
-        foreground = GetForegroundWindow();
-        if (foreground == anchor && ShellSurface.MenusClosed())
-            return Done("start-absent");
+        nint current = GetForegroundWindow();
+        if (foreground != 0 && current != foreground)
+            return Done("start-owner-changed");
+        if (current == anchor && ShellSurface.MenusClosed())
+            return Age >= 800 && Done("start-absent");
+        foreground = current;
         if (ShellSurface.Owner(foreground) is not (ShellSurface.Search or ShellSurface.Start))
             return Done("start-owner-changed");
         panel = ShellSurface.Menu(ShellSurface.Start);
         if (panel == 0)
-            return Done("start-unconfirmed");
+            return false;
         visible = shell.VisibleRoot(panel, ShellRoot.AppsList);
         return false;
     }
@@ -84,24 +98,43 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
             return Done("start-ownership-changed");
         // No extra chord or Esc. Activate only the still-owned inert source.
         requested = true;
-        SetForegroundWindow(anchor);
+        if (SetForegroundWindow(anchor))
+            Activation = "accepted";
+        else
+            RecoverDeniedFocus();
         return false;
+    }
+
+    // Windows can deny foreground transfer while Start owns focus.
+    // Retry once on the same verified pair without sending another key.
+    private void RecoverDeniedFocus()
+    {
+        Activation = "denied";
+        if (!CanReturn())
+            return;
+        Activation = "denied-attached-attempt";
+        Target.ActivateWithThread(anchor, foreground, CanReturn);
     }
 
     private bool CanReturn()
     {
         if (!FixturePresent())
             return false;
+        if (ShellSurface.Owner(foreground) is not (ShellSurface.Search or ShellSurface.Start))
+            return false;
         return ShellSurface.Menu(ShellSurface.Start) == panel
             && GetForegroundWindow() == foreground
-            && Quiet();
+            && Quiet()
+            && Age <= 4000;
     }
 
     private bool FixturePresent() => ForegroundSnapshot.Owns(anchor) && IsWindowVisible(anchor);
 
     private bool ConfirmReturn()
     {
-        if (GetForegroundWindow() != anchor || !ShellSurface.MenusClosed())
+        if (GetForegroundWindow() != anchor || !FixturePresent())
+            return false;
+        if (!ShellSurface.MenusClosed() || !Quiet())
             return false;
         return Done("start-restored");
     }

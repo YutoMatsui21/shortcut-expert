@@ -85,6 +85,7 @@ internal sealed class Observations : IDisposable
     }
 
     internal bool OwnsAlt => input?.OwnsAlt == true;
+    internal bool WaitedForSwitcher { get; set; }
     internal bool HasSwitchedWithTab => input?.TabCount > 0;
     internal bool HoldingLeft => input?.HoldingLeft == true;
     internal bool RejectedClickOnly => input?.RejectedClickOnly == true;
@@ -134,6 +135,7 @@ internal sealed class Observations : IDisposable
         sourceMinimize = departure = null;
         switchedBeforeMinimize = foregroundConfirmed = false;
         locations = closes = switches = recipientLocations = minimizes = 0;
+        WaitedForSwitcher = false;
         completedKeys = 0;
         input = new(target, gesture);
         return mouse != 0 && keys != 0;
@@ -169,6 +171,7 @@ internal sealed class Observations : IDisposable
             dragEndpointReached = input?.DragEndpointReached == true,
             crossedMonitor,
             switcher = input?.Switcher,
+            waitedForSwitcher = WaitedForSwitcher,
             tabCount = input?.TabCount ?? 0,
             locations,
             recipientLocations,

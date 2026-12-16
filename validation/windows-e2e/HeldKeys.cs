@@ -4,6 +4,9 @@ internal sealed class HeldKeys(FixtureGesture gesture, int[] batches)
         sent;
     private long next;
     private uint? result;
+    private bool confirmingReturn;
+
+    internal void Settle(long now) => next = now + 360;
 
     internal bool NeedsPreview(long now)
     {
@@ -26,8 +29,24 @@ internal sealed class HeldKeys(FixtureGesture gesture, int[] batches)
         };
     }
 
+    // Selecting the original window can leave the hidden XAML host
+    // foregrounded if Alt is released as soon as the rim appears.
+    // Do not authorize release until a second fresh selection is checked.
+    internal bool DeferReturn(bool highlighted, long now)
+    {
+        if (!gesture.CycleToSource || confirmingReturn)
+            return false;
+        if (!highlighted || gesture.Events[sent] != -0x12)
+            return false;
+        confirmingReturn = true;
+        next = now + 450;
+        return true;
+    }
+
     private string? PlanCycle()
     {
+        if (confirmingReturn)
+            return "switch-return-selection-changed";
         if (!gesture.AppendTab())
             return "switch-rim-unconfirmed";
         // Repeat the same two-event Tab batch before the final Alt release.
@@ -35,19 +54,21 @@ internal sealed class HeldKeys(FixtureGesture gesture, int[] batches)
         return null;
     }
 
-    internal uint? Poll(long now)
+    internal uint? Poll(long now) => Poll(now, E2EWin32.SendKeySequence);
+
+    internal uint? Poll(long now, Func<IEnumerable<int>, int> send)
     {
         if (result is not null || now < next)
             return result;
         int length = batches[batch++];
-        int accepted = E2EWin32.SendKeySequence(gesture.Events.Skip(sent).Take(length));
+        int accepted = send(gesture.Events.Skip(sent).Take(length));
         sent += accepted;
         if (accepted != length)
             return result = 1;
         if (batch == batches.Length)
             return result = 0;
         // Leave room for Windows to create the switcher or settle the initial snap.
-        next = now + 360;
+        Settle(now);
         return null;
     }
 }

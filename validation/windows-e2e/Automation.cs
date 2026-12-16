@@ -118,6 +118,7 @@ internal sealed class Automation(
                 browserStage = browser?.Stage,
                 restoration,
                 startRecovery = startRecovery?.Result,
+                startActivation = startRecovery?.Activation,
                 focusClick,
                 interruption = observations.Interruption,
             }

@@ -92,6 +92,9 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         if (!observations.OwnsAlt || !SwitchSelection.IsSwitcher(current))
             return false;
         originalSwitcher = current;
+        // The opening animation starts when the shell becomes visible,
+        // sometimes after the settling time for the first Tab has elapsed.
+        heldKeys?.Settle(Environment.TickCount64);
         return true;
     }
 
@@ -99,12 +102,37 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
     {
         if (now >= deadline)
             return CancelSelection("switch-selection-timeout");
-        selectionRead ??= SwitchSelection.Read(switchSelection!, before);
+        // The shell may still be staging or have foregrounded an invisible
+        // host. Only a visible, bound switcher is eligible for preview reads.
+        if (originalSwitcher == 0)
+            return WaitForHost() ? null : CancelSelection("switch-host-unconfirmed");
+        selectionRead ??= SwitchSelection.Read(originalSwitcher, switchSelection!, before);
         if (!selectionRead.IsCompleted)
             return null;
         if (AcceptSelection(keys, selectionRead.Result) is { } problem)
             return CancelSelection(problem);
         return PollExit(keys.Poll(now));
+    }
+
+    internal static bool InitialStaging(nint host, string? shell) =>
+        host == 0
+        && shell
+            is "ForegroundStaging"
+                or "XamlExplorerHostIslandWindow"
+                or "MultitaskingViewFrame";
+
+    private bool WaitForHost()
+    {
+        if (!observations.HasSwitchedWithTab || !observations.OwnsAlt)
+            return false;
+        if (!E2EWin32.OnlyLeftAlt())
+            return false;
+        var foreground = E2EWin32.GetForegroundWindow();
+        observations.WaitedForSwitcher = InitialStaging(
+            originalSwitcher,
+            E2EWin32.ShellSwitcher(foreground)
+        );
+        return observations.WaitedForSwitcher;
     }
 
     private (string State, uint? ExitCode) CancelSelection(string problem)
@@ -121,7 +149,8 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
             return "switch-selection-proof-expired";
         if (keys.PlanNext(selected.Highlighted) is { } reason)
             return reason;
-        observations.ConfirmSwitchSelection(selected, deadline);
+        if (!keys.DeferReturn(selected.Highlighted, Environment.TickCount64))
+            observations.ConfirmSwitchSelection(selected, deadline);
         before = selected;
         selectionRead = null;
         return null;
@@ -230,7 +259,7 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
     {
         // Task View and Snap Layout can share the switcher's class. Reacquire
         // the marked preview on the same shell window, even for recovery.
-        recoveryRead ??= SwitchSelection.Read(switchSelection!, before);
+        recoveryRead ??= SwitchSelection.Read(originalSwitcher, switchSelection!, before);
         if (!recoveryRead.IsCompletedSuccessfully)
             return;
         var proof = recoveryRead.Result;
