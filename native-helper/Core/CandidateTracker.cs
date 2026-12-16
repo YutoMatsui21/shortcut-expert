@@ -188,6 +188,8 @@ internal sealed partial class CandidateTracker
         uint age = unchecked(observed.NativeTick - press.Tick);
         if (age is > 0 and <= (uint)InputMatchWindowMs)
             reductionMinimizeStart ??= (press.Gesture, observed.NativeTick);
+        else if (age == 0)
+            Diagnostic?.Invoke(WindowDiagnosticReason.W04StartTiedToPress);
     }
 
     private bool MatchesReductionTarget(
@@ -223,10 +225,18 @@ internal sealed partial class CandidateTracker
             ? (input.Window, input.Before.Process)
             : null;
 
-    private bool IsMinimizeDeparture(nint window, ForegroundObservedEvent? observed) =>
-        observed is { MinimizedWindow: { } minimized }
-        && MinimizeDepartureTarget(window) == minimized
-        && observed.NativeTick == reductionMinimizeStart!.Value.Tick;
+    private bool IsMinimizeDeparture(nint window, ForegroundObservedEvent? observed)
+    {
+        if (
+            observed?.MinimizedWindow is not { } minimized
+            || MinimizeDepartureTarget(window) != minimized
+        )
+            return false;
+        if (observed.NativeTick == reductionMinimizeStart!.Value.Tick)
+            return true;
+        Diagnostic?.Invoke(WindowDiagnosticReason.W04DepartureTickMismatch);
+        return false;
+    }
 
     internal long? MinimizeInputEpoch(GestureManager.Gesture gesture, nint foreground)
     {

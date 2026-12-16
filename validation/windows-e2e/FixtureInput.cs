@@ -224,6 +224,8 @@ internal sealed class FixtureInput(nint target, FixtureGesture gesture)
     internal bool BlockKey(KeyData input)
     {
         laterInput |= rejectedPair;
+        if (gesture.StartRecovery?.FilterDismissal(input) is { } denied)
+            return ownership.Block(input, denied);
         bool blocked = FilterKey(input);
         gesture.StartRecovery?.Observe(input, blocked);
         return blocked;

@@ -437,13 +437,28 @@ function detected(trial, expected) {
 }
 
 function splitMinimize(events, trial) {
+  if (trial.classified.W04 !== 2 || events.minimizes !== 1) return null;
+  if (tiedToPress(events, trial.nativeDiagnostics))
+    return "minimize-press-tick-tied";
+  return departureMismatch(events, trial.nativeDiagnostics)
+    ? "minimize-departure-tick-mismatch"
+    : null;
+}
+
+function tiedToPress(events, diagnostics) {
+  return (
+    events.samePressTick === true &&
+    events.minimizeFollowedPress === false &&
+    diagnostics?.W04StartTiedToPress === 1
+  );
+}
+
+function departureMismatch(events, diagnostics) {
   return (
     events.minimizeFollowedPress === true &&
-    events.minimizes === 1 &&
     events.switches === 1 &&
     events.matchingDeparture === false &&
-    trial.candidates === 2 &&
-    trial.classified.W04 === 2
+    diagnostics?.W04DepartureTickMismatch === 1
   );
 }
 
@@ -467,7 +482,11 @@ export function compareTrial(action, measurement, trial, normalBuild) {
 function inputEvidenceProblem(sample, events, trial, normalBuild) {
   if (!helperInputMatches(events, trial, normalBuild))
     return "helper-input-mismatch";
-  if (normalBuild) return null;
+  if (normalBuild) {
+    if (sample.repeat && trial.nativeDiagnostics.W04RepeatJoined !== 0)
+      return "minimize-series-unconfirmed";
+    return null;
+  }
   if (!sample.switcher)
     return taskbarEvidenceProblem(sample.caseId, trial.nativeDiagnostics);
   return switchVerified(sample, events, trial.nativeDiagnostics)
@@ -541,9 +560,12 @@ function switched(sample, events, diagnostics) {
 }
 
 function recordedResult(sample, events, trial, expected) {
-  if (sample.repeat && splitMinimize(events, trial))
-    return "minimize-departure-tick-mismatch";
-  return detected(trial, expected) ? null : "detection-mismatch";
+  if (sample.repeat && trial.candidates === 2)
+    return splitMinimize(events, trial) ?? "detection-mismatch";
+  if (!detected(trial, expected)) return "detection-mismatch";
+  if (sample.repeat && trial.nativeDiagnostics.W04RepeatJoined !== 1)
+    return "minimize-series-unconfirmed";
+  return null;
 }
 
 export function persistedCountsMatch(

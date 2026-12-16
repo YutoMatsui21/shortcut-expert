@@ -223,6 +223,9 @@ internal enum WindowDiagnosticReason
     W12EmptySlotRejected,
     InjectedKeyObserved,
     InjectedButtonObserved,
+    W04RepeatJoined,
+    W04StartTiedToPress,
+    W04DepartureTickMismatch,
 }
 
 internal sealed record WindowDiagnosticSummary(int Generation, Dictionary<string, int> Counts);

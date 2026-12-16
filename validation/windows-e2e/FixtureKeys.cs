@@ -7,8 +7,11 @@ internal sealed class FixtureKeys
 {
     private readonly List<int> down = [];
     private readonly HashSet<int> denied = [];
-    internal readonly nuint RecoveryTag =
+    internal readonly nuint RecoveryTag = NewTag();
+
+    internal static nuint NewTag() =>
         (nuint)BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)) | 1;
+
     internal bool AltHeld => down.Contains(0xA4);
     internal bool Empty => down.Count == 0;
     internal bool WaitingForRejectedRelease => denied.Count != 0;

@@ -152,6 +152,8 @@ internal static partial class Program
         var f = RestoredReductionFixture();
         var before = IndependentNormal();
         var minimized = before with { Show = SW_SHOWMINIMIZED };
+        var counters = new List<WindowDiagnosticReason>();
+        f.Tracker.Diagnostic = counters.Add;
         var gesture = PressReductionAgain(f, before);
         DispatchReductionDeparture(f, before, scenario);
         f.State(minimized, 107, foreground: scenario.FinalForeground);
@@ -161,6 +163,15 @@ internal static partial class Program
         f.State(minimized, 120, foreground: scenario.FinalForeground);
         Equal(GestureManager.Phase.Completed, gesture.State);
         Equal(scenario.Count, f.Output.Count);
+        Equal(2 - scenario.Count, counters.Count(c => c == WindowDiagnosticReason.W04RepeatJoined));
+        Equal(
+            scenario.Name == "start-tied-to-press",
+            counters.Contains(WindowDiagnosticReason.W04StartTiedToPress)
+        );
+        Equal(
+            scenario.Name is "delayed-departure" or "later-departure",
+            counters.Contains(WindowDiagnosticReason.W04DepartureTickMismatch)
+        );
     }
 
     private static void CheckTerminalBeforeForeground(bool matchingForegroundArrives)

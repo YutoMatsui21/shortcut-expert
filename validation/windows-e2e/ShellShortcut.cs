@@ -2,7 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 
-// Give the per-run shortcut the same AppUserModelID as its WinForms window.
+// Only a pinned shortcut needs to share the AppUserModelID of the fixture window.
 // File.Move without overwrite ensures we never replace an existing Programs entry.
 internal sealed class ShellShortcut(ShellFixture app)
 {
@@ -56,6 +56,7 @@ internal sealed class ShellShortcut(ShellFixture app)
         {
             Marshal.FinalReleaseComObject(shell);
         }
+        // Start and Search use an ordinary Programs link to a unique executable.
         if (taskbar)
             SetIdentity();
         File.Move(Staged, app.Link);

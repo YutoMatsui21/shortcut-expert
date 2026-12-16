@@ -187,24 +187,6 @@ internal static partial class E2EWin32
     [DllImport("user32.dll")]
     internal static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
 
-    [DllImport("user32.dll")]
-    private static extern nint SendMessageTimeoutW(
-        nint window,
-        uint message,
-        nuint wParam,
-        nint lParam,
-        uint flags,
-        uint milliseconds,
-        out nuint result
-    );
-
-    internal static bool Responsive(nint window)
-    {
-        const uint abortIfHungOrExited = 0x2 | 0x20;
-        // WM_NULL. Do not join an unresponsive shell thread's input queue.
-        return SendMessageTimeoutW(window, 0, 0, 0, abortIfHungOrExited, 40, out _) != 0;
-    }
-
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     internal static extern nint ReadTitleBar(
         nint window,
@@ -326,7 +308,9 @@ internal static partial class E2EWin32
     [DllImport("user32.dll", EntryPoint = "SendInput")]
     private static extern uint SendKeys(uint count, KeyboardInput[] input, int size);
 
-    internal static int SendKeySequence(IEnumerable<int> sequence)
+    internal static int SendKeySequence(IEnumerable<int> sequence) => SendKeySequence(sequence, 0);
+
+    internal static int SendKeySequence(IEnumerable<int> sequence, nuint tag)
     {
         var inputs = sequence
             .Select(key => new KeyboardInput
@@ -334,22 +318,14 @@ internal static partial class E2EWin32
                 Type = 1,
                 Key = (ushort)Math.Abs(key),
                 Flags = KeyFlags(key),
+                Extra = tag,
             })
             .ToArray();
         return (int)SendKeys((uint)inputs.Length, inputs, Marshal.SizeOf<KeyboardInput>());
     }
 
-    internal static bool SendRecoveryRelease(int key, nuint tag)
-    {
-        var release = new KeyboardInput
-        {
-            Type = 1,
-            Key = (ushort)key,
-            Flags = KeyFlags(-key),
-            Extra = tag,
-        };
-        return SendKeys(1, [release], Marshal.SizeOf<KeyboardInput>()) == 1;
-    }
+    internal static bool SendRecoveryRelease(int key, nuint tag) =>
+        SendKeySequence([-key], tag) == 1;
 
     private static uint KeyFlags(int key) =>
         (key < 0 ? 2u : 0u) | (Math.Abs(key) is 0x5B or >= 0x25 and <= 0x28 ? 1u : 0u);

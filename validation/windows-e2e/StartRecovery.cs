@@ -10,8 +10,11 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
     private uint last;
     private nint foreground,
         panel;
-    private bool requested;
-    internal string? Activation { get; private set; }
+    private StartDismissal? dismissal;
+    internal string? Activation => dismissal?.Status;
+
+    internal bool? FilterDismissal(KeyData packet) => dismissal?.Filter(packet);
+
     internal string? Result { get; private set; }
 
     internal void Revoke()
@@ -45,8 +48,11 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
 
     private bool Complete => next == expected.Length;
 
-    private bool Quiet() =>
-        Complete && InputDesktopName() == "Default" && Neutral() && LastInputTick() == last;
+    private bool Quiet(uint? pressing = null) =>
+        Complete
+        && InputDesktopName() == "Default"
+        && Neutral()
+        && LastInputTick() == (pressing ?? dismissal?.ReleasedAt ?? last);
 
     internal bool Poll()
     {
@@ -65,14 +71,14 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
 
     private string TimeoutReason()
     {
-        if (requested)
+        if (dismissal != null)
             return "start-return-timeout";
         return reading == null ? "start-panel-timeout" : "start-list-timeout";
     }
 
     private bool Advance()
     {
-        if (requested)
+        if (dismissal != null)
             return ConfirmReturn();
         return reading == null ? Inspect() : ReturnToFixture();
     }
@@ -126,31 +132,13 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
             return Done(problem);
         if (!CanReturn())
             return Done("start-ownership-changed");
-        // No extra chord or Esc. Activate only the still-owned inert source.
-        requested = true;
-        if (SetForegroundWindow(anchor))
-            Activation = "accepted";
-        else
-            RecoverDeniedFocus();
+        // A foreground request can be denied even on the attached input
+        // queue. Only our tagged pair may dismiss this verified menu.
+        // At WH_KEYBOARD_LL, GetLastInputInfo already describes the press
+        // on this desktop. Any intervening packet revokes Complete.
+        dismissal = new(tick => Age < Limit && ReturningToSameMenu() && Quiet(tick));
+        dismissal.Send();
         return false;
-    }
-
-    // Windows can deny foreground transfer while Start owns focus.
-    // Retry once on the same verified pair without sending another key.
-    private void RecoverDeniedFocus()
-    {
-        Activation = "denied";
-        if (!CanReturn())
-            return;
-        if (Age >= Limit - 40 || !Responsive(foreground))
-        {
-            Activation = "denied-no-response";
-            return;
-        }
-        if (!CanReturn())
-            return;
-        Activation = "denied-attached-attempt";
-        Target.ActivateWithThread(anchor, foreground, CanReturn);
     }
 
     private bool CanReturn()
@@ -169,6 +157,8 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
 
     private bool ConfirmReturn()
     {
+        if (dismissal?.ReleasedAt == null)
+            return false;
         if (GetForegroundWindow() != anchor || !FixturePresent())
             return false;
         if (!ShellSurface.MenusClosed() || !Quiet())
@@ -208,7 +198,7 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
         if (!token.IsCancellationRequested || guard.Poll())
             return false;
         pending.SetResult(false);
-        return guard.Poll() && guard.reading == null && !guard.requested;
+        return guard.Poll() && guard.reading == null && guard.dismissal == null;
     }
 
     internal static bool TestSequence()
@@ -229,6 +219,10 @@ internal sealed class StartRecovery(int[] expected, nint anchor, ShellControls s
             }
             return guard.Complete;
         }
-        return Armed("blocked") && !Armed("accepted") && !Armed("physical") && !Armed("pointer");
+        return StartDismissal.Test()
+            && Armed("blocked")
+            && !Armed("accepted")
+            && !Armed("physical")
+            && !Armed("pointer");
     }
 }

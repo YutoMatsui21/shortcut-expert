@@ -222,6 +222,9 @@ export const windowDiagnosticKeys = [
   "W12EmptySlotRejected",
   "InjectedKeyObserved",
   "InjectedButtonObserved",
+  "W04RepeatJoined",
+  "W04StartTiedToPress",
+  "W04DepartureTickMismatch",
 ] as const;
 export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],

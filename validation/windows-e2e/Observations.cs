@@ -186,6 +186,7 @@ internal sealed class Observations : IDisposable
             minimizedByDeadline,
             repressedAfterRestore = input?.RepressedAfterRestore == true,
             minimizeFollowedPress = MinimizeFollowedPress(),
+            samePressTick = sourceMinimize != null && sourceMinimize == input?.DownRepressedAt,
             matchingDeparture = sourceMinimize != null && departure == sourceMinimize,
         };
 

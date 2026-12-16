@@ -194,17 +194,18 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         return failure;
     }
 
+    private bool ColdLaunch => route == "taskbar-cold";
+
     private async Task<string?> ExerciseFixture()
     {
         var shortcut = new ShellShortcut(App);
         using var stop = App.CreateLease();
         var menu = new LaunchMenu(this);
         var tray = new TaskbarPin(this, stop);
-        bool pin = route == "taskbar-cold";
         async Task Launch()
         {
             await Register(shortcut);
-            if (pin)
+            if (ColdLaunch)
             {
                 await tray.Prepare();
                 await WaitForTests();
@@ -212,9 +213,9 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             else
                 await menu.Launch(route == "search");
         }
-        var failure = await ExerciseWithCleanup(Launch, pin ? tray.Restore : menu.Restore);
+        var failure = await ExerciseWithCleanup(Launch, ColdLaunch ? tray.Restore : menu.Restore);
         taskbar = tray.Report;
-        launch = menu.Report ?? (pin ? null : menu.Availability);
+        launch = menu.Report ?? (ColdLaunch ? null : menu.Availability);
         var removed = await RemoveFixture(stop, shortcut);
         return failure ?? removed;
     }
@@ -224,7 +225,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         StartWaitingGuard();
         await Focus();
         Stage = "shell-install";
-        shortcut.Install(route != "search");
+        shortcut.Install(ColdLaunch);
         Stage = "shell-catalog";
         await Until(shortcut.Listed, 12000);
     }
@@ -309,12 +310,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
 
     internal async Task WaitForRestore()
     {
-        long deadline = Environment.TickCount64 + (route == "taskbar-cold" ? 125_000 : 35_000);
+        long deadline = Environment.TickCount64 + (ColdLaunch ? 125_000 : 35_000);
         while (!commands.Disconnected && Environment.TickCount64 < deadline)
         {
             if (commands.TryRead(out string? command))
             {
-                if (route == "taskbar-cold")
+                if (ColdLaunch)
                     ResumePinned(command);
                 else
                     Require(command == "restore");

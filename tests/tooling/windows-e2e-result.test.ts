@@ -594,7 +594,15 @@ void test("shell recovery must dismiss the verified surface and restore its sour
       neutral: true,
       stopped: true,
       startRecovery: outcome,
+      startActivation: "esc-released",
     };
+    assert.equal(
+      shellPassed("guard-start", {
+        ...proof,
+        guard: { ...guard, startActivation: "esc-blocked" },
+      }),
+      false,
+    );
     assert.equal(
       shellPassed("guard-start", { ...proof, guard }),
       outcome === "start-restored",
@@ -681,7 +689,48 @@ void test("the common regression batches have no duplicate or conditional side-e
     assert.ok(names.includes(action));
 });
 
-void test("two W04 results after a real re-press remain a failure and require both departure events to diagnose", () => {
+void test("a single W04 must prove the second Win+Down joined the first result", () => {
+  const measurement = {
+    os: { matched: true },
+    events: {
+      mouseCount: 0,
+      keyCount: 8,
+      repressedAfterRestore: true,
+      minimizes: 1,
+      switches: 1,
+    },
+  };
+  const trial = { ...detected, caseId: "S04-repeat", classified: { W04: 1 } };
+  for (const joined of [1, 0, undefined, 2]) {
+    const nativeDiagnostics = { ...hookProof(8, 0), W04RepeatJoined: joined };
+    assert.equal(
+      compareTrial(
+        "minimize-repeat",
+        measurement,
+        { ...trial, nativeDiagnostics },
+        false,
+      ),
+      joined === 1 ? null : "minimize-series-unconfirmed",
+    );
+  }
+  for (const joined of [0, 1]) {
+    const nativeDiagnostics = {
+      ...hookProof(8, 0, true),
+      W04RepeatJoined: joined,
+    };
+    assert.equal(
+      compareTrial(
+        "minimize-repeat",
+        measurement,
+        { ...excluded, caseId: "S04-repeat", nativeDiagnostics },
+        true,
+      ),
+      joined === 0 ? null : "minimize-series-unconfirmed",
+    );
+  }
+});
+
+function splitReduction() {
   const events = {
     mouseCount: 0,
     keyCount: 8,
@@ -695,13 +744,31 @@ void test("two W04 results after a real re-press remain a failure and require bo
   const trial = {
     ...detected,
     caseId: "S04-repeat",
-    nativeDiagnostics: hookProof(8, 0),
+    nativeDiagnostics: {
+      ...hookProof(8, 0),
+      W04DepartureTickMismatch: 1,
+      W04RepeatJoined: 0,
+    },
     candidates: 2,
     classified: { W04: 2 },
   };
+  return { events, measurement, trial };
+}
+
+void test("two W04 results after a real re-press remain a failure and require both departure events to diagnose", () => {
+  const { events, measurement, trial } = splitReduction();
   assert.equal(
     compareTrial("minimize-repeat", measurement, trial, false),
     "minimize-departure-tick-mismatch",
+  );
+  assert.equal(
+    compareTrial(
+      "minimize-repeat",
+      measurement,
+      { ...trial, nativeDiagnostics: hookProof(8, 0) },
+      false,
+    ),
+    "detection-mismatch",
   );
   for (const missing of [
     { minimizeFollowedPress: false },
@@ -721,6 +788,46 @@ void test("two W04 results after a real re-press remain a failure and require bo
     compareTrial("minimize-repeat", measurement, trial, true),
     "unexpected-detection",
   );
+});
+
+void test("two W04 results can only be attributed to a tied press with both clocks agreeing", () => {
+  const { events, measurement, trial } = splitReduction();
+  const tied = {
+    ...trial,
+    nativeDiagnostics: {
+      ...hookProof(8, 0),
+      W04StartTiedToPress: 1,
+      W04RepeatJoined: 0,
+    },
+  };
+  const repressed = {
+    ...events,
+    minimizeFollowedPress: false,
+    samePressTick: true,
+  };
+  assert.equal(
+    compareTrial(
+      "minimize-repeat",
+      { ...measurement, events: repressed },
+      tied,
+      false,
+    ),
+    "minimize-press-tick-tied",
+  );
+  for (const mismatch of [
+    { samePressTick: false },
+    { minimizes: 2 },
+    { minimizeFollowedPress: true },
+  ])
+    assert.equal(
+      compareTrial(
+        "minimize-repeat",
+        { ...measurement, events: { ...repressed, ...mismatch } },
+        tied,
+        false,
+      ),
+      "detection-mismatch",
+    );
 });
 
 void test("mouse exclusions require delivery to the test helper and no admission in production", () => {

@@ -109,7 +109,7 @@ internal sealed partial class Target : Form
         return current == peer || ForegroundSnapshot.Owns(current);
     }
 
-    internal static void ActivateWithThread(nint window, nint peer, Func<bool>? verified = null)
+    internal static void ActivateWithThread(nint window, nint peer)
     {
         uint calling = GetCurrentThreadId();
         uint foreground = GetWindowThreadProcessId(peer, out _);
@@ -121,8 +121,6 @@ internal sealed partial class Target : Form
             return;
         try
         {
-            if (verified?.Invoke() == false)
-                return;
             if (window == peer)
                 SetActiveWindow(window);
             SetForegroundWindow(window);

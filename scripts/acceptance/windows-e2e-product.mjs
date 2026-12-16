@@ -387,14 +387,18 @@ function guardPassed(route, guard) {
   if (guard?.route !== route || !confirmed(guard, "stopped", "neutral"))
     return false;
   if (route === "guard-switch") return guard.switchCancelled === true;
-  if (route === "guard-start") return guard.startRecovery === "start-restored";
+  if (route === "guard-start")
+    return (
+      guard.startRecovery === "start-restored" &&
+      guard.startActivation === "esc-released"
+    );
   return guardInputPassed(route, guard);
 }
 
 function guardInputPassed(route, guard) {
   if (route === "guard-idle")
     return guard.rejected === true && releasedPress(guard);
-  return route === "guard-release" || route === "guard-key"
+  return ["guard-release", "guard-key"].includes(route)
     ? releasedPress(guard)
     : rejectedClick(route, guard);
 }
