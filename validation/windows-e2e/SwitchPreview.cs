@@ -109,11 +109,7 @@ internal sealed class SwitchPreview(nint target)
     // (for example the adjoining selected preview) is not sufficient.
     internal static bool Selected(Bitmap image, Rectangle r, double scale)
     {
-        var rim = new SelectionRim(image, scale);
-        return rim.SidesAndBottom(r, 1)
-            && rim.SidesAndBottom(r, 2)
-            && rim.SidesAndBottom(r, 3)
-            && rim.AlignedTop(r);
+        return new SelectionRim(image, scale).Matches(r);
     }
 
     private readonly record struct RimColors(Color Min, Color Max)
@@ -137,67 +133,87 @@ internal sealed class SwitchPreview(nint target)
 
     private sealed class SelectionRim(Bitmap image, double scale)
     {
-        private RimColors? colors;
+        private readonly int gap = (int)Math.Ceiling(3 * scale);
+        private int remaining = 4096;
 
-        internal bool SidesAndBottom(Rectangle r, int fraction)
+        internal bool Matches(Rectangle panel)
         {
-            int x = r.Left + r.Width * fraction / 4;
-            int y = r.Top + r.Height * fraction / 4;
-            return Edge(new(r.Left, y), new(-1, 0))
-                && Edge(new(r.Right, y), new(1, 0))
-                && Edge(new(x, r.Bottom), new(0, 1));
-        }
-
-        private bool Edge(Point start, Point direction)
-        {
-            for (int i = (int)(7 * scale); i <= 13 * scale; i++)
-                if (RimAt(start, direction, i, ref colors))
-                    return true;
-            return false;
-        }
-
-        internal bool AlignedTop(Rectangle r)
-        {
+            var samples = Enumerable.Range(1, 3).SelectMany(i => SideSamples(panel, i)).ToArray();
+            if (samples.Any(s => s.Length == 0))
+                return false;
             // The header height varies. All three top samples must share a
-            // single row and match the rim already found on the other sides.
+            // row, and there must be one consistent color range on all sides.
             for (int i = (int)(63 * scale); i <= 77 * scale; i++)
-                if (SameRow(r, i))
+                if (TopColors(panel, i) is { } top && MatchSides(samples, 0, top))
                     return true;
             return false;
         }
 
-        private bool SameRow(Rectangle r, int distance)
+        private IEnumerable<Color[]> SideSamples(Rectangle panel, int fraction)
         {
-            var row = colors;
+            int x = Along(panel.Left, panel.Width, fraction);
+            int y = Along(panel.Top, panel.Height, fraction);
+            yield return Band(new(panel.Left, y), new(-1, 0));
+            yield return Band(new(panel.Right, y), new(1, 0));
+            yield return Band(new(x, panel.Bottom), new(0, 1));
+        }
+
+        private Color[] Band(Point start, Point direction)
+        {
+            var colors = new HashSet<Color>();
+            for (int i = (int)(7 * scale); i <= 13 * scale; i++)
+            {
+                var point = new Point(start.X + direction.X * i, start.Y + direction.Y * i);
+                if (Peak(point, direction) is { } color)
+                    colors.Add(color);
+            }
+            return [.. colors];
+        }
+
+        private RimColors? TopColors(Rectangle panel, int distance)
+        {
+            RimColors? top = null;
             for (int fraction = 1; fraction <= 3; fraction++)
-                if (
-                    !RimAt(
-                        new(r.Left + r.Width * fraction / 4, r.Top),
-                        new(0, -1),
-                        distance,
-                        ref row
-                    )
-                )
-                    return false;
-            return true;
+            {
+                var point = new Point(
+                    Along(panel.Left, panel.Width, fraction),
+                    panel.Top - distance
+                );
+                if (Peak(point, new(0, -1)) is not { } color)
+                    return null;
+                top = top?.Including(color) ?? new(color, color);
+            }
+            return top is { Uniform: true } ? top : null;
         }
 
-        private bool RimAt(Point start, Point direction, int distance, ref RimColors? sampled)
+        private bool MatchSides(Color[][] samples, int index, RimColors rim)
         {
-            Color At(int i) => image.GetPixel(start.X + direction.X * i, start.Y + direction.Y * i);
-            var candidate = At(distance);
-            int gap = (int)Math.Ceiling(3 * scale);
-            if (!Contrast(candidate, At(distance - gap), At(distance + gap)))
-                return false;
-            var next = sampled?.Including(candidate) ?? new(candidate, candidate);
-            if (!next.Uniform)
-                return false;
-            sampled = next;
-            return true;
+            if (index == samples.Length)
+                return true;
+            foreach (var color in samples[index])
+            {
+                // Exhaustion is an unknown selection, not a negative proof:
+                // SwitchSelection aborts on a failed preview read.
+                if (--remaining < 0)
+                    throw new InvalidOperationException();
+                var next = rim.Including(color);
+                if (next.Uniform && MatchSides(samples, index + 1, next))
+                    return true;
+            }
+            return false;
         }
 
-        private static bool Contrast(Color rim, Color inside, Color outside) =>
-            Difference(rim, inside) >= 80 && Difference(rim, outside) >= 80;
+        private Color? Peak(Point point, Point direction)
+        {
+            Color At(int i) => image.GetPixel(point.X + direction.X * i, point.Y + direction.Y * i);
+            var candidate = At(0);
+            return Difference(candidate, At(-gap)) >= 80 && Difference(candidate, At(gap)) >= 80
+                ? candidate
+                : null;
+        }
+
+        private static int Along(int start, int length, int fraction) =>
+            start + length * fraction / 4;
     }
 
     internal static bool TestSelection()
@@ -220,7 +236,30 @@ internal sealed class SwitchPreview(nint target)
             return false;
         return TestTopRim(marker, image, canvas, panel)
             && TestMarkerUniqueness(marker, image, canvas, panel)
-            && TestRimColorDrift(marker, image, canvas, panel);
+            && TestRimColorDrift(marker, image, canvas, panel)
+            && TestAlternateEdgeSample(marker, image, canvas, panel);
+    }
+
+    private static bool TestAlternateEdgeSample(
+        SwitchPreview marker,
+        Bitmap image,
+        Graphics canvas,
+        Rectangle panel
+    )
+    {
+        canvas.Clear(Color.Black);
+        marker.Paint(canvas, panel);
+        var main = Color.FromArgb(243, 243, 243);
+        using var sides = new Pen(main, 4);
+        using var top = new Pen(Color.FromArgb(231, 231, 231), 4);
+        canvas.DrawRectangle(sides, Rectangle.FromLTRB(60, 36, 260, 225));
+        canvas.DrawLine(top, 60, 36, 260, 36);
+        int y = panel.Top + panel.Height / 4;
+        for (int offset = 4; offset <= 16; offset++)
+            image.SetPixel(panel.Right + offset, y, Color.Black);
+        image.SetPixel(panel.Right + 7, y, Color.White);
+        image.SetPixel(panel.Right + 8, y, main);
+        return Selected(image, panel, 1);
     }
 
     private static bool TestRimColorDrift(
