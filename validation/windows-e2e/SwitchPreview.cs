@@ -31,7 +31,9 @@ internal sealed class SwitchPreview(nint target)
     private static int Difference(Color a, Color b) =>
         Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
 
-    private static bool Same(Color a, Color b) => Difference(a, b) <= 12;
+    private const int ColorTolerance = 12;
+
+    private static bool Same(Color a, Color b) => Difference(a, b) <= ColorTolerance;
 
     internal Rectangle? Locate(Bitmap image, out bool ambiguous)
     {
@@ -134,7 +136,6 @@ internal sealed class SwitchPreview(nint target)
     private sealed class SelectionRim(Bitmap image, double scale)
     {
         private readonly int gap = (int)Math.Ceiling(3 * scale);
-        private int remaining = 4096;
 
         internal bool Matches(Rectangle panel)
         {
@@ -144,7 +145,7 @@ internal sealed class SwitchPreview(nint target)
             // The header height varies. All three top samples must share a
             // row, and there must be one consistent color range on all sides.
             for (int i = (int)(63 * scale); i <= 77 * scale; i++)
-                if (TopColors(panel, i) is { } top && MatchSides(samples, 0, top))
+                if (TopColors(panel, i) is { } top && MatchSides(samples, top))
                     return true;
             return false;
         }
@@ -186,22 +187,46 @@ internal sealed class SwitchPreview(nint target)
             return top is { Uniform: true } ? top : null;
         }
 
-        private bool MatchSides(Color[][] samples, int index, RimColors rim)
+        private static bool MatchSides(Color[][] samples, RimColors top)
         {
-            if (index == samples.Length)
-                return true;
-            foreach (var color in samples[index])
-            {
-                // Exhaustion is an unknown selection, not a negative proof:
-                // SwitchSelection aborts on a failed preview read.
-                if (--remaining < 0)
-                    throw new InvalidOperationException();
-                var next = rim.Including(color);
-                if (next.Uniform && MatchSides(samples, index + 1, next))
+            if (samples.Any(s => !s.Any(c => top.Including(c).Uniform)))
+                return false;
+
+            // A color interval can begin at any of at most 13 values per
+            // channel and still contain the entire top row. Check each such
+            // interval once, independent of the order of the side samples.
+            for (int r = top.Min.R; r >= StartOfRange(top.Max.R); r--)
+            for (int g = top.Min.G; g >= StartOfRange(top.Max.G); g--)
+            for (int b = top.Min.B; b >= StartOfRange(top.Max.B); b--)
+                if (ContainsAllSamples(samples, Color.FromArgb(r, g, b)))
                     return true;
-            }
             return false;
         }
+
+        private static int StartOfRange(int maximum) => Math.Max(0, maximum - ColorTolerance);
+
+        private static bool ContainsAllSamples(Color[][] samples, Color lower)
+        {
+            foreach (var colors in samples)
+                if (!ContainsAnyColor(colors, lower))
+                    return false;
+            return true;
+        }
+
+        private static bool ContainsAnyColor(Color[] colors, Color lower)
+        {
+            foreach (var color in colors)
+                if (
+                    InRange(color.R, lower.R)
+                    && InRange(color.G, lower.G)
+                    && InRange(color.B, lower.B)
+                )
+                    return true;
+            return false;
+        }
+
+        private static bool InRange(int value, int lower) =>
+            value >= lower && value <= lower + ColorTolerance;
 
         private Color? Peak(Point point, Point direction)
         {
@@ -237,8 +262,42 @@ internal sealed class SwitchPreview(nint target)
         return TestTopRim(marker, image, canvas, panel)
             && TestMarkerUniqueness(marker, image, canvas, panel)
             && TestRimColorDrift(marker, image, canvas, panel)
-            && TestAlternateEdgeSample(marker, image, canvas, panel);
+            && TestAlternateEdgeSample(marker, image, canvas, panel)
+            && TestAlternateTopRow(marker, image, canvas, panel);
     }
+
+    private static bool TestAlternateTopRow(
+        SwitchPreview marker,
+        Bitmap image,
+        Graphics canvas,
+        Rectangle panel
+    )
+    {
+        canvas.Clear(Color.Black);
+        marker.Paint(canvas, panel);
+        for (int i = 1; i <= 3; i++)
+        {
+            int x = panel.Left + i * panel.Width / 4;
+            int y = panel.Top + i * panel.Height / 4;
+            image.SetPixel(x, panel.Top - 67, Gray(242));
+            image.SetPixel(x, panel.Top - 74, Gray(243));
+            TestBand(image, new(panel.Left, y), new(-1, 0));
+            TestBand(image, new(panel.Right, y), new(1, 0));
+            if (i == 3)
+                image.SetPixel(x, panel.Bottom + 9, Color.White);
+            else
+                TestBand(image, new(x, panel.Bottom), new(0, 1));
+        }
+        return Selected(image, panel, 1);
+    }
+
+    private static void TestBand(Bitmap image, Point origin, Point direction)
+    {
+        for (int d = 7; d <= 9; d++)
+            image.SetPixel(origin.X + d * direction.X, origin.Y + d * direction.Y, Gray(236 + d));
+    }
+
+    private static Color Gray(int value) => Color.FromArgb(value, value, value);
 
     private static bool TestAlternateEdgeSample(
         SwitchPreview marker,
