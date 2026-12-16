@@ -116,9 +116,28 @@ internal sealed class SwitchPreview(nint target)
             && rim.AlignedTop(r);
     }
 
+    private readonly record struct RimColors(Color Min, Color Max)
+    {
+        internal bool Uniform => Same(Min, Max);
+
+        internal RimColors Including(Color color) =>
+            new(
+                Color.FromArgb(
+                    Math.Min(Min.R, color.R),
+                    Math.Min(Min.G, color.G),
+                    Math.Min(Min.B, color.B)
+                ),
+                Color.FromArgb(
+                    Math.Max(Max.R, color.R),
+                    Math.Max(Max.G, color.G),
+                    Math.Max(Max.B, color.B)
+                )
+            );
+    }
+
     private sealed class SelectionRim(Bitmap image, double scale)
     {
-        private Color? rim;
+        private RimColors? colors;
 
         internal bool SidesAndBottom(Rectangle r, int fraction)
         {
@@ -132,13 +151,8 @@ internal sealed class SwitchPreview(nint target)
         private bool Edge(Point start, Point direction)
         {
             for (int i = (int)(7 * scale); i <= 13 * scale; i++)
-            {
-                if (RimAt(start, direction, i) is { } candidate)
-                {
-                    rim ??= candidate;
+                if (RimAt(start, direction, i, ref colors))
                     return true;
-                }
-            }
             return false;
         }
 
@@ -154,22 +168,32 @@ internal sealed class SwitchPreview(nint target)
 
         private bool SameRow(Rectangle r, int distance)
         {
+            var row = colors;
             for (int fraction = 1; fraction <= 3; fraction++)
                 if (
-                    RimAt(new(r.Left + r.Width * fraction / 4, r.Top), new(0, -1), distance) is null
+                    !RimAt(
+                        new(r.Left + r.Width * fraction / 4, r.Top),
+                        new(0, -1),
+                        distance,
+                        ref row
+                    )
                 )
                     return false;
             return true;
         }
 
-        private Color? RimAt(Point start, Point direction, int distance)
+        private bool RimAt(Point start, Point direction, int distance, ref RimColors? sampled)
         {
             Color At(int i) => image.GetPixel(start.X + direction.X * i, start.Y + direction.Y * i);
             var candidate = At(distance);
-            if (rim is { } known && !Same(known, candidate))
-                return null;
             int gap = (int)Math.Ceiling(3 * scale);
-            return Contrast(candidate, At(distance - gap), At(distance + gap)) ? candidate : null;
+            if (!Contrast(candidate, At(distance - gap), At(distance + gap)))
+                return false;
+            var next = sampled?.Including(candidate) ?? new(candidate, candidate);
+            if (!next.Uniform)
+                return false;
+            sampled = next;
+            return true;
         }
 
         private static bool Contrast(Color rim, Color inside, Color outside) =>
@@ -215,6 +239,11 @@ internal sealed class SwitchPreview(nint target)
         // range cannot be evidence of a single rim.
         canvas.DrawLine(middle, 198, 225, 212, 225);
         canvas.DrawLine(darker, 60, 36, 260, 36);
+        if (Selected(image, panel, 1))
+            return false;
+        // A middle color at the first sample cannot make both extremes valid.
+        canvas.DrawLine(white, 194, 225, 216, 225);
+        canvas.DrawLine(middle, 60, 126, 60, 138);
         return !Selected(image, panel, 1);
     }
 
