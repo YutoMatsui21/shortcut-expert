@@ -200,24 +200,42 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     {
         var shortcut = new ShellShortcut(App);
         using var stop = App.CreateLease();
-        var menu = new LaunchMenu(this);
-        var tray = new TaskbarPin(this, stop);
-        async Task Launch()
-        {
-            await Register(shortcut);
-            if (ColdLaunch)
-            {
-                await tray.Prepare();
-                await WaitForTests();
-            }
-            else
-                await menu.Launch(route == "search");
-        }
-        var failure = await ExerciseWithCleanup(Launch, ColdLaunch ? tray.Restore : menu.Restore);
-        taskbar = tray.Report;
-        launch = menu.Report ?? (ColdLaunch ? null : menu.Availability);
+        string? failure = ColdLaunch
+            ? await ExercisePinnedLaunch(shortcut, stop)
+            : await ExerciseMenuLaunch(shortcut);
         var removed = await RemoveFixture(stop, shortcut);
         return failure ?? removed;
+    }
+
+    private async Task<string?> ExercisePinnedLaunch(ShellShortcut shortcut, EventWaitHandle stop)
+    {
+        var pin = new TaskbarPin(this, stop);
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                await Register(shortcut);
+                await pin.Prepare();
+                await WaitForTests();
+            },
+            pin.Restore
+        );
+        taskbar = pin.Report;
+        return failure;
+    }
+
+    private async Task<string?> ExerciseMenuLaunch(ShellShortcut shortcut)
+    {
+        var menu = new LaunchMenu(this);
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                await Register(shortcut);
+                await menu.Launch(route == "search");
+            },
+            menu.Restore
+        );
+        launch = menu.Report ?? menu.Availability;
+        return failure;
     }
 
     private async Task Register(ShellShortcut shortcut)

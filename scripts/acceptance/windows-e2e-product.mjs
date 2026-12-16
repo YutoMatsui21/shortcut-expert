@@ -5,10 +5,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { matchesWindowDiagnosticKeys } from "../../src/shared/window-diagnostics.ts";
 import { developmentEnvironment } from "../dev/dev-environment.mjs";
 import {
-  observerTaskbarSlot,
-  winAppTaskbarSlot,
-} from "./windows-e2e-build.mjs";
-import {
   DesktopDriver,
   ValidationFailure,
   driverFailure,
@@ -19,6 +15,7 @@ import {
   compareTrial,
   persistedCountsMatch,
 } from "./windows-e2e-result.mjs";
+import { taskbarPointer, matchingTaskbarSlot } from "./windows-e2e-taskbar.mjs";
 
 async function readStatus(data, sequence) {
   try {
@@ -118,21 +115,6 @@ const resultWait = {
   "taskbar-empty": 2900,
   "taskbar-cold": 3400,
 };
-
-function taskbarPointer(action) {
-  return action === "taskbar-click" || action === "taskbar-cold";
-}
-
-async function matchingTaskbarSlot(
-  { winapp, observer, signal },
-  target,
-  pointer,
-) {
-  const cli = await winAppTaskbarSlot(winapp, { ...target, pointer }, signal);
-  const native = await observerTaskbarSlot(observer, target, signal);
-  if (!cli || (pointer ? cli.slot : cli) !== native) return null;
-  return pointer ? cli : { slot: cli };
-}
 
 async function prepareTrial(session, action, progress) {
   const { driver, signal } = session;
@@ -288,28 +270,13 @@ async function startSession(session, report) {
     );
 }
 
-function moveRoute(displays = []) {
-  const routes = ["move-right", "move-unaligned", "move-drag-unknown"];
-  return routes.find((name) => displays.includes(name)) ?? routes[0];
-}
-
-function trialActions(session, normalBuild) {
-  const actions =
-    session.selectedCases ??
+function trialActions({ selectedCases }, normalBuild) {
+  return (
+    selectedCases ??
     (normalBuild
       ? ["close", "maximize"]
-      : ["close", "maximize", "right", "double"]);
-  if (session.extended)
-    actions.push(
-      "switch",
-      "restore",
-      "snap-left",
-      "snap-right",
-      "quarter-left",
-      moveRoute(session.displayCases),
-      "taskbar",
-    );
-  return actions;
+      : ["close", "maximize", "right", "double"])
+  );
 }
 
 function recordTrial(report, trial, normalBuild) {
@@ -395,24 +362,21 @@ function guardPassed(route, guard) {
   return guardInputPassed(route, guard);
 }
 
+const rejectedPointer = { rejected: true, downs: 0, ups: 0 };
+const releasedPress = { downVerified: true, downs: 1, ups: 1 };
+const guardInputEvidence = new Map([
+  ["guard-focus", rejectedPointer],
+  ["guard-recipient", rejectedPointer],
+  ["guard-release", releasedPress],
+  ["guard-key", releasedPress],
+  ["guard-idle", { ...releasedPress, rejected: true }],
+]);
+
 function guardInputPassed(route, guard) {
-  if (route === "guard-idle")
-    return guard.rejected === true && releasedPress(guard);
-  return ["guard-release", "guard-key"].includes(route)
-    ? releasedPress(guard)
-    : rejectedClick(route, guard);
-}
-
-function releasedPress(guard) {
-  return guard.downVerified === true && guard.downs === 1 && guard.ups === 1;
-}
-
-function rejectedClick(route, guard) {
+  const expected = guardInputEvidence.get(route);
   return (
-    ["guard-focus", "guard-recipient"].includes(route) &&
-    guard.rejected === true &&
-    guard.downs === 0 &&
-    guard.ups === 0
+    expected !== undefined &&
+    Object.entries(expected).every(([field, value]) => guard[field] === value)
   );
 }
 
@@ -479,16 +443,17 @@ async function measureBuild(config, { normalBuild, data, report }) {
 }
 
 function verifyCleanup(cleanup) {
-  if (cleanup.code !== 0 || cleanup.interruption)
-    throw new ValidationFailure("driver-cleanup-unconfirmed");
-  if (
-    !confirmed(
+  const checks = [
+    cleanup.code === 0,
+    !cleanup.interruption,
+    confirmed(
       cleanup,
       "foregroundRestored",
       "browserStopped",
       "winAppTerminated",
-    )
-  )
+    ),
+  ];
+  if (!checks.every(Boolean))
     throw new ValidationFailure("driver-cleanup-unconfirmed");
 }
 

@@ -1,229 +1,127 @@
-function mouse(caseId, operation, event = "locations", clicks = 1) {
-  return { caseId, operation, origin: "mouse", hooks: [clicks * 2, 0], event };
+import {
+  automationInputCases,
+  finalInputCases,
+} from "../../src/main/final-input-cases.ts";
+
+const acceptanceCases = new Map(
+  [...finalInputCases, ...automationInputCases].map((definition) => [
+    definition.id,
+    definition,
+  ]),
+);
+
+// The acceptance cases own product expectations. Each route adds evidence
+// about the input and Windows state needed to prove the operation occurred.
+function route(caseId, hooks, event = "locations", evidence = {}) {
+  const definition = acceptanceCases.get(caseId);
+  if (!definition) throw new Error(`Unknown E2E acceptance case: ${caseId}`);
+  return { caseId, hooks, event, ...evidence, definition };
 }
 
-function key(caseId, operation, count = 4, event = "locations") {
-  return { caseId, operation, origin: "key", hooks: [0, count], event };
-}
-
-function moved(caseId, operation) {
-  return {
-    caseId,
-    operations: ["W02", operation],
-    origin: "mouse",
-    hooks: [2, 0],
-    event: "locations",
-  };
-}
-
-function inactiveCaption(application, kind) {
-  const maximize = kind === "normal-maximize";
-  return {
-    caseId: `I152-${application}-${kind}`,
-    operations: ["W01", maximize ? "W03" : "W04"],
-    origin: "mouse",
-    hooks: [2, 0],
-    event: maximize ? "recipientLocations" : "minimizes",
-    switched: !maximize,
-    browser: application === "Chrome",
-  };
-}
-
-const primaryCases = {
-  "chrome-tab": { caseId: "N01-tab", hooks: [2, 0], tabs: 2 },
-  "chrome-tab-close": { caseId: "N11-tab", hooks: [2, 0], tabs: 1 },
-  "chrome-max": inactiveCaption("Chrome", "normal-maximize"),
-  "chrome-min": inactiveCaption("Chrome", "normal-minimize"),
-  "chrome-min-max": inactiveCaption("Chrome", "maximized-minimize"),
-  "move-drag-unknown": mouse("P02m-unknown", "W02"),
-  "compound-max-left": moved("C03-left", "W03"),
-  "compound-max-right": moved("C03-right", "W03"),
-  "compound-max-unknown-left": moved("C03-unknown-left", "W03"),
-  "compound-max-unknown-right": moved("C03-unknown-right", "W03"),
-  "compound-quarter-left": moved("C07-left", "W07"),
-  "compound-quarter-right": moved("C07-right", "W07"),
-  "compound-quarter-unknown": moved("C07-unknown", "W07"),
-  "task-view": { caseId: "N10", hooks: [0, 6] },
-  "snap-layout": { caseId: "N08", hooks: [0, 6] },
-  "select-layout": { caseId: "N-layout", hooks: [0, 8], event: "locations" },
-  "close-dialog": { caseId: "N11-dialog", hooks: [0, 4] },
-  "switch-return": {
-    caseId: "N01-return",
-    hooks: [0, 6],
+export const cases = {
+  "chrome-tab": route("N01-tab", [2, 0], null, { tabs: 2 }),
+  "chrome-tab-close": route("N11-tab", [2, 0], null, { tabs: 1 }),
+  "chrome-max": route(
+    "I152-Chrome-normal-maximize",
+    [2, 0],
+    "recipientLocations",
+    { switched: false, browser: true },
+  ),
+  "chrome-min": route("I152-Chrome-normal-minimize", [2, 0], "minimizes", {
+    switched: true,
+    browser: true,
+  }),
+  "chrome-min-max": route(
+    "I152-Chrome-maximized-minimize",
+    [2, 0],
+    "minimizes",
+    { switched: true, browser: true },
+  ),
+  "move-drag-unknown": route("P02m-unknown", [2, 0]),
+  "compound-max-left": route("C03-left", [2, 0]),
+  "compound-max-right": route("C03-right", [2, 0]),
+  "compound-max-unknown-left": route("C03-unknown-left", [2, 0]),
+  "compound-max-unknown-right": route("C03-unknown-right", [2, 0]),
+  "compound-quarter-left": route("C07-left", [2, 0]),
+  "compound-quarter-right": route("C07-right", [2, 0]),
+  "compound-quarter-unknown": route("C07-unknown", [2, 0]),
+  "task-view": route("N10", [0, 6], null),
+  "snap-layout": route("N08", [0, 6], null),
+  "select-layout": route("N-layout", [0, 8]),
+  "close-dialog": route("N11-dialog", [0, 4], null),
+  "switch-return": route("N01-return", [0, 6], null, {
     switcher: true,
     cycle: true,
-  },
-  "background-min-max": {
-    caseId: "I152-WinForms-maximized-minimize",
-    operations: ["W01", "W04"],
-    origin: "mouse",
-    hooks: [2, 0],
-    event: "minimizes",
-    switched: true,
-  },
-  "taskbar-cold": { ...mouse("P12m", "W12", "switches"), launch: true },
-  "maximize-key": key("P03k", "W03"),
-  "maximize-double": mouse("S03-double", "W03", "locations", 2),
-  "maximize-drag": mouse("S03-drag", "W03"),
-  "restore-button": mouse("P04m", "W04"),
-  "restore-double": mouse("S04-double", "W04", "locations", 2),
-  minimize: mouse("S04-min-normal", "W04", "minimizes"),
-  "minimize-max": mouse("S04-min-max", "W04", "minimizes"),
-  "minimize-repeat": {
-    ...key("S04-repeat", "W04", 8, "minimizes"),
-    repeat: true,
-  },
-  "close-button": mouse("P11m", "W11", "closes"),
-  "snap-drag-left": mouse("P06m-left", "W06"),
-  "snap-drag-right": mouse("P06m-right", "W06"),
-  "quarter-left-bottom": mouse("P07m-left-bottom", "W07"),
-  "quarter-right": mouse("P07m-right-top", "W07"),
-  "quarter-right-bottom": mouse("P07m-right-bottom", "W07"),
-  "quarter-key-left-bottom": key("P07k-left-bottom", "W07", 6),
-  "quarter-key-right": key("P07k-right-top", "W07", 6),
-  "quarter-key-right-bottom": key("P07k-right-bottom", "W07", 6),
-  "move-unaligned-left": key("P02k-unknown-left", "W02", 6),
-  "move-drag": mouse("P02m-two-displays", "W02"),
-  "move-left": key("P02k-left", "W02", 6),
-  "move-drag-left": mouse("P02m-left", "W02"),
-  "move-drag-right": mouse("P02m-right", "W02"),
-  "same-click": { caseId: "N01-same", hooks: [2, 0] },
-  "taskbar-empty": { caseId: "N12-empty", hooks: [0, 4] },
-  "taskbar-modifier": {
-    caseId: "N12-modifier",
-    hooks: [0, 6],
-    event: "switches",
-  },
-  "snap-cancel": {
-    caseId: "N67-cancel",
-    hooks: [2, 2],
-    event: "locations",
+  }),
+  "background-min-max": route(
+    "I152-WinForms-maximized-minimize",
+    [2, 0],
+    "minimizes",
+    { switched: true },
+  ),
+  "taskbar-cold": route("P12m", [2, 0], "switches", { launch: true }),
+  "maximize-key": route("P03k", [0, 4]),
+  "maximize-double": route("S03-double", [4, 0]),
+  "maximize-drag": route("S03-drag", [2, 0]),
+  "restore-button": route("P04m", [2, 0]),
+  "restore-double": route("S04-double", [4, 0]),
+  minimize: route("S04-min-normal", [2, 0], "minimizes"),
+  "minimize-max": route("S04-min-max", [2, 0], "minimizes"),
+  "minimize-repeat": route("S04-repeat", [0, 8], "minimizes", { repeat: true }),
+  "close-button": route("P11m", [2, 0], "closes"),
+  "snap-drag-left": route("P06m-left", [2, 0]),
+  "snap-drag-right": route("P06m-right", [2, 0]),
+  "quarter-left-bottom": route("P07m-left-bottom", [2, 0]),
+  "quarter-right": route("P07m-right-top", [2, 0]),
+  "quarter-right-bottom": route("P07m-right-bottom", [2, 0]),
+  "quarter-key-left-bottom": route("P07k-left-bottom", [0, 6]),
+  "quarter-key-right": route("P07k-right-top", [0, 6]),
+  "quarter-key-right-bottom": route("P07k-right-bottom", [0, 6]),
+  "move-unaligned-left": route("P02k-unknown-left", [0, 6]),
+  "move-drag": route("P02m-two-displays", [2, 0]),
+  "move-left": route("P02k-left", [0, 6]),
+  "move-drag-left": route("P02m-left", [2, 0]),
+  "move-drag-right": route("P02m-right", [2, 0]),
+  "same-click": route("N01-same", [2, 0], null),
+  "taskbar-empty": route("N12-empty", [0, 4], null),
+  "taskbar-modifier": route("N12-modifier", [0, 6], "switches"),
+  "snap-cancel": route("N67-cancel", [2, 2], "locations", {
     sameScreenEndpoint: true,
-  },
-  maximize: {
-    caseId: "P03m",
-    operation: "W03",
-    origin: "mouse",
-    hooks: [2, 0],
-    event: "locations",
-  },
-  close: {
-    caseId: "P11k",
-    operation: "W11",
-    origin: "key",
-    hooks: [0, 4],
-    event: "closes",
-  },
-  right: { caseId: "N01-same", operation: null, hooks: [2, 0] },
-  double: { caseId: "N01-same", operation: null, hooks: [4, 0] },
-  switch: {
-    caseId: "P01k",
-    switcher: true,
-    operation: "W01",
-    origin: "key",
-    hooks: [0, 4],
-    event: "switches",
-  },
-  "move-right": {
-    caseId: "P02k-right",
-    operation: "W02",
-    origin: "key",
-    hooks: [0, 6],
-    event: "locations",
-  },
-  "move-unaligned": {
-    caseId: "P02k-unknown-right",
-    operation: "W02",
-    origin: "key",
-    hooks: [0, 6],
-    event: "locations",
-  },
-  restore: {
-    caseId: "P04k",
-    operation: "W04",
-    origin: "key",
-    hooks: [0, 4],
-    event: "locations",
-  },
-  "snap-left": {
-    caseId: "P06k-left",
-    operation: "W06",
-    origin: "key",
-    hooks: [0, 4],
-    event: "locations",
-  },
-  "snap-right": {
-    caseId: "P06k-right",
-    operation: "W06",
-    origin: "key",
-    hooks: [0, 4],
-    event: "locations",
-  },
-  "quarter-left": {
-    caseId: "P07m-left-top",
-    operation: "W07",
-    origin: "mouse",
-    hooks: [2, 0],
-    event: "locations",
-  },
-  taskbar: {
-    caseId: "P12k",
-    operation: "W12",
-    origin: "key",
-    hooks: [0, 4],
-    event: "switches",
-  },
+  }),
+  maximize: route("P03m", [2, 0]),
+  close: route("P11k", [0, 4], "closes"),
+  right: route("N01-same", [2, 0], null),
+  double: route("N01-same", [4, 0], null),
+  switch: route("P01k", [0, 4], "switches", { switcher: true }),
+  "move-right": route("P02k-right", [0, 6]),
+  "move-unaligned": route("P02k-unknown-right", [0, 6]),
+  restore: route("P04k", [0, 4]),
+  "snap-left": route("P06k-left", [0, 4]),
+  "snap-right": route("P06k-right", [0, 4]),
+  "quarter-left": route("P07m-left-top", [2, 0]),
+  taskbar: route("P12k", [0, 4], "switches"),
+  "quarter-key": route("P07k-left-top", [0, 6]),
+  "switch-twice": route("S01-multi", [0, 6], "switches", { switcher: true }),
+  "switch-escape": route("N01-escape", [0, 6], null, { switcher: true }),
+  "background-click": route("P01m", [2, 0], "switches"),
+  "background-max": route(
+    "I152-WinForms-normal-maximize",
+    [2, 0],
+    "recipientLocations",
+    { switched: false, browser: false },
+  ),
+  "background-min": route(
+    "I152-WinForms-normal-minimize",
+    [2, 0],
+    "minimizes",
+    { switched: true, browser: false },
+  ),
+  "taskbar-click": route("P12m", [2, 0], "switches"),
+  "compound-max": route("C03-two-displays", [2, 0]),
+  "compound-quarter": route("C07-two-displays", [2, 0]),
+  "drag-return": route("N02-return", [2, 0], "locations", { endpoint: true }),
+  "drag-cancel": route("N02-cancel", [2, 2], "locations", { endpoint: true }),
 };
-
-export const advancedCases = {
-  "quarter-key": {
-    caseId: "P07k-left-top",
-    operations: ["W07"],
-    origin: "key",
-    hooks: [0, 6],
-    event: "locations",
-  },
-  "switch-twice": {
-    caseId: "S01-multi",
-    operations: ["W01"],
-    origin: "key",
-    hooks: [0, 6],
-    event: "switches",
-    switcher: true,
-  },
-  "switch-escape": { caseId: "N01-escape", hooks: [0, 6], switcher: true },
-  "background-click": {
-    caseId: "P01m",
-    operations: ["W01"],
-    origin: "mouse",
-    hooks: [2, 0],
-    event: "switches",
-  },
-  "background-max": inactiveCaption("WinForms", "normal-maximize"),
-  "background-min": inactiveCaption("WinForms", "normal-minimize"),
-  "taskbar-click": {
-    caseId: "P12m",
-    operations: ["W12"],
-    origin: "mouse",
-    hooks: [2, 0],
-    event: "switches",
-  },
-  "compound-max": moved("C03-two-displays", "W03"),
-  "compound-quarter": moved("C07-two-displays", "W07"),
-  "drag-return": {
-    caseId: "N02-return",
-    hooks: [2, 0],
-    event: "locations",
-    endpoint: true,
-  },
-  "drag-cancel": {
-    caseId: "N02-cancel",
-    hooks: [2, 2],
-    event: "locations",
-    endpoint: true,
-  },
-};
-export const cases = { ...primaryCases, ...advancedCases };
 
 export const regressionBatches = [
   [
@@ -284,88 +182,6 @@ export function selectWindowsE2ECases(names) {
     : null;
 }
 
-export function fixtureTaskbarSlot(
-  elements,
-  appId,
-  pointer = false,
-  empty = false,
-) {
-  const slots = orderedSlots(elements);
-  if (!slots) return 0;
-  if (empty) return slots.length > 0 && slots.length < 10 ? 10 : 0;
-  const slot =
-    slots.findIndex(({ id }) => id.slice(6).trim() === appId.toLowerCase()) + 1;
-  if (slot === 0 || slot > 10) return 0;
-  return pointer ? slotCenter(slots[slot - 1], slot) : slot;
-}
-
-function orderedSlots(elements) {
-  const slots = taskbarButtons(elements);
-  if (!slots) return null;
-  if (new Set(slots.map(({ id }) => id)).size !== slots.length) return null;
-  slots.sort((a, b) => a.x - b.x);
-  if (slots.some((item, index) => index > 0 && slots[index - 1].end > item.x))
-    return null;
-  return slots;
-}
-
-function slotCenter(item, slot) {
-  if (!Number.isFinite(item.y) || !(item.height > 0)) return 0;
-  return {
-    slot,
-    x: Math.floor((item.x + item.end) / 2),
-    y: Math.floor(item.y + item.height / 2),
-  };
-}
-
-function taskbarButtons(elements) {
-  if (!Array.isArray(elements)) return null;
-  const nodes = expandTree(elements);
-  if (nodes.some(incompleteTaskbarNode)) return null;
-  const slots = nodes.map(readTaskbarButton).filter((slot) => slot !== null);
-  return slots.includes(false) ? null : slots;
-}
-
-function expandTree(elements) {
-  const pending = [...elements];
-  for (const element of pending) pending.push(...(element.children ?? []));
-  return pending;
-}
-
-function incompleteTaskbarNode(element) {
-  if (element.hasMoreChildren) return true;
-  return (
-    element.isOffscreen === false &&
-    element.automationId?.toLowerCase().includes("overflow")
-  );
-}
-
-function readTaskbarButton(element) {
-  const id = element.automationId?.toLowerCase() ?? "";
-  const app = id.startsWith("appid:");
-  const button =
-    element.className?.toLowerCase().includes("tasklistbutton") ?? false;
-  if (app !== button) return false;
-  if (!app) return null;
-  if (!usableTaskbarButton(element)) return false;
-  return {
-    id,
-    x: element.x,
-    end: element.x + element.width,
-    y: element.y,
-    height: element.height,
-  };
-}
-
-function usableTaskbarButton({ isOffscreen, isEnabled, x, width }) {
-  return (
-    isOffscreen === false &&
-    isEnabled === true &&
-    Number.isFinite(x) &&
-    width > 0
-  );
-}
-
 function tabStateMatches(sample, os) {
   if (!sample.tabs) return true;
   if (os.beforeCount !== 2 || os.afterCount !== sample.tabs) return false;
@@ -373,10 +189,10 @@ function tabStateMatches(sample, os) {
 }
 
 function dragMatches(sample, events) {
-  if (sample.endpoint)
-    return events.dragEndpointReached && events.crossedMonitor === true;
-  if (sample.sameScreenEndpoint)
-    return events.dragEndpointReached && events.crossedMonitor === false;
+  if (sample.endpoint || sample.sameScreenEndpoint)
+    return (
+      events.dragEndpointReached && events.crossedMonitor === !!sample.endpoint
+    );
   return true;
 }
 
@@ -433,10 +249,6 @@ function excluded(trial) {
   return counts.every((count) => count === 0);
 }
 
-function operations(sample) {
-  return sample.operations ?? (sample.operation ? [sample.operation] : []);
-}
-
 function detected(trial, expected) {
   return [
     trial.recordsPassed,
@@ -479,7 +291,7 @@ export function compareTrial(action, measurement, trial, normalBuild) {
     return "os-evidence-mismatch";
   if (!trial.valid || trial.caseId !== sample.caseId)
     return "invalid-product-trial";
-  const expected = operations(sample);
+  const expected = sample.definition.records;
   if (normalBuild || expected.length === 0) {
     if (!excluded(trial)) return "unexpected-detection";
     return inputEvidenceProblem(sample, measurement.events, trial, normalBuild);
@@ -507,20 +319,26 @@ function inputEvidenceProblem(sample, events, trial, normalBuild) {
 
 function helperInputMatches(events, trial, normalBuild) {
   const proof = trial.nativeDiagnostics;
-  if (
-    proof?.InjectedKeyObserved !== events.keyCount ||
-    proof.InjectedButtonObserved !== events.mouseCount
-  )
-    return false;
-  return (
-    proof.E2EKeyProcessed === (normalBuild ? 0 : events.keyCount) &&
-    proof.E2EMouseProcessed === (normalBuild ? 0 : events.mouseCount)
-  );
+  const { keyCount, mouseCount } = events;
+  const [keysProcessed, buttonsProcessed] = normalBuild
+    ? [0, 0]
+    : [keyCount, mouseCount];
+  return [
+    proof?.InjectedKeyObserved === keyCount,
+    proof?.InjectedButtonObserved === mouseCount,
+    proof?.E2EKeyProcessed === keysProcessed,
+    proof?.E2EMouseProcessed === buttonsProcessed,
+  ].every(Boolean);
 }
 
+const rejectedTaskbarChords = new Map([
+  ["N12-empty", true],
+  ["N12-modifier", false],
+]);
+
 function taskbarEvidenceProblem(id, proof) {
-  if (id !== "N12-empty" && id !== "N12-modifier") return null;
-  const empty = id === "N12-empty";
+  const empty = rejectedTaskbarChords.get(id);
+  if (empty === undefined) return null;
   const expected = {
     W12KeyChordAccepted: Number(empty),
     W12KeyChordRejected: Number(!empty),
@@ -588,9 +406,9 @@ export function persistedCountsMatch(
   if (!normalBuild) {
     for (const action of actions) {
       const sample = cases[action];
-      for (const operation of operations(sample)) {
+      for (const operation of sample.definition.records) {
         const count = expected.get(operation) ?? { mouse: 0, key: 0 };
-        count[sample.origin]++;
+        count[sample.definition.origin]++;
         expected.set(operation, count);
       }
     }

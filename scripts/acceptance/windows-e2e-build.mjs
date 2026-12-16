@@ -5,7 +5,6 @@ import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { dotnet, dotnetEnvironment } from "../dev/dotnet.mjs";
 import { ValidationFailure, driverFailure } from "./windows-e2e-driver.mjs";
-import { fixtureTaskbarSlot } from "./windows-e2e-result.mjs";
 
 const exec = promisify(execFile);
 const admissionCheck = ["--e2e-input-self-test"];
@@ -69,82 +68,6 @@ async function exitCode(executable, args, signal) {
     return { code: 0, stdout };
   } catch (error) {
     return { code: error.code, stdout: error.stdout };
-  }
-}
-
-export async function winAppVersion(executable, signal) {
-  try {
-    const { stdout } = await exec(executable, ["--version"], {
-      env: { ...process.env, WINAPP_CLI_TELEMETRY_OPTOUT: "1" },
-      windowsHide: true,
-      timeout: 15_000,
-      signal,
-    });
-    const version = stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(line));
-    if (version) return version;
-  } catch {
-    // Report a bounded reason without copying arbitrary CLI output into the results.
-  }
-  throw new ValidationFailure("winapp-unavailable", "unavailable");
-}
-
-export async function winAppTaskbarSlot(
-  executable,
-  { taskbar, appId, pointer, empty },
-  signal,
-) {
-  try {
-    const { stdout } = await exec(
-      executable,
-      ["ui", "inspect", "-w", String(taskbar), "--depth", "12", "--json"],
-      {
-        env: { ...process.env, WINAPP_CLI_TELEMETRY_OPTOUT: "1" },
-        windowsHide: true,
-        timeout: 4000,
-        signal,
-      },
-    );
-    const { windows } = JSON.parse(stdout);
-    const window = windows.find(({ hwnd }) => Number(hwnd) === taskbar);
-    return fixtureTaskbarSlot(window?.elements, appId, pointer, empty);
-  } catch {
-    signal.throwIfAborted();
-    return 0;
-  }
-}
-
-export async function observerTaskbarSlot(
-  executable,
-  { taskbar, appId, empty },
-  signal,
-) {
-  try {
-    const request = exec(
-      executable,
-      ["--taskbar-worker", String(process.pid)],
-      {
-        windowsHide: true,
-        timeout: 4000,
-        signal,
-      },
-    );
-    request.child.stdin.on("error", () => {});
-    request.child.stdin.end("snapshot\n");
-    const { stdout } = await request;
-    const { Root, Items, Error: error } = JSON.parse(stdout);
-    if (error || Root !== taskbar) return 0;
-    if (empty) return Items.length > 0 && Items.length < 10 ? 10 : 0;
-    return (
-      Items.findIndex(
-        ({ Id }) => Id.slice(6).trim().toLowerCase() === appId.toLowerCase(),
-      ) + 1
-    );
-  } catch {
-    signal.throwIfAborted();
-    return 0;
   }
 }
 

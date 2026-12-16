@@ -18,7 +18,7 @@ internal sealed partial class Target : Form
     private System.Drawing.Rectangle workArea;
     private string? destinationMonitor;
     private Display[]? moveLayout;
-    private Rect beforeDrag;
+    private Rect initialFrame;
     internal SwitchPreview? Preview { get; private set; }
 
     internal void MarkForSwitcher()
@@ -174,7 +174,7 @@ internal sealed partial class Target : Form
         if (moveLayout is not null && !MonitorMatches(window, moveLayout[0].Id))
             return "monitor-layout-changed";
         workArea = Screen.FromHandle(window).WorkingArea;
-        if (action.NeedsInitialFrame() && !GetWindowRect(window, out beforeDrag))
+        if (action.NeedsInitialFrame() && !GetWindowRect(window, out initialFrame))
             return "fixture-frame-unavailable";
         return null;
     }
@@ -262,7 +262,7 @@ internal sealed partial class Target : Form
                 or FixtureAction.SnapCancel
         )
         {
-            if (!GetWindowRect(window, out beforeDrag))
+            if (!GetWindowRect(window, out initialFrame))
                 return "fixture-frame-unavailable";
             gesture = CancellationDrag(start);
         }
@@ -279,10 +279,6 @@ internal sealed partial class Target : Form
                 new(other.Left + other.Width / 2, other.Top + other.Height / 3)
             );
         }
-        else if (action is FixtureAction.CompoundMax or FixtureAction.CompoundQuarter)
-        {
-            gesture = CompoundDrag(start);
-        }
         else if (DragDestination() is { } end)
             gesture = FixtureGesture.DragTo(start, end);
         else
@@ -298,22 +294,14 @@ internal sealed partial class Target : Form
         return FixtureGesture.DragSequence(action, start, new(x, other.Top + other.Height / 2));
     }
 
-    private FixtureGesture CompoundDrag(Point start)
-    {
-        workArea = moveLayout![1].WorkArea;
-        int x =
-            action == FixtureAction.CompoundMax
-                ? workArea.Left + workArea.Width / 2
-                : workArea.Left + 1;
-        return FixtureGesture.DragTo(start, new(x, workArea.Top + 1));
-    }
-
     private Point? DragDestination()
     {
+        if (action is FixtureAction.CompoundMax or FixtureAction.CompoundQuarter)
+            workArea = moveLayout![1].WorkArea;
         int x = action.RightSide() ? workArea.Right - 2 : workArea.Left + 1;
         if (action is FixtureAction.SnapDragRight or FixtureAction.SnapDragLeft)
             return new(x, workArea.Top + workArea.Height / 2);
-        if (action == FixtureAction.MaximizeDrag)
+        if (action is FixtureAction.MaximizeDrag or FixtureAction.CompoundMax)
             return new(workArea.Left + workArea.Width / 2, workArea.Top + 1);
         if (action.TopCorner() || action.BottomCorner())
             return new(x, action.BottomCorner() ? workArea.Bottom - 2 : workArea.Top + 1);
@@ -444,7 +432,7 @@ internal sealed partial class Target : Form
         GetForegroundWindow() == window && Normal(window);
 
     private bool UnchangedFrame(nint window) =>
-        Normal(window) && GetWindowRect(window, out var frame) && frame.IsNear(beforeDrag, 2);
+        Normal(window) && GetWindowRect(window, out var frame) && frame.IsNear(initialFrame, 2);
 
     private bool RestoredDrag(nint window) =>
         UnchangedFrame(window) && MonitorMatches(window, moveLayout![0].Id);

@@ -92,19 +92,8 @@ internal sealed class ShellControls(string cli)
         string id = root.ToString();
         try
         {
-            string buffer = await Run(
-                    cancellation,
-                    "inspect",
-                    id,
-                    "-w",
-                    window.ToString(),
-                    "--depth",
-                    "0",
-                    "--json"
-                )
-                .ConfigureAwait(false);
-            return Elements(window, buffer) is [{ AutomationId: var found, Visible: true }]
-                && found == id;
+            var elements = await Inspect(window, id, 0, cancellation).ConfigureAwait(false);
+            return elements is [{ AutomationId: var found, Visible: true }] && found == id;
         }
         catch (Exception)
         {
@@ -114,12 +103,24 @@ internal sealed class ShellControls(string cli)
 
     internal async Task<ShellNode[]> Read(nint window)
     {
-        string buffer = await Run("inspect", "-w", window.ToString(), "--depth", "12", "--json");
-        return Elements(window, buffer).SelectMany(n => n.Tree()).ToArray();
+        var elements = await Inspect(window, null, 12);
+        return elements.SelectMany(n => n.Tree()).ToArray();
     }
 
-    private static ShellNode[] Elements(nint window, string buffer)
+    private async Task<ShellNode[]> Inspect(
+        nint window,
+        string? id,
+        int depth,
+        CancellationToken cancellation = default
+    )
     {
+        string[] selector = id == null ? [] : [id];
+        string buffer = await Run(
+                window,
+                ["inspect", .. selector, "--depth", depth.ToString()],
+                cancellation
+            )
+            .ConfigureAwait(false);
         var response = JsonSerializer.Deserialize<Root>(buffer, json);
         return response?.Windows.SingleOrDefault(w => w.Hwnd == window.ToInt64())?.Elements ?? [];
     }
@@ -127,13 +128,13 @@ internal sealed class ShellControls(string cli)
     internal async Task<bool> Selected(nint window, ShellNode tab)
     {
         var body = await Run(
-            "get-property",
-            tab.Selector ?? throw new InvalidOperationException(),
-            "-w",
-            window.ToString(),
-            "--type",
-            "TabItem",
-            "--json"
+            window,
+            [
+                "get-property",
+                tab.Selector ?? throw new InvalidOperationException(),
+                "--type",
+                "TabItem",
+            ]
         );
         using var result = JsonDocument.Parse(body);
         return bool.Parse(
@@ -142,21 +143,13 @@ internal sealed class ShellControls(string cli)
     }
 
     internal Task<string> Invoke(nint window, ShellNode item) =>
-        Run(
-            "invoke",
-            item.Name!,
-            "--action",
-            "invoke",
-            "--type",
-            item.Type!,
-            "-w",
-            window.ToString(),
-            "--json"
-        );
+        Run(window, ["invoke", item.Name!, "--action", "invoke", "--type", item.Type!]);
 
-    private Task<string> Run(params string[] args) => Run(CancellationToken.None, args);
-
-    private async Task<string> Run(CancellationToken cancellation, params string[] args)
+    private async Task<string> Run(
+        nint window,
+        string[] args,
+        CancellationToken cancellation = default
+    )
     {
         var info = new ProcessStartInfo(cli)
         {
@@ -169,6 +162,9 @@ internal sealed class ShellControls(string cli)
         info.ArgumentList.Add("ui");
         foreach (string arg in args)
             info.ArgumentList.Add(arg);
+        info.ArgumentList.Add("-w");
+        info.ArgumentList.Add(window.ToString());
+        info.ArgumentList.Add("--json");
         info.Environment["WINAPP_CLI_TELEMETRY_OPTOUT"] = "1";
         cancellation.ThrowIfCancellationRequested();
         using var command = Process.Start(info)!;

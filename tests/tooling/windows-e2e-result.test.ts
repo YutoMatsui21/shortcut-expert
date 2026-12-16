@@ -23,12 +23,12 @@ import {
 import {
   cases,
   compareTrial,
-  fixtureTaskbarSlot,
   persistedCountsMatch,
   productTrials,
   regressionBatches,
   selectWindowsE2ECases,
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
+import { fixtureTaskbarSlot } from "../../scripts/acceptance/windows-e2e-taskbar.mjs";
 import {
   automationInputCases,
   finalInputCases,
@@ -62,25 +62,12 @@ void test("individual Windows E2E reruns can select any registered case", () => 
   assert.equal(selectWindowsE2ECases(""), null);
 });
 
-void test("the Windows matrix preserves the origin and all records of each acceptance case", () => {
+void test("each Windows route uses the acceptance definition, with explicit exclusions", () => {
   const definitions = [...finalInputCases, ...automationInputCases];
   for (const [name, route] of Object.entries(cases)) {
     const expected = definitions.find((item) => item.id === route.caseId);
     assert.ok(expected, name);
-    assert.deepEqual(
-      "operations" in route
-        ? route.operations
-        : "operation" in route && route.operation
-          ? [route.operation]
-          : [],
-      expected.records,
-      name,
-    );
-    assert.equal(
-      "origin" in route ? route.origin : "negative",
-      expected.origin,
-      name,
-    );
+    assert.equal(route.definition, expected, name);
   }
   const ids = new Set(Object.values(cases).map((route) => route.caseId));
   assert.deepEqual(

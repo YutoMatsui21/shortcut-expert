@@ -8,16 +8,15 @@ import {
   preparePackage,
   stageHelper,
   verifyDriverInput,
-  winAppVersion,
 } from "./windows-e2e-build.mjs";
 import { DesktopDriver, ValidationFailure } from "./windows-e2e-driver.mjs";
 import { runBuild, runShell } from "./windows-e2e-product.mjs";
 import {
-  advancedCases,
   productTrials,
   regressionBatches,
   selectWindowsE2ECases,
 } from "./windows-e2e-result.mjs";
+import { winAppVersion } from "./windows-e2e-taskbar.mjs";
 
 const interruption = new AbortController();
 const { signal } = interruption;
@@ -65,9 +64,7 @@ function shellOptions([option, path, selection]) {
 }
 
 function selectProductCases(selection) {
-  if ([undefined, "--extended", "--regression"].includes(selection))
-    return null;
-  if (selection === "--advanced") return Object.keys(advancedCases);
+  if (selection === undefined || selection === "--regression") return null;
   if (!selection.startsWith("--case=")) invalidOptions();
   return selectWindowsE2ECases(selection.slice(7)) ?? invalidOptions();
 }
@@ -77,7 +74,6 @@ function packageOptions([option, path, cli, binary, selection]) {
   return {
     packageDir: resolve(path, "win-unpacked"),
     winapp: cliPath(cli, binary),
-    extended: selection === "--extended",
     regression: selection === "--regression",
     selectedCases: selectProductCases(selection),
   };
@@ -168,8 +164,6 @@ async function runPackage(desk, config, work, report) {
     singleTrial: groups.length === 1 && config.repeat === 1,
     app: files.app,
     observer: join(files.helper, "WindowObserver.exe"),
-    extended: config.extended,
-    displayCases: config.displayCases,
   };
   await runTrials(desktop, plan, work, report);
 }
