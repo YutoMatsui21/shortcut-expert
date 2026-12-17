@@ -21,6 +21,7 @@ const simpleCategories = {
   "monitor-move": 1,
   close: 6,
   taskbar: 7,
+  "standard-app-launch": 8,
 } as const;
 function category(value: IndependentProof): number {
   if (value.kind === "state") return value.action === "maximize" ? 2 : 3;
@@ -50,6 +51,11 @@ function normalizeProofs(
     if (previous && canonical(previous) !== canonical(result)) return null;
     results.set(key, result);
   }
+  if (
+    results.has(simpleCategories["standard-app-launch"]) &&
+    results.size !== 1
+  )
+    return null;
   return [...results.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, result]) => result);

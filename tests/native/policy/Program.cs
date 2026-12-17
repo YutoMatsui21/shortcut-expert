@@ -123,6 +123,7 @@ internal static partial class Program
         try
         {
             CheckSessionAllocator();
+            CheckStandardAppLaunch();
             CheckMaximizeSources();
             CheckMouseInputAge();
             CheckInjectedInput();

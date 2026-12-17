@@ -56,12 +56,12 @@ async function checkRecordsSorting(window: BrowserWindow): Promise<void> {
   );
   await waitForLearning(
     window,
-    `document.querySelector('.records-scroll').getAttribute('aria-busy') === 'false' && document.querySelectorAll('.record-table tbody tr').length === 7`,
+    `document.querySelector('.records-scroll').getAttribute('aria-busy') === 'false' && document.querySelectorAll('.record-table tbody tr').length === ${learningOperations.length - 1}`,
   );
   await choose(window, { label: "集計対象", value: "all" });
   await waitForLearning(
     window,
-    `document.querySelector('[data-kpi="rate"]').textContent === '50.0%' && document.querySelectorAll('.record-table tbody tr').length === 8`,
+    `document.querySelector('[data-kpi="rate"]').textContent === '50.0%' && document.querySelectorAll('.record-table tbody tr').length === ${learningOperations.length}`,
   );
   for (const sort of ["mouse", "improvement", "key", "total", "rate"]) {
     await choose(window, { label: "並び替え", value: sort });
@@ -90,7 +90,7 @@ async function checkRecordsFiltering(window: BrowserWindow): Promise<void> {
   await choose(window, { label: "集計対象", value: "learning" });
   await waitForLearning(
     window,
-    `document.querySelector('[data-kpi="rate"]').textContent === 'ー' && document.querySelectorAll('.record-table tbody tr').length === 7`,
+    `document.querySelector('[data-kpi="rate"]').textContent === 'ー' && document.querySelectorAll('.record-table tbody tr').length === ${learningOperations.length - 1}`,
   );
   await window.webContents.executeJavaScript(
     `window.coach.setLearningState('W03','mastered')`,
@@ -98,7 +98,7 @@ async function checkRecordsFiltering(window: BrowserWindow): Promise<void> {
   await choose(window, { label: "集計対象", value: "learning-mastered" });
   await waitForLearning(
     window,
-    `document.querySelector('[data-kpi="rate"]').textContent === '50.0%' && document.querySelectorAll('.record-table tbody tr').length === 8`,
+    `document.querySelector('[data-kpi="rate"]').textContent === '50.0%' && document.querySelectorAll('.record-table tbody tr').length === ${learningOperations.length}`,
   );
   await window.webContents.executeJavaScript(
     `window.coach.setLearningState('W03','learning')`,
@@ -170,7 +170,7 @@ async function checkRecordsLayout(window: BrowserWindow, width: number) {
       assets: [...document.querySelectorAll('.records-page img')].every(img => img.complete && img.naturalWidth > 0)
     };
   })()`);
-  assert.equal(geometry.rows, 8);
+  assert.equal(geometry.rows, learningOperations.length);
   assert.equal(geometry.preparing, 0);
   assert.equal(geometry.unknown, true);
   assert.equal(geometry.assets, true);

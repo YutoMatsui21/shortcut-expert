@@ -1,3 +1,9 @@
+import {
+  standardAppLaunches,
+  type StandardApp,
+  type StandardAppLaunch,
+} from "./standard-app-launch.ts";
+
 export type OperationId =
   | "W01"
   | "W02"
@@ -12,7 +18,8 @@ export type OperationId =
   | "W11"
   | "W12"
   | "W13"
-  | "W14";
+  | "W14"
+  | StandardAppLaunch["id"];
 export type Bounds = { x: number; y: number; width: number; height: number };
 export type Observation = {
   id: string;
@@ -42,6 +49,20 @@ export type WindowEvidenceResult = {
   twoDisplayLayoutConfirmed?: boolean;
 };
 export type IndependentProof =
+  | {
+      kind: "standard-app-launch";
+      app: StandardApp;
+      route:
+        | StandardAppLaunch["keyRoute"]
+        | "start-click"
+        | "search-click"
+        | "taskbar-click"
+        | "start-context-click"
+        | "taskbar-context-click"
+        | "desktop-shortcut";
+      result: "new-window" | "foreground-confirmed";
+      inputAgeMs: number;
+    }
   | {
       kind: "switch";
       route: "direct-click" | "alt-tab";
@@ -406,4 +427,10 @@ export const operations: {
     shortcut: "Win + 1–9 / 0",
     implemented: true,
   },
+  ...Object.values(standardAppLaunches).map(({ id, label, keys }) => ({
+    id,
+    label,
+    shortcut: keys.join(" + "),
+    implemented: true,
+  })),
 ];

@@ -1,4 +1,5 @@
 import type { Bounds, IndependentProof } from "../shared/coach.ts";
+import { standardAppLaunches } from "../shared/standard-app-launch.ts";
 import {
   bounds,
   confirmed,
@@ -85,6 +86,20 @@ function taskbarProof(value: ObjectValue): boolean {
     nullableBounds(value.monitor)
   );
 }
+function launchProof(value: ObjectValue, origin: Origin): boolean {
+  const app = value.app;
+  if (
+    (app !== "explorer" && app !== "settings" && app !== "task-manager") ||
+    !oneOf(value.result, "new-window foreground-confirmed") ||
+    !integer(value.inputAgeMs, 5000)
+  )
+    return false;
+  if (origin === "key")
+    return value.route === standardAppLaunches[app].keyRoute;
+  if (value.route === "taskbar-click") return value.result === "new-window";
+  if (value.route === "taskbar-context-click") return app === "task-manager";
+  return true;
+}
 type OperationProofKind = Exclude<IndependentProof["kind"], "state">;
 type OperationProofSchema = {
   fields: string | ((value: ObjectValue) => string);
@@ -129,6 +144,13 @@ const operationProofs = {
     mouseRoutes: "taskbar-click",
     keyRoutes: "win-digit",
     verify: taskbarProof,
+  },
+  "standard-app-launch": {
+    fields: "kind app route result inputAgeMs",
+    mouseRoutes:
+      "start-click search-click taskbar-click start-context-click taskbar-context-click desktop-shortcut",
+    keyRoutes: "win-e win-i ctrl-shift-esc",
+    verify: launchProof,
   },
 } satisfies Record<OperationProofKind, OperationProofSchema>;
 

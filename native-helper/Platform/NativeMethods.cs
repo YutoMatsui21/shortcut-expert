@@ -20,7 +20,8 @@ internal static class NativeMethods
         EVENT_SYSTEM_MINIMIZEEND = 0x17;
     internal const uint EVENT_OBJECT_CREATE = 0x8000,
         EVENT_OBJECT_SHOW = 0x8002,
-        EVENT_OBJECT_HIDE = 0x8003;
+        EVENT_OBJECT_HIDE = 0x8003,
+        EVENT_OBJECT_UNCLOAKED = 0x8018;
     internal const int OBJID_WINDOW = 0,
         CHILDID_SELF = 0;
     internal const int WM_LBUTTONDOWN = 0x201,

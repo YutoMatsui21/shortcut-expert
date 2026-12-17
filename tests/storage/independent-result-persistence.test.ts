@@ -75,6 +75,106 @@ test("strict parser to Core to real SQLite saves 1/2/3/all results with one noti
   }
 });
 
+test("standard-app launches use the dedicated record and notification setting", async (t) => {
+  const h = await fixture(t);
+  const mouse = {
+    kind: "standard-app-launch",
+    app: "explorer",
+    route: "taskbar-click",
+    result: "new-window",
+    inputAgeMs: 200,
+  };
+  const candidate = independentFixture();
+  const launch = (proof: object, sequence: number, origin = "mouse") => ({
+    ...candidate,
+    sequence,
+    transaction: sequence,
+    origin,
+    evidence: { ...candidate.evidence, results: [proof] },
+  });
+  const first = candidateV2(launch(mouse, 1));
+  assert.ok(first);
+  await h.coach.accept(first);
+  assert.deepEqual(
+    h.notices.map(({ operation, shortcut }) => [operation, shortcut]),
+    [["W15", "Win + E"]],
+  );
+  await h.coach.setLearningState("W15", "excluded");
+  const muted = candidateV2(launch(mouse, 2));
+  assert.ok(muted);
+  await h.coach.accept(muted);
+  const key = candidateV2(launch({ ...mouse, route: "win-e" }, 3, "key"));
+  assert.ok(key);
+  await h.coach.accept(key);
+  assert.equal(h.notices.length, 1);
+  assert.deepEqual((await h.repository.load(today)).counts[today], {
+    W15: { mouse: 2, key: 1 },
+  });
+  assert.equal(
+    candidateV2(launch({ ...mouse, result: "foreground-confirmed" }, 4)),
+    null,
+  );
+  assert.equal(
+    candidateV2(launch({ ...mouse, route: "win-i" }, 4, "key")),
+    null,
+  );
+  assert.equal(
+    candidateV2(launch({ ...mouse, route: "search-enter" }, 4)),
+    null,
+  );
+  assert.equal(
+    candidateV2({
+      ...first,
+      evidence: { ...first.evidence, results: [mouse, independentProofs[7]] },
+    }),
+    null,
+  );
+});
+
+test("each explicit shell mouse route commits the dedicated count and only its shortcut notice", async (t) => {
+  const h = await fixture(t);
+  const routes = [
+    ["start-click", "settings", "W16", "Win + I"],
+    ["search-click", "explorer", "W15", "Win + E"],
+    ["start-context-click", "task-manager", "W17", "Ctrl + Shift + Esc"],
+    ["taskbar-context-click", "task-manager", "W17", "Ctrl + Shift + Esc"],
+    ["desktop-shortcut", "settings", "W16", "Win + I"],
+  ] as const;
+  const input = independentFixture();
+  for (const [index, [route, app]] of routes.entries()) {
+    const id = index + 1;
+    const parsed = candidateV2({
+      ...input,
+      sequence: id,
+      transaction: id,
+      evidence: {
+        ...input.evidence,
+        results: [
+          {
+            kind: "standard-app-launch",
+            route,
+            app,
+            result: "foreground-confirmed",
+            inputAgeMs: 250,
+          },
+        ],
+      },
+    });
+    assert.ok(parsed, route);
+    await h.coach.accept(parsed);
+    await h.coach.accept(parsed);
+  }
+  assert.deepEqual(
+    h.notices.map(({ operation, shortcut }) => [operation, shortcut]),
+    routes.map(([, , operation, shortcut]) => [operation, shortcut]),
+  );
+  assert.deepEqual((await h.repository.load(today)).counts[today], {
+    W15: { mouse: 1, key: 0 },
+    W16: { mouse: 2, key: 0 },
+    W17: { mouse: 2, key: 0 },
+  });
+});
+
 test("all results record independently of guidance, learning and pause; invalid Core evidence records zero", async (t) => {
   const h = await fixture(t);
   await h.coach.setLearningState("W03", "mastered");

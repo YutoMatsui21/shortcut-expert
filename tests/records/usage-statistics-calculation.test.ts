@@ -40,7 +40,7 @@ test("7 local calendar days: weighted KPI, eleven rows, legacy values, no synthe
   assert.equal(value.from, "2024-02-29");
   assert.equal(value.to, "2024-03-06");
   assert.equal(value.revision, 19);
-  assert.equal(value.rows.length, 8);
+  assert.equal(value.rows.length, 11);
   assert.deepEqual(value.summary, {
     mouse: 4,
     key: 7,
@@ -228,7 +228,7 @@ test("three filters apply current states to both periods, rows/KPIs/coverage wit
     "2026-10-17",
     query({ filter: "all" }),
   );
-  assert.equal(all.rows.length, 8);
+  assert.equal(all.rows.length, 11);
   assert.equal(all.summary.mouse, 201);
   assert.equal(all.previous.mouse, 107);
   assert.equal(all.comparison.hasMissingCoverage, true);

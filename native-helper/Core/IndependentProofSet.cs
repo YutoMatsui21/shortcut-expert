@@ -12,6 +12,7 @@ internal static class IndependentProofSet
         Quarter,
         Close,
         Taskbar,
+        StandardAppLaunch,
     }
 
     // These proof kinds each represent one category. State and placement have
@@ -25,6 +26,7 @@ internal static class IndependentProofSet
         [typeof(IndependentMonitorMoveProof)] = Category.MonitorMove,
         [typeof(IndependentCloseProof)] = Category.Close,
         [typeof(IndependentTaskbarProof)] = Category.Taskbar,
+        [typeof(StandardAppLaunchProof)] = Category.StandardAppLaunch,
     };
 
     internal static IndependentProof[] Select(IEnumerable<IndependentProof> proofs) =>

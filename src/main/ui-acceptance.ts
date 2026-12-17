@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, screen, type BrowserWindow } from "electron";
+import { learningOperations } from "../shared/learning";
 import { selectPage, waitForLearning } from "./learning-smoke";
 
 async function measure(window: BrowserWindow) {
@@ -89,7 +90,7 @@ function checkSampleLayout({
 }: Sample): void {
   assert.equal(geometry.horizontalOverflow, false);
   assert.equal(geometry.bodyOverflow, false);
-  assert.equal(geometry.rows, 8);
+  assert.equal(geometry.rows, learningOperations.length);
   assert.equal(Math.round(geometry.width), Math.min(width - 248, 872));
   assert.equal(
     Math.round(geometry.x),
@@ -106,7 +107,7 @@ function checkSampleLayout({
 export async function runUiAcceptance(window: BrowserWindow): Promise<void> {
   await waitForLearning(
     window,
-    `document.querySelectorAll('.learning-row').length === 8`,
+    `document.querySelectorAll('.learning-row').length === ${learningOperations.length}`,
   );
   const initial = await measure(window);
   const samples = [];
@@ -115,8 +116,8 @@ export async function runUiAcceptance(window: BrowserWindow): Promise<void> {
     await waitForLearning(
       window,
       page === "記録"
-        ? `document.querySelector('.records-scroll')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('.record-table tbody tr').length === 8`
-        : `document.querySelectorAll('.learning-row').length === 8`,
+        ? `document.querySelector('.records-scroll')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('.record-table tbody tr').length === ${learningOperations.length}`
+        : `document.querySelectorAll('.learning-row').length === ${learningOperations.length}`,
     );
     for (const [width, height] of [
       [800, 600],

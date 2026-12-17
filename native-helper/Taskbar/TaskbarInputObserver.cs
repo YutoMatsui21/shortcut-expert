@@ -11,6 +11,12 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
     private TaskbarDetector.Query? readingIdentity;
     private TaskbarQuery? query;
     private Task<TaskbarSnapshot>? reading;
+    private Task<int>? readingPin;
+    private bool standardAppPresent;
+    private int verifiedPins;
+    private long readingPinAt;
+    private long verifiedPinAt;
+    private long nextPinQuery;
     private int generation;
     private long nextQuery;
     private static readonly int[] neutral =
@@ -59,6 +65,10 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
         query = null;
         reading = null;
         readingIdentity = null;
+        readingPin = null;
+        standardAppPresent = false;
+        verifiedPins = 0;
+        nextPinQuery = 0;
         detector.Stop();
     }
 
@@ -82,7 +92,9 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
 
     private static bool WinDown() => GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0;
 
-    internal void Mouse(nint message, Point point, uint flags)
+    internal void DedicatedKeyLaunch(StandardApp app) => detector.DedicatedKeyLaunch(app);
+
+    internal void Mouse(nint message, Point point, uint flags, uint time)
     {
         if (generation == 0)
             return;
@@ -97,9 +109,52 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
                 injected,
                 Modifiers() || WinDown()
             )
+            {
+                Time = time,
+            }
         );
         if (message == WM_LBUTTONUP)
             nextQuery = now();
+    }
+
+    internal void WindowEvent(uint kind, nint window, uint time)
+    {
+        if (!detector.WaitingForApp)
+            return;
+        if (kind == EVENT_OBJECT_DESTROY)
+        {
+            detector.AppDestroyed(window, time);
+            return;
+        }
+        if (kind == EVENT_OBJECT_CREATE)
+        {
+            if (
+                GetAncestor(window, GA_ROOT) == window
+                && TaskbarLaunchWindows.Identity(window) is { } created
+            )
+                detector.AppCreated(created, time);
+            return;
+        }
+        if (
+            kind
+            is not (
+                EVENT_SYSTEM_FOREGROUND
+                or EVENT_OBJECT_SHOW
+                or EVENT_OBJECT_UNCLOAKED
+                or EVENT_SYSTEM_MINIMIZEEND
+            )
+        )
+            return;
+        nint active = GetForegroundWindow();
+        if (
+            active == 0
+            || GetAncestor(window, GA_ROOT) != active
+            || TaskbarLaunchWindows.Identity(active) is not { } target
+        )
+            return;
+        var app = StandardAppWindow.Identify(active);
+        if (GetForegroundWindow() == active)
+            detector.AppForeground(target, app, time, visibleOnly: kind != EVENT_SYSTEM_FOREGROUND);
     }
 
     private void Tick(object? sender, EventArgs args)
@@ -108,10 +163,20 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
             return;
         detector.Neutral(neutral.All(k => GetAsyncKeyState(k) >= 0));
         long at = now();
+        RefreshLaunchPins(at);
         if (reading is { IsCompleted: true })
         {
             var result = reading.IsCompletedSuccessfully ? reading.Result : TaskbarSnapshot.Unknown;
             reading = null;
+            standardAppPresent = result.Items.Any(item =>
+                TaskbarAppClick.IdentifyButton(item.Id) is not null
+            );
+            if (standardAppPresent && verifiedPins != 0 && at - verifiedPinAt is >= 0 and <= 750)
+                result = result with
+                {
+                    VerifiedLaunchPins = verifiedPins,
+                    LaunchPinsAt = verifiedPinAt,
+                };
             GetWindowThreadProcessId((nint)result.Root, out uint process);
             if (readingIdentity is { } identity)
                 detector.Complete(
@@ -122,8 +187,36 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
                 );
             readingIdentity = null;
         }
+        if (detector.NeedsAppSample)
+            SampleAppForeground();
         if (query is { } provider)
             RequestSnapshot(provider, at);
+    }
+
+    private void RefreshLaunchPins(long at)
+    {
+        if (readingPin is { IsCompleted: true })
+        {
+            verifiedPins = readingPin.IsCompletedSuccessfully ? readingPin.Result : 0;
+            verifiedPinAt = readingPinAt;
+            readingPin = null;
+        }
+        if (query is { } provider && standardAppPresent && readingPin is null && at >= nextPinQuery)
+        {
+            nextPinQuery = at + 300;
+            readingPinAt = at;
+            readingPin = Task.Run(provider.ReadLaunchPins);
+        }
+    }
+
+    private void SampleAppForeground()
+    {
+        nint active = GetForegroundWindow();
+        if (active == 0 || TaskbarLaunchWindows.Identity(active) is not { } target)
+            return;
+        var app = StandardAppWindow.Identify(active);
+        if (GetForegroundWindow() == active)
+            detector.AppForeground(target, app, unchecked((uint)Environment.TickCount));
     }
 
     private void RequestSnapshot(TaskbarQuery provider, long at)

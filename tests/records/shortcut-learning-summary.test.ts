@@ -4,16 +4,28 @@ import { learningReadModel } from "../../src/core/learning.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
 import type { RecordRange } from "../../src/shared/storage.ts";
 
-test("正式8操作は旧IDの対応を保ち、2/2/3/1で準備中。旧mutedは独立した対象外表示", () => {
+test("標準アプリの起動3操作を起動・切り替えに追加し、旧IDの対応を保つ", () => {
   assert.deepEqual(
     learningOperations.map((op) => op.id),
-    ["W12", "W01", "W03", "W04", "W06", "W07", "W02", "W11"],
+    [
+      "W12",
+      "W01",
+      "W15",
+      "W16",
+      "W17",
+      "W03",
+      "W04",
+      "W06",
+      "W07",
+      "W02",
+      "W11",
+    ],
   );
   assert.deepEqual(
     [0, 1, 2, 3].map(
       (group) => learningOperations.filter((op) => op.group === group).length,
     ),
-    [2, 2, 3, 1],
+    [5, 2, 3, 1],
   );
   assert.ok(learningOperations.every((op) => op.availability === "preparing"));
   const model = learningReadModel(
@@ -22,7 +34,7 @@ test("正式8操作は旧IDの対応を保ち、2/2/3/1で準備中。旧muted�
     "2026-10-19",
   );
   assert.equal(model.rows.find((row) => row.id === "W03")?.state, "excluded");
-  assert.equal(model.rows.filter((row) => row.state === "learning").length, 7);
+  assert.equal(model.rows.filter((row) => row.state === "learning").length, 10);
   assert.equal(model.rows.filter((row) => row.state === "mastered").length, 0);
 });
 

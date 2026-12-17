@@ -119,7 +119,8 @@ internal sealed record RawMouseEvent(
     nint Message,
     Point Point,
     uint Flags,
-    uint InputTime
+    uint InputTime,
+    bool ShellLaunch = false
 ) : ObservedEvent(ObservedKind.RawMouse, Generation, 0, At);
 
 internal sealed record RawKeyEvent(

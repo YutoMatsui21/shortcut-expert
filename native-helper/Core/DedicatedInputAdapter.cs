@@ -13,8 +13,13 @@ internal sealed class DedicatedInputAdapter(
                 switch (observed)
                 {
                     case RawMouseEvent e:
-                        taskbar.Mouse(e.Message, e.Point, e.Flags);
-                        switching.Mouse(e);
+                        if (e.ShellLaunch)
+                            switching.Cancel();
+                        else
+                        {
+                            taskbar.Mouse(e.Message, e.Point, e.Flags, e.InputTime);
+                            switching.Mouse(e);
+                        }
                         break;
                     case RawKeyEvent e:
                         taskbar.Key(e.Key, e.Down, e.Flags);

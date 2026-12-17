@@ -1,4 +1,5 @@
 import type { IndependentProof, Observation } from "../../shared/coach.ts";
+import { standardAppLaunches } from "../../shared/standard-app-launch.ts";
 import { separateMonitors } from "../monitor-geometry.ts";
 type ClassifiedProof = Pick<Observation, "operation" | "shortcut" | "monitor">;
 
@@ -20,6 +21,10 @@ export function classifyProof(
       return classifyCloseProof(proof);
     case "taskbar":
       return classifyTaskbarProof(proof);
+    case "standard-app-launch": {
+      const { id, keys } = standardAppLaunches[proof.app];
+      return { operation: id, shortcut: keys.join(" + "), monitor: null };
+    }
   }
 }
 
