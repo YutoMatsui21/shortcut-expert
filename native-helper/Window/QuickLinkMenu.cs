@@ -1,13 +1,17 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
 namespace ShortcutExpert.Detection;
 
-internal static class QuickLinkMenu
+internal static partial class QuickLinkMenu
 {
-    internal static ShellLaunchItem? Hit(nint root, uint process, Point point)
+    internal static ShellLaunchItem? Hit(
+        nint root,
+        uint process,
+        Point point,
+        Func<string, StandardApp?>? identify = null
+    )
     {
         if (StandardAppWindow.WindowClass(root) != "#32768")
             return null;
@@ -25,7 +29,7 @@ internal static class QuickLinkMenu
         string label = Caption(info.Menu, index);
         if (label.Length == 0 || !Unique(info.Menu, label))
             return null;
-        return ShellLaunchCatalog.QuickLink(label) is { } app
+        return (identify ?? ShellLaunchCatalog.QuickLink)(label) is { } app
             ? new(
                 root.ToInt64(),
                 process,
@@ -47,12 +51,13 @@ internal static class QuickLinkMenu
             && Enumerable.Range(0, count).Count(i => Caption(menu, i) == label) == 1;
     }
 
-    private static string Caption(nint menu, int index)
+    private static unsafe string Caption(nint menu, int index)
     {
-        var text = new StringBuilder(256);
-        int length = GetMenuStringW(menu, (uint)index, text, text.Capacity, 0x400);
-        return length is > 0 and < 255
-            ? text.ToString().Split('\t')[0].Replace("&", "").Trim()
+        const int capacity = 256;
+        char* text = stackalloc char[capacity];
+        int length = GetMenuString(menu, (uint)index, text, capacity, 0x400);
+        return length is > 0 and < capacity - 1
+            ? new string(text, 0, length).Split('\t')[0].Replace("&", "").Trim()
             : "";
     }
 
@@ -66,31 +71,33 @@ internal static class QuickLinkMenu
         internal int Focus;
     }
 
-    [DllImport("user32.dll")]
-    private static extern bool GetMenuBarInfo(
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetMenuBarInfo(
         nint window,
         int part,
         int item,
         ref MenuBarInfo info
     );
 
-    [DllImport("user32.dll")]
-    private static extern int MenuItemFromPoint(nint window, nint menu, Point location);
+    [LibraryImport("user32.dll")]
+    private static partial int MenuItemFromPoint(nint window, nint menu, Point location);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetMenuState(nint menu, uint item, uint flags);
+    [LibraryImport("user32.dll")]
+    private static partial uint GetMenuState(nint menu, uint item, uint flags);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetMenuItemRect(nint window, nint menu, uint item, out Rect rect);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetMenuItemRect(nint window, nint menu, uint item, out Rect rect);
 
-    [DllImport("user32.dll")]
-    private static extern int GetMenuItemCount(nint menu);
+    [LibraryImport("user32.dll")]
+    private static partial int GetMenuItemCount(nint menu);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int GetMenuStringW(
+    [LibraryImport("user32.dll", EntryPoint = "GetMenuStringW")]
+    private static unsafe partial int GetMenuString(
         nint menu,
         uint item,
-        StringBuilder text,
+        char* text,
         int capacity,
         uint flags
     );

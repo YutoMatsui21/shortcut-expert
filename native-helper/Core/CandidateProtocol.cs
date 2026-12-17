@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using ShortcutExpert.Detection;
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(WindowEvidence), "window")]
@@ -370,63 +371,66 @@ internal sealed record CandidateEnvelope(
 
 internal sealed record CandidateState(string state, bool? arranged = null);
 
-internal sealed record StandardAppLaunchProof(
-    StandardApp app,
-    StandardAppLaunchRoute route,
-    StandardAppLaunchResult result,
-    long inputAgeMs
-) : IndependentProof;
-
-[JsonConverter(typeof(JsonStringEnumConverter<StandardApp>))]
-internal enum StandardApp
+namespace ShortcutExpert.Detection
 {
-    [JsonStringEnumMemberName("explorer")]
-    Explorer,
+    internal sealed record StandardAppLaunchProof(
+        StandardApp app,
+        StandardAppLaunchRoute route,
+        StandardAppLaunchResult result,
+        long inputAgeMs
+    ) : IndependentProof;
 
-    [JsonStringEnumMemberName("settings")]
-    Settings,
+    [JsonConverter(typeof(JsonStringEnumConverter<StandardApp>))]
+    internal enum StandardApp
+    {
+        [JsonStringEnumMemberName("explorer")]
+        Explorer,
 
-    [JsonStringEnumMemberName("task-manager")]
-    TaskManager,
-}
+        [JsonStringEnumMemberName("settings")]
+        Settings,
 
-[JsonConverter(typeof(JsonStringEnumConverter<StandardAppLaunchRoute>))]
-internal enum StandardAppLaunchRoute
-{
-    [JsonStringEnumMemberName("start-click")]
-    StartClick,
+        [JsonStringEnumMemberName("task-manager")]
+        TaskManager,
+    }
 
-    [JsonStringEnumMemberName("search-click")]
-    SearchClick,
+    [JsonConverter(typeof(JsonStringEnumConverter<StandardAppLaunchRoute>))]
+    internal enum StandardAppLaunchRoute
+    {
+        [JsonStringEnumMemberName("start-click")]
+        StartClick,
 
-    [JsonStringEnumMemberName("start-context-click")]
-    StartContextClick,
+        [JsonStringEnumMemberName("search-click")]
+        SearchClick,
 
-    [JsonStringEnumMemberName("taskbar-context-click")]
-    TaskbarContextClick,
+        [JsonStringEnumMemberName("start-context-click")]
+        StartContextClick,
 
-    [JsonStringEnumMemberName("desktop-shortcut")]
-    DesktopShortcut,
+        [JsonStringEnumMemberName("taskbar-context-click")]
+        TaskbarContextClick,
 
-    [JsonStringEnumMemberName("taskbar-click")]
-    TaskbarClick,
+        [JsonStringEnumMemberName("desktop-shortcut")]
+        DesktopShortcut,
 
-    [JsonStringEnumMemberName("win-e")]
-    WinE,
+        [JsonStringEnumMemberName("taskbar-click")]
+        TaskbarClick,
 
-    [JsonStringEnumMemberName("win-i")]
-    WinI,
+        [JsonStringEnumMemberName("win-e")]
+        WinE,
 
-    [JsonStringEnumMemberName("ctrl-shift-esc")]
-    CtrlShiftEsc,
-}
+        [JsonStringEnumMemberName("win-i")]
+        WinI,
 
-[JsonConverter(typeof(JsonStringEnumConverter<StandardAppLaunchResult>))]
-internal enum StandardAppLaunchResult
-{
-    [JsonStringEnumMemberName("new-window")]
-    NewWindow,
+        [JsonStringEnumMemberName("ctrl-shift-esc")]
+        CtrlShiftEsc,
+    }
 
-    [JsonStringEnumMemberName("foreground-confirmed")]
-    ForegroundConfirmed,
+    [JsonConverter(typeof(JsonStringEnumConverter<StandardAppLaunchResult>))]
+    internal enum StandardAppLaunchResult
+    {
+        [JsonStringEnumMemberName("new-window")]
+        NewWindow,
+
+        [JsonStringEnumMemberName("foreground-confirmed")]
+        ForegroundConfirmed,
+    }
 }

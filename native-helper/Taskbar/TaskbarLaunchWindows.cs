@@ -1,5 +1,7 @@
 using static NativeMethods;
 
+namespace ShortcutExpert.Detection;
+
 internal static class TaskbarLaunchWindows
 {
     internal static TaskbarWindowBaseline? Capture()

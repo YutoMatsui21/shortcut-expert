@@ -1,0 +1,326 @@
+using System.Runtime.InteropServices;
+using ShortcutExpert.Detection;
+using static NativeMethods;
+using Point = NativeMethods.Point;
+
+namespace ShortcutExpert.Tests;
+
+internal static partial class Program
+{
+    private const nint ExplorerTarget = 710;
+    private const nint SettingsTarget = 711;
+    private const nint TaskManagerTarget = 712;
+    private const nint StartSurface = 714;
+    private const nint SearchSurface = 715;
+    private const nint TaskbarSurface = 719;
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial void FixtureStandardWindows(string? directory);
+
+    private static void StandardAppLaunchFixtures()
+    {
+        FixtureStandardWindows(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        try
+        {
+            StandardWindowIdentity();
+            StandardWindowBaseline();
+            DedicatedKeyEmission();
+            ShellMouseEmission();
+            StaleAndCompetingInput();
+            TaskbarLaunchObservation();
+        }
+        finally
+        {
+            FixtureStandardWindows(null);
+            FixtureTargets(Root, Root, Root);
+            FixtureState(SW_SHOWNORMAL, 0);
+            FixturePointer(10, 10);
+        }
+    }
+
+    private static void StandardWindowIdentity()
+    {
+        FixtureState(SW_SHOWNORMAL, 0);
+        Equal<StandardApp?>(StandardApp.Explorer, StandardAppWindow.Identify(ExplorerTarget));
+        Equal<StandardApp?>(StandardApp.Settings, StandardAppWindow.Identify(SettingsTarget));
+        Equal<StandardApp?>(StandardApp.Settings, StandardAppWindow.Identify(713));
+        Equal<StandardApp?>(StandardApp.TaskManager, StandardAppWindow.Identify(TaskManagerTarget));
+        foreach (nint window in new nint[] { 0, Child, 716, 717, 718, 720, 721, 722 })
+            Equal<StandardApp?>(null, StandardAppWindow.Identify(window));
+        FixtureState(SW_SHOWMINIMIZED, 0);
+        Equal<StandardApp?>(null, StandardAppWindow.Identify(ExplorerTarget));
+        FixtureState(SW_SHOWNORMAL, 0);
+        Equal(true, StandardAppWindow.ShellLaunchSurface(StartSurface));
+        Equal(true, StandardAppWindow.ShellLaunchSurface(SearchSurface));
+        Equal(true, StandardAppWindow.ShellLaunchSurface(TaskbarSurface));
+        Equal(false, StandardAppWindow.ShellLaunchSurface(ExplorerTarget));
+        Equal(false, StandardAppWindow.ShellLaunchSurface(0));
+    }
+
+    private static void StandardWindowBaseline()
+    {
+        FixtureTargets(0, 0, 0);
+        Equal<TaskbarWindowBaseline?>(null, TaskbarLaunchWindows.Capture());
+        FixtureTargets(ExplorerTarget, ExplorerTarget, ExplorerTarget);
+        var capture = TaskbarLaunchWindows.Capture()!;
+        Equal(ExplorerTarget, capture.Foreground);
+        Equal(true, capture.Windows.Contains(new(ExplorerTarget, 710, 1)));
+        Equal(true, capture.Windows.Contains(new(720, 720, 1)));
+        Equal(true, capture.Hidden.Contains(new(716, 716, 1)));
+        Equal(true, capture.Hidden.Contains(new(718, 718, 1)));
+        Equal<TaskbarWindow?>(null, TaskbarLaunchWindows.Identity(717));
+        FixtureState(SW_SHOWMINIMIZED, 0);
+        Equal(true, TaskbarLaunchWindows.Capture()!.Windows.Contains(new(718, 718, 1)));
+        FixtureState(SW_SHOWNORMAL, 0);
+    }
+
+    private static (
+        DetectionSession Session,
+        CandidateSink Sink,
+        List<object> Output
+    ) LaunchCapture()
+    {
+        var output = new List<object>();
+        var session = new DetectionSession();
+        session.Start(1);
+        var sink = new CandidateSink(output.Add);
+        sink.Start(1, 2);
+        return (session, sink, output);
+    }
+
+    private static void DedicatedKeyEmission()
+    {
+        var capture = LaunchCapture();
+        var confirmed = new List<StandardApp>();
+        var detector = new StandardAppLaunchObserver(capture.Session, capture.Sink, confirmed.Add);
+        FixtureTargets(ExplorerTarget, ExplorerTarget, ExplorerTarget);
+        uint at = unchecked((uint)Environment.TickCount);
+        detector.Key(1, new() { Key = VK_LWIN, Time = at }, true);
+        FixtureState(SW_SHOWNORMAL, 1);
+        Equal<StandardApp?>(
+            StandardApp.Settings,
+            detector.Key(1, new() { Key = 0x49, Time = at }, true)
+        );
+        detector.Foreground(1, SettingsTarget, at);
+        Equal(0, capture.Output.Count);
+        FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
+        detector.Shown(1, SettingsTarget, at);
+        Equal(0, capture.Output.Count);
+        detector.Key(1, new() { Key = 0x49, Time = at }, false);
+        Equal(StandardAppLaunchRoute.WinI, LaunchProof(capture.Output).route);
+        Equal(StandardApp.Settings, confirmed.Single());
+        detector.Reset();
+        detector.Mouse(0x200, default, false);
+        detector.Mouse(WM_RBUTTONDOWN, default, false);
+        FixtureTargets(StartSurface, StartSurface, StartSurface);
+        detector.Key(1, new() { Key = 0x0D, Time = at }, true);
+        detector.Mouse(WM_LBUTTONUP, new() { Time = at }, true);
+        detector.Key(1, new() { Key = VK_LWIN, Time = at }, true);
+        Equal<StandardApp?>(null, detector.Key(1, new() { Key = 0x49, Time = at }, true));
+        Equal(1, capture.Output.Count);
+        FixtureState(SW_SHOWNORMAL, 0);
+    }
+
+    private static StandardAppLaunchProof LaunchProof(List<object> output) =>
+        (StandardAppLaunchProof)
+            (
+                (IndependentResultsEvidence)((CandidateEnvelope)output.Single()).evidence
+            ).results.Single();
+
+    private static void ShellMouseEmission()
+    {
+        var capture = LaunchCapture();
+        var diagnostics = new List<WindowDiagnosticReason>();
+        long clock = 100;
+        var item = new ShellLaunchItem(
+            StartSurface,
+            714,
+            0,
+            0,
+            40,
+            40,
+            StandardApp.Settings,
+            StandardAppLaunchRoute.StartContextClick,
+            false
+        );
+        ShellLaunchHit answer = new(null, ShellContextSource.StartButton);
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            _ => Task.FromResult<ShellLaunchHit?>(answer),
+            () => clock
+        )
+        {
+            Diagnostic = diagnostics.Add,
+        };
+        detector.Start(1);
+        FixturePointer(10, 10);
+        FixtureTargets(ExplorerTarget, TaskbarSurface, TaskbarSurface);
+        clock = 100;
+        detector.Poll();
+        clock = 110;
+        detector.Poll();
+        uint at = (uint)clock;
+        var data = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+            Time = at,
+        };
+        Equal(false, detector.Mouse(WM_RBUTTONDOWN, data));
+        Equal(false, detector.Mouse(0x205, data));
+        Equal(true, diagnostics.Contains(WindowDiagnosticReason.ShellLaunchContextOpened));
+        FixtureTargets(StartSurface, StartSurface, StartSurface);
+        answer = new(item, ShellContextSource.None, ShellReadStage.VerifiedItem);
+        clock = 120;
+        detector.Poll();
+        clock = 130;
+        detector.Poll();
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, data));
+        Equal(true, detector.Mouse(WM_LBUTTONUP, data));
+        detector.ConfirmActive();
+        Equal(0, capture.Output.Count);
+        FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
+        detector.ConfirmActive();
+        Equal(StandardAppLaunchRoute.StartContextClick, LaunchProof(capture.Output).route);
+        Equal(true, diagnostics.Contains(WindowDiagnosticReason.ShellLaunchInputReleased));
+        Equal(true, diagnostics.Contains(WindowDiagnosticReason.ShellLaunchResultMatched));
+        detector.ConfirmActive();
+        Equal(1, capture.Output.Count);
+        detector.Stop();
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
+    }
+
+    private static void StaleAndCompetingInput()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        var reply = new TaskCompletionSource<ShellLaunchHit?>();
+        var item = new ShellLaunchItem(
+            SearchSurface,
+            715,
+            0,
+            0,
+            40,
+            40,
+            StandardApp.Settings,
+            StandardAppLaunchRoute.SearchClick,
+            false
+        );
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            _ => reply.Task,
+            () => clock
+        );
+        detector.Start(1);
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        var data = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+        };
+        clock = 100;
+        detector.Poll();
+        detector.Key(true, 0);
+        reply.SetResult(new(item, ShellContextSource.None, ShellReadStage.VerifiedItem));
+        clock = 110;
+        detector.Poll();
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
+        clock = 120;
+        detector.Poll();
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, data with { Flags = LLMHF_INJECTED }));
+        clock = 130;
+        detector.Poll();
+        clock = 140;
+        detector.Poll();
+        clock = 150;
+        detector.Poll();
+        detector.Mouse(
+            0x200,
+            data with
+            {
+                Point = new() { X = 50, Y = 10 },
+            }
+        );
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
+        Equal(0, capture.Output.Count);
+    }
+
+    private static void TaskbarLaunchObservation()
+    {
+        var capture = LaunchCapture();
+        long clock = 10;
+        var detector = new TaskbarDetector(
+            capture.Session,
+            capture.Sink,
+            () => clock,
+            () => "fixture",
+            captureLaunch: TaskbarLaunchWindows.Capture,
+            foreground: GetForegroundWindow
+        );
+        int snapshots = 0;
+        var snapshot = new TaskbarSnapshot(
+            null,
+            TaskbarSurface,
+            0,
+            0,
+            100,
+            40,
+            [
+                new(
+                    "Appid: Microsoft.AutoGenerated.{97880E4E-9653-3DA7-99DC-D2454E1F6F2E}",
+                    0,
+                    0,
+                    30,
+                    40
+                ),
+            ]
+        );
+        int pinReads = 0;
+        using var observer = new TaskbarInputObserver(
+            detector,
+            () => clock,
+            () =>
+            {
+                snapshots++;
+                return Task.FromResult(snapshot);
+            },
+            () =>
+            {
+                pinReads++;
+                return Task.FromResult(0);
+            }
+        );
+        observer.Start(1);
+        FixtureTargets(ExplorerTarget, TaskbarSurface, TaskbarSurface);
+        observer.Poll();
+        ++clock;
+        observer.Poll();
+        ++clock;
+        observer.Poll();
+        Equal(1, snapshots);
+        Equal(1, pinReads);
+        var point = new Point { X = 10, Y = 10 };
+        uint at = unchecked((uint)Environment.TickCount);
+        observer.Mouse(WM_LBUTTONDOWN, point, 0, at);
+        ++clock;
+        observer.Mouse(WM_LBUTTONUP, point, 0, at);
+        observer.WindowEvent(EVENT_OBJECT_CREATE, SettingsTarget, at);
+        observer.WindowEvent(EVENT_OBJECT_DESTROY, SettingsTarget, at);
+        observer.WindowEvent(EVENT_OBJECT_SHOW, SettingsTarget, at);
+        FixtureTargets(TaskManagerTarget, TaskbarSurface, TaskbarSurface);
+        observer.WindowEvent(EVENT_SYSTEM_FOREGROUND, TaskManagerTarget, at);
+        ++clock;
+        observer.Poll();
+        ++clock;
+        observer.Poll();
+        var envelope = (CandidateEnvelope)capture.Output.Single();
+        Equal(
+            true,
+            ((IndependentResultsEvidence)envelope.evidence).results.Single()
+                is IndependentTaskbarProof
+        );
+        observer.Stop();
+        observer.Poll();
+        Equal(2, snapshots);
+    }
+}

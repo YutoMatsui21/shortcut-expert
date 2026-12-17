@@ -6,7 +6,40 @@ namespace ShortcutExpert.Detection;
 
 internal static partial class ShellLaunchCatalog
 {
+    private readonly record struct CatalogMatch(bool Found, string? Value)
+    {
+        internal static CatalogMatch Rejected => new(true, null);
+    }
+
     internal static StandardApp? RegisteredApp(string label)
+    {
+        var match = ReadFolder("shell:AppsFolder", label, 1024, AppId);
+        if (match.Found)
+            return match.Value is { } id ? TaskbarAppClick.IdentifyAppId(id) : null;
+        // The Settings package is not always listed in AppsFolder.
+        return IsSettingsLabel(label) && QuickLink(label) == StandardApp.Settings
+            ? StandardApp.Settings
+            : null;
+    }
+
+    internal static StandardApp? Desktop(string label) => DesktopInFolder(label, 0);
+
+    internal static StandardApp? Desktop(string label, string directory) =>
+        DesktopInFolder(label, directory);
+
+    private static StandardApp? DesktopInFolder(string label, object folder)
+    {
+        if (ReadFolder(folder, label, 512, DesktopShortcut).Value is not { } path)
+            return null;
+        return IdentifyShortcut(path, label, quickLink: false);
+    }
+
+    private static CatalogMatch ReadFolder(
+        object key,
+        string label,
+        int limit,
+        Func<object, string?> readValue
+    )
     {
         object? shell = null,
             folder = null,
@@ -14,40 +47,11 @@ internal static partial class ShellLaunchCatalog
         try
         {
             shell = Create("Shell.Application");
-            folder = ((dynamic)shell).NameSpace("shell:AppsFolder");
+            folder = ((dynamic)shell).NameSpace((dynamic)key);
             if (folder is null)
-                return null;
+                return CatalogMatch.Rejected;
             items = ((dynamic)folder).Items();
-            StandardApp? app = null;
-            bool matched = false;
-            int count = 0;
-            foreach (object entry in (dynamic)items!)
-            {
-                try
-                {
-                    if (++count > 1024)
-                        return null;
-                    dynamic item = entry;
-                    if (item.Name is not string name || name != label)
-                        continue;
-                    if (matched)
-                        return null;
-                    matched = true;
-                    if (item.Path is string appId)
-                        app = TaskbarAppClick.IdentifyAppId(appId);
-                }
-                finally
-                {
-                    Release(entry);
-                }
-            }
-            if (matched)
-                return app;
-            // Settings can be hidden from AppsFolder enumeration. Its localized
-            // stock Win+X link supplies the exact launcher and package identity.
-            return label is "設定" or "Settings" && QuickLink(label) == StandardApp.Settings
-                ? StandardApp.Settings
-                : null;
+            return FindExact(items!, label, limit, readValue);
         }
         finally
         {
@@ -57,111 +61,137 @@ internal static partial class ShellLaunchCatalog
         }
     }
 
-    internal static StandardApp? Desktop(string label)
+    private static CatalogMatch FindExact(
+        object items,
+        string label,
+        int limit,
+        Func<object, string?> readValue
+    )
     {
-        object? shell = null,
-            folder = null,
-            scripts = null,
-            items = null;
-        try
+        var match = new CatalogMatch(false, null);
+        int count = 0;
+        foreach (object entry in (dynamic)items)
         {
-            shell = Create("Shell.Application");
-            folder = ((dynamic)shell).NameSpace(0);
-            if (folder is null)
-                return null;
-            scripts = Create("WScript.Shell");
-            items = ((dynamic)folder).Items();
-            string? path = null;
-            int count = 0;
-            foreach (object entry in (dynamic)items!)
+            try
             {
-                try
-                {
-                    if (++count > 512)
-                        return null;
-                    dynamic item = entry;
-                    if (item.Name is not string name || name != label)
-                        continue;
-                    if (
-                        path is not null
-                        || item.IsFileSystem != true
-                        || item.IsFolder == true
-                        || item.IsLink != true
-                    )
-                        return null;
-                    path = item.Path as string;
-                    if (path is null)
-                        return null;
-                }
-                finally
-                {
-                    Release(entry);
-                }
+                if (++count > limit)
+                    return CatalogMatch.Rejected;
+                if (((dynamic)entry).Name is not string name || name != label)
+                    continue;
+                if (match.Found || readValue(entry) is not { } value)
+                    return CatalogMatch.Rejected;
+                match = new(true, value);
             }
-            return path is null ? null : Identify(path, scripts);
+            finally
+            {
+                Release(entry);
+            }
         }
-        finally
-        {
-            Release(items);
-            Release(scripts);
-            Release(folder);
-            Release(shell);
-        }
+        return match;
+    }
+
+    private static string? AppId(object entry) => ((dynamic)entry).Path as string;
+
+    private static string? DesktopShortcut(object entry)
+    {
+        dynamic item = entry;
+        return item.IsFileSystem == true && item.IsFolder != true && item.IsLink == true
+            ? item.Path as string
+            : null;
     }
 
     internal static StandardApp? QuickLink(string label)
     {
-        object? shell = null,
-            scripts = null;
+        string root = Path.Join(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Microsoft\Windows\WinX"
+        );
+        return QuickLink(label, root);
+    }
+
+    internal static StandardApp? QuickLink(string label, string root)
+    {
+        string[] groups = Directory.EnumerateDirectories(root, "Group*").Take(9).ToArray();
+        if (groups.Length is 0 or > 8)
+            return null;
+        string? path = ReadQuickLinkGroups(groups, label);
+        return path is null ? null : IdentifyShortcut(path, label, quickLink: true);
+    }
+
+    private static string? ReadQuickLinkGroups(string[] groups, string label)
+    {
+        object shell = Create("Shell.Application");
         try
         {
-            string root = Path.Join(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                @"Microsoft\Windows\WinX"
-            );
-            var groups = Directory.EnumerateDirectories(root, "Group*").Take(9).ToArray();
-            if (groups.Length is 0 or > 8)
-                return null;
-            shell = Create("Shell.Application");
-            scripts = Create("WScript.Shell");
-            string? match = null;
-            foreach (string group in groups)
-            {
-                object? folder = ((dynamic)shell).NameSpace(group);
-                if (folder is null)
-                    return null;
-                try
-                {
-                    string[] links = Directory.EnumerateFiles(group, "*.lnk").Take(65).ToArray();
-                    if (links.Length > 64)
-                        return null;
-                    foreach (string link in links)
-                    {
-                        if (!QuickLinkCaption(QuickLinkName(folder, link), label))
-                            continue;
-                        if (match is not null)
-                            return null;
-                        match = link;
-                    }
-                }
-                finally
-                {
-                    Release(folder);
-                }
-            }
-            if (match is null)
-                return null;
-            var result = Identify(match, scripts, quickLink: true);
-            return IsSettingsLabel(label) && result != StandardApp.Settings ? null : result;
+            return UniqueQuickLink(groups.Select(group => ReadQuickLinkGroup(shell, group, label)));
         }
         finally
         {
-            Release(scripts);
             Release(shell);
         }
     }
 
-    private static bool QuickLinkCaption(string? catalog, string label) =>
+    internal static string? UniqueQuickLink(IEnumerable<(bool Valid, string? Match)> groups)
+    {
+        string? match = null;
+        foreach (var group in groups)
+        {
+            if (!group.Valid || (match is not null && group.Match is not null))
+                return null;
+            match ??= group.Match;
+        }
+        return match;
+    }
+
+    private static (bool Valid, string? Match) ReadQuickLinkGroup(
+        object shell,
+        string group,
+        string label
+    )
+    {
+        object? folder = ((dynamic)shell).NameSpace(group);
+        if (folder is null)
+            return (false, null);
+        try
+        {
+            var paths = Directory.EnumerateFiles(group, "*.lnk").Take(65).ToArray();
+            return MatchQuickLinkGroup(
+                paths,
+                path => QuickLinkCaption(QuickLinkName(folder, path), label)
+            );
+        }
+        finally
+        {
+            Release(folder);
+        }
+    }
+
+    internal static (bool Valid, string? Match) MatchQuickLinkGroup(
+        string[] paths,
+        Func<string, bool> matchesLabel
+    )
+    {
+        if (paths.Length > 64)
+            return (false, null);
+        var matches = paths.Where(matchesLabel).Take(2).ToArray();
+        return matches.Length <= 1 ? (true, matches.FirstOrDefault()) : (false, null);
+    }
+
+    private static StandardApp? IdentifyShortcut(string path, string label, bool quickLink)
+    {
+        var scripts = Create("WScript.Shell");
+        try
+        {
+            var app = Identify(path, scripts, quickLink);
+            return quickLink && IsSettingsLabel(label) && app != StandardApp.Settings ? null : app;
+        }
+        finally
+        {
+            Release(scripts);
+        }
+    }
+
+    internal static bool QuickLinkCaption(string? catalog, string label) =>
         catalog == label
         || (IsSettingsLabel(label) && catalog is "コントロール パネル" or "Control Panel");
 
@@ -176,15 +206,16 @@ internal static partial class ShellLaunchCatalog
                 ? null
                 : ((dynamic)item).ExtendedProperty("System.ItemNameDisplayWithoutExtension")
                     as string;
-            return caption is null
-                ? null
-                : CatalogPrefix().Replace(caption, "").Replace("&", "").Trim();
+            return caption is null ? null : NormalizeCaption(caption);
         }
         finally
         {
             Release(item);
         }
     }
+
+    internal static string NormalizeCaption(string caption) =>
+        CatalogPrefix().Replace(caption, "").Replace("&", "").Trim();
 
     [GeneratedRegex(@"^\d+\s*-\s*")]
     private static partial Regex CatalogPrefix();

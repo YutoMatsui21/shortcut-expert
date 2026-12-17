@@ -46,7 +46,14 @@ static int cursor_reads;
 static InputHook mouse_hook, key_hook;
 static EventHook event_hook;
 static unsigned tick;
+static int standard_windows;
+static wchar_t windows_directory[520];
 extern char __ImageBase;
+
+EXPORT void FixtureStandardWindows(const wchar_t *directory) {
+    standard_windows = directory != NULL;
+    if (directory) wcscpy_s(windows_directory, 520, directory);
+}
 
 EXPORT void FixtureTargets(Handle front, Handle logical_hit, Handle physical_hit) {
     foreground = front;
@@ -117,7 +124,16 @@ EXPORT int SystemParametersInfoW(unsigned action, unsigned param, int *out, unsi
 }
 
 EXPORT int EnumWindows(WindowCallback callback, Handle data) {
+    if (standard_windows) {
+        for (Handle window = 710; window <= 722; window++)
+            if (!callback(window, data)) return 0;
+        return 1;
+    }
     return callback(root, data) && callback(other, data);
+}
+
+EXPORT int EnumChildWindows(Handle window, WindowCallback callback, Handle data) {
+    return window == 713 && callback(711, data);
 }
 
 EXPORT Handle SetWindowsHookExW(int kind, InputHook callback, Handle module, unsigned thread) {
@@ -159,6 +175,7 @@ EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) {
 EXPORT Handle WindowFromPoint(Point point) { return logical; }
 EXPORT Handle WindowFromPhysicalPoint(Point point) { return physical; }
 EXPORT int IsWindowVisible(Handle window) {
+    if (standard_windows && window >= 710 && window <= 722) return window != 716;
     return window == 620 ? FixtureTrayVisible() :
         (window == root && !root_destroyed && !root_hidden) || window == other;
 }
@@ -181,6 +198,10 @@ EXPORT int GetPhysicalCursorPos(Point *point) {
 }
 
 EXPORT unsigned GetWindowThreadProcessId(Handle window, unsigned *pid) {
+    if (standard_windows && (window == 2 || (window >= 710 && window <= 722))) {
+        *pid = window == 719 ? 2 : (unsigned)window;
+        return window == 717 ? 0 : 1;
+    }
     *pid = IsWindow(window) ? target_pid : 0;
     // Simulate an unusable lookup with nonzero output. Callers must check the thread ID.
     return *pid && !thread_lookup_fails ? 1 : 0;
@@ -192,8 +213,15 @@ EXPORT Handle GetWindowLongPtrW(Handle window, int index) {
 }
 
 EXPORT int GetClassNameW(Handle window, wchar_t *name, int maximum) {
-    const wchar_t value[] = L"ObserverFixture";
-    const int length = (int)(sizeof(value) / sizeof(value[0]));
+    const wchar_t *value = L"ObserverFixture";
+    if (window == 701) value = L"#32768";
+    if (standard_windows) {
+        if (window == 710 || window == 718 || window == 720) value = L"CabinetWClass";
+        if (window == 713) value = L"ApplicationFrameWindow";
+        if (window == 714 || window == 715) value = L"Windows.UI.Core.CoreWindow";
+        if (window == 719) value = L"Shell_TrayWnd";
+    }
+    const int length = 1 + (int)wcslen(value);
     if (maximum < length) return 0;
     for (int i = 0; i < length; i++) name[i] = value[i];
     return length - 1;
@@ -211,6 +239,9 @@ EXPORT int GetWindowPlacement(Handle window, Placement *placement) {
 
 EXPORT int DwmGetWindowAttribute(Handle window, unsigned attribute, void *value, unsigned size) {
     if (attribute == 14 && size == sizeof(int)) {
+        if (standard_windows && window == 722) return -1;
+        if (standard_windows && window == 718) { *(int *)value = 1; return 0; }
+        if (standard_windows && window == 720) { *(int *)value = 2; return 0; }
         *(int *)value = 0;
         return 0;
     }
@@ -218,7 +249,26 @@ EXPORT int DwmGetWindowAttribute(Handle window, unsigned attribute, void *value,
     return GetWindowRect(window, (Rect *)value) ? 0 : -1;
 }
 
-Handle FixtureOpenProcess(unsigned access, int inherit, unsigned pid) { return pid == target_pid; }
+Handle FixtureOpenProcess(unsigned access, int inherit, unsigned pid) {
+    if (standard_windows && pid >= 710 && pid <= 722) return pid == 721 ? 0 : pid;
+    return pid == target_pid;
+}
+EXPORT int QueryFullProcessImageNameW(Handle handle, unsigned flags, wchar_t *path, int *size) {
+    const wchar_t *relative;
+    switch (handle) {
+        case 710: case 718: case 720: relative = L"explorer.exe"; break;
+        case 711: relative = L"ImmersiveControlPanel\\SystemSettings.exe"; break;
+        case 712: relative = L"System32\\Taskmgr.exe"; break;
+        case 713: relative = L"System32\\ApplicationFrameHost.exe"; break;
+        case 714: relative = L"SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe"; break;
+        case 715: relative = L"SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe"; break;
+        default: return 0;
+    }
+    int length = swprintf_s(path, (size_t)*size, L"%ls\\%ls", windows_directory, relative);
+    if (length < 0) return 0;
+    *size = length;
+    return 1;
+}
 int FixtureCloseHandle(Handle handle) { return 1; }
 
 EXPORT int OpenProcessToken(Handle process_handle, unsigned access, Handle *token) {
@@ -275,4 +325,77 @@ EXPORT Handle SendMessageTimeoutW(Handle window, unsigned message, Handle wp, Ha
     if (message == hit_test) return QueryHit(window, result);
     if (message == title_info) return QueryTitle(window, (TitleInfo *)lp);
     return 0;
+}
+
+typedef struct {
+    int size;
+    Rect bounds;
+    Handle menu, window;
+    int focus;
+} StartMenuInfo;
+
+enum {
+    quick_link_popup = 701, quick_link_menu = 702,
+    menu_ok = 0, menu_no_info, menu_no_handle, menu_bad_state,
+    menu_disabled, menu_separator, menu_submenu, menu_no_bounds,
+    menu_no_caption, menu_long_caption, menu_duplicate_caption, menu_oversized,
+    menu_no_items
+};
+
+static int quick_link_menu_case;
+
+EXPORT void FixtureQuickLinkMenu(int scenario) { quick_link_menu_case = scenario; }
+
+EXPORT int GetMenuBarInfo(Handle window, int part, int item, StartMenuInfo *info) {
+    if (window != quick_link_popup || part != -4 || item != 0 ||
+        info->size != sizeof(StartMenuInfo) || quick_link_menu_case == menu_no_info) return 0;
+    info->menu = quick_link_menu_case == menu_no_handle ? 0 : quick_link_menu;
+    return 1;
+}
+
+EXPORT int MenuItemFromPoint(Handle window, Handle menu, Point location) {
+    return window == quick_link_popup && menu == quick_link_menu &&
+        location.x >= 10 && location.x < 140 && location.y >= 20 && location.y < 45 ? 0 : -1;
+}
+
+EXPORT unsigned GetMenuState(Handle menu, unsigned item, unsigned flags) {
+    if (menu != quick_link_menu || item || flags != 0x400 || quick_link_menu_case == menu_bad_state)
+        return UINT32_MAX;
+    switch (quick_link_menu_case) {
+        case menu_disabled: return 0x2;
+        case menu_separator: return 0x800;
+        case menu_submenu: return 0x10;
+        default: return 0;
+    }
+}
+
+EXPORT int GetMenuItemRect(Handle window, Handle menu, unsigned item, Rect *rect) {
+    if (window != quick_link_popup || menu != quick_link_menu || item ||
+        quick_link_menu_case == menu_no_bounds) return 0;
+    *rect = (Rect){10, 20, 140, 45};
+    return 1;
+}
+
+EXPORT int GetMenuItemCount(Handle menu) {
+    if (menu != quick_link_menu) return -1;
+    switch (quick_link_menu_case) {
+        case menu_oversized: return 65;
+        case menu_no_items: return 0;
+        default: return 2;
+    }
+}
+
+EXPORT int GetMenuStringW(Handle menu, unsigned item, wchar_t *text, int capacity, unsigned flags) {
+    if (menu != quick_link_menu || item > 1 || flags != 0x400 || capacity != 256 ||
+        quick_link_menu_case == menu_no_caption) return 0;
+    if (quick_link_menu_case == menu_long_caption) {
+        for (int i = 0; i < capacity - 1; i++) text[i] = L'x';
+        text[capacity - 1] = L'\0';
+        return capacity - 1;
+    }
+    const wchar_t *label = item == 0 || quick_link_menu_case == menu_duplicate_caption
+        ? L"  Task &Manager\tCtrl+Shift+Esc  " : L"Settings";
+    int length = (int)wcslen(label);
+    for (int i = 0; i <= length; i++) text[i] = label[i];
+    return length;
 }

@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using static NativeMethods;
 
+namespace ShortcutExpert.Detection;
+
 internal static class StandardAppWindow
 {
     private static readonly string windows = Environment.GetFolderPath(
@@ -45,8 +47,8 @@ internal static class StandardAppWindow
                 or "#32768"
         )
         {
-            GetWindowThreadProcessId(GetShellWindow(), out uint shell);
-            return shell != 0
+            return GetWindowThreadProcessId(GetShellWindow(), out uint shell) != 0
+                && shell != 0
                 && GetWindowThreadProcessId(window, out var owner) != 0
                 && owner == shell;
         }

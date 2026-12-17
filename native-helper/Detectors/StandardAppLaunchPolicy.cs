@@ -1,5 +1,7 @@
 using static NativeMethods;
 
+namespace ShortcutExpert.Detection;
+
 [Flags]
 internal enum LaunchModifiers
 {

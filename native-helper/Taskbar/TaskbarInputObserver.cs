@@ -1,8 +1,15 @@
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
+namespace ShortcutExpert.Detection;
+
 // Message-thread state only. Polling completions are consumed here, never on a hook callback.
-internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> now) : IDisposable
+internal sealed class TaskbarInputObserver(
+    TaskbarDetector detector,
+    Func<long> now,
+    Func<Task<TaskbarSnapshot>>? readSnapshot = null,
+    Func<Task<int>>? readPins = null
+) : IDisposable
 {
     private readonly System.Windows.Forms.Timer timer = new()
     {
@@ -157,7 +164,9 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
             detector.AppForeground(target, app, time, visibleOnly: kind != EVENT_SYSTEM_FOREGROUND);
     }
 
-    private void Tick(object? sender, EventArgs args)
+    private void Tick(object? sender, EventArgs args) => Poll();
+
+    internal void Poll()
     {
         if (generation == 0)
             return;
@@ -205,7 +214,7 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
         {
             nextPinQuery = at + 300;
             readingPinAt = at;
-            readingPin = Task.Run(provider.ReadLaunchPins);
+            readingPin = readPins?.Invoke() ?? Task.Run(provider.ReadLaunchPins);
         }
     }
 
@@ -225,7 +234,7 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
         {
             readingIdentity = detector.BeginQuery(at);
             nextQuery = at + 250;
-            reading = Task.Run(() => provider.Read());
+            reading = readSnapshot?.Invoke() ?? Task.Run(() => provider.Read());
         }
     }
 

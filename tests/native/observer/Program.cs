@@ -69,6 +69,7 @@ internal static partial class Program
             Console.ReadLine();
             return;
         }
+        ShellLinkFixtures.Run();
         nint library = NativeLibrary.Load(Path.GetFullPath(args.Single()));
         // All P/Invokes made by the production code linked into this test assembly
         // resolve against the fixture. There is no fallback to the desktop APIs.
@@ -85,6 +86,9 @@ internal static partial class Program
         SnapInvocationFixtures();
         SwitchProcessLookupFailure();
         TaskbarUiaFixtures();
+        StandardAppLaunchFixtures();
+        ShellLinkFixtures.RunNativeMenu();
+        ShellInspectionFixtures.Run();
         Console.WriteLine("Observer fixtures passed.");
     }
 

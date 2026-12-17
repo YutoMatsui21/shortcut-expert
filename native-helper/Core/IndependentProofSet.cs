@@ -1,3 +1,5 @@
+using ShortcutExpert.Detection;
+
 // Semantic categories supply stable ordering and conflict boundaries, never
 // product operation IDs, detector priority or an allowlist of combinations.
 internal static class IndependentProofSet

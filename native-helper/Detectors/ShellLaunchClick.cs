@@ -1,3 +1,5 @@
+namespace ShortcutExpert.Detection;
+
 internal sealed record ShellLaunchItem(
     long Root,
     uint Process,

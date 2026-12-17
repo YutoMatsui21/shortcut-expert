@@ -6,14 +6,14 @@ namespace ShortcutExpert.Detection;
 // Verify link identity and default destination inside a worker apart from the UIA query.
 internal static class PinnedTaskbarLaunch
 {
-    internal static int Verify()
+    internal static int Verify(string? pins = null)
     {
         object? shell = null,
             folder = null,
             scripts = null;
         try
         {
-            string pins = Path.Join(
+            pins ??= Path.Join(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
             );

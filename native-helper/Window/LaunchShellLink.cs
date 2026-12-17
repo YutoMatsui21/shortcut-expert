@@ -5,7 +5,7 @@ using System.Runtime.InteropServices.ComTypes;
 namespace ShortcutExpert.Detection;
 
 // No resolution or activation. All file names, arguments and parsing names stay in this worker.
-internal static class LaunchShellLink
+internal static partial class LaunchShellLink
 {
     private const string ExplorerRoot = "::{52205FD8-5DFB-447D-801A-D0B52F2E83E1}";
     internal const string SettingsId =
@@ -56,20 +56,47 @@ internal static class LaunchShellLink
 
     private static bool InternetSettings(string path)
     {
-        object? shortcut = null;
-        nint url = 0;
-        try
+        // The Windows URL shortcut reader can retain the previous URI across file rewrites.
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is 0 or > 65536)
+            return false;
+        using var reader = new StreamReader(stream);
+        return Same(ReadShortcutUrl(reader), "ms-settings:");
+    }
+
+    private static string? ReadShortcutUrl(TextReader reader)
+    {
+        bool inShortcut = false,
+            sectionSeen = false;
+        string? url = null;
+        while (reader.ReadLine() is { } line)
         {
-            shortcut = CreateClass("FBF23B40-E3F0-101B-8488-00AA003E56F8");
-            ((IPersistFile)shortcut).Load(path, 0);
-            return ((IInternetShortcut)shortcut).GetUrl(out url) == 0
-                && Same(Marshal.PtrToStringUni(url), "ms-settings:");
+            var field = line.AsSpan().Trim();
+            if (field.StartsWith("[", StringComparison.Ordinal))
+            {
+                inShortcut = field.Equals("[InternetShortcut]", StringComparison.OrdinalIgnoreCase);
+                if (inShortcut && sectionSeen)
+                    return null;
+                sectionSeen |= inShortcut;
+                continue;
+            }
+            if (!inShortcut || UrlField(field) is not { } value)
+                continue;
+            if (url is not null)
+                return null;
+            url = value;
         }
-        finally
-        {
-            Marshal.FreeCoTaskMem(url);
-            Release(shortcut);
-        }
+        return url;
+    }
+
+    private static string? UrlField(ReadOnlySpan<char> field)
+    {
+        int separator = field.IndexOf('=');
+        return
+            separator >= 0
+            && field[..separator].Trim().Equals("URL", StringComparison.OrdinalIgnoreCase)
+            ? field[(separator + 1)..].Trim().ToString()
+            : null;
     }
 
     private static string? ParsingName(string path)
@@ -125,20 +152,6 @@ internal static class LaunchShellLink
         int GetIdList(out nint item);
     }
 
-    [
-        ComImport,
-        Guid("CABB0DA0-DA57-11CF-9974-0020AFD79762"),
-        InterfaceType(ComInterfaceType.InterfaceIsIUnknown)
-    ]
-    private interface IInternetShortcut
-    {
-        [PreserveSig]
-        int SetUrl(nint url, uint flags);
-
-        [PreserveSig]
-        int GetUrl(out nint url);
-    }
-
-    [DllImport("shell32.dll")]
-    private static extern int SHGetNameFromIDList(nint item, uint format, out nint name);
+    [LibraryImport("shell32.dll")]
+    private static partial int SHGetNameFromIDList(nint item, uint format, out nint name);
 }

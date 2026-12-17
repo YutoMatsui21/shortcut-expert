@@ -1,3 +1,5 @@
+using ShortcutExpert.Detection;
+
 // Preserve W12 -> W01 input ordering. Each OS adapter keeps its own target reads,
 // timers and UIA worker; independent detectors own admission and source exclusion. No arbitration lives in the router.
 internal sealed class DedicatedInputAdapter(

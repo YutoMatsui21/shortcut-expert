@@ -1,5 +1,7 @@
 using static NativeMethods;
 
+namespace ShortcutExpert.Detection;
+
 internal sealed class StandardAppLaunchObserver(
     DetectionSession session,
     CandidateSink sink,

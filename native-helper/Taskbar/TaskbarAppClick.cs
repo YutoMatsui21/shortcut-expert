@@ -1,3 +1,5 @@
+namespace ShortcutExpert.Detection;
+
 internal readonly record struct TaskbarWindow(nint Handle, uint Process, uint Thread);
 
 internal sealed record TaskbarWindowBaseline(nint Foreground, HashSet<TaskbarWindow> Windows)
