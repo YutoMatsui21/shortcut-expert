@@ -6,8 +6,17 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
+    <DefineConstants Condition="'$(WindowsE2E)' == 'true'"
+      >$(DefineConstants);WINDOWS_E2E</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(WindowsE2E)' == 'true'">
+    <Compile
+      Include="../validation/windows-e2e/OverlayPermit.cs"
+      Link="Platform/OverlayPermit.cs"
+    />
+  </ItemGroup>
 </Project>

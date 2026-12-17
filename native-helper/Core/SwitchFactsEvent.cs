@@ -11,7 +11,10 @@ internal sealed record SwitchKeyEvent(
     bool Down,
     bool Injected,
     SwitchWindow? Foreground
-) : SwitchFactsEvent(Generation, Foreground?.Handle ?? 0, At);
+) : SwitchFactsEvent(Generation, Foreground?.Handle ?? 0, At)
+{
+    internal bool AltContext { get; init; }
+}
 
 internal sealed record SwitchMouseEvent(
     int Generation,
@@ -49,5 +52,18 @@ internal sealed record SwitchPollEvent(
     int Generation,
     long At,
     SwitchWindow? Current,
-    MonitorBounds? Monitor
-) : SwitchFactsEvent(Generation, Current?.Handle ?? 0, At);
+    MonitorBounds? Monitor,
+    SwitchWindow? LostSource = null,
+    uint GapTick = 0
+) : SwitchFactsEvent(Generation, Current?.Handle ?? 0, At)
+{
+    internal bool PromptlyFollowedBy(SwitchFactsEvent next)
+    {
+        if (next.At - At is < 0 or > 50)
+            return false;
+        // The callback clock includes queueing. Compare DWORD event and
+        // observation stamps too, allowing the native clock to wrap.
+        return next is not SwitchForegroundEvent foreground
+            || unchecked((int)(foreground.EventTick - GapTick)) >= 0;
+    }
+}

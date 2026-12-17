@@ -195,6 +195,9 @@ internal sealed class WindowSwitchObserver(
                 (input.Flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0,
                 input.Key is 0x12 or 0xa4 or 0xa5 ? Read(GetForegroundWindow(), diagnostic) : null
             )
+            {
+                AltContext = (input.Flags & LLKHF_ALTDOWN) != 0,
+            }
         );
         Capture(stamp);
     }
@@ -328,11 +331,8 @@ internal sealed class WindowSwitchObserver(
     private void PollForeground()
     {
         var current = policy.Pending ? Read(GetForegroundWindow()) : null;
-        if (current is not null && Read(GetForegroundWindow()) != current)
-        {
-            detector.Cancel();
+        if (current is not null && !VerifyPoll(current))
             return;
-        }
         detector.Dispatch(
             new SwitchPollEvent(
                 generation,
@@ -341,6 +341,35 @@ internal sealed class WindowSwitchObserver(
                 current is null ? null : DisplayContext.Monitor(current.Handle)
             )
         );
+    }
+
+    private bool VerifyPoll(SwitchWindow source)
+    {
+        nint window = GetForegroundWindow();
+        // GetForegroundWindow can be null during deactivation. Unlike an
+        // unknown HWND, this requires a subsequent same-Shell transition.
+        if (window == 0)
+        {
+            uint tick = unchecked((uint)Environment.TickCount);
+            detector.Dispatch(new SwitchPollEvent(generation, now(), null, null, source, tick));
+            return false;
+        }
+        var next = Read(window);
+        if (next == source)
+            return true;
+        // A timer sample can straddle the source -> Shell transition. Treat
+        // that sample as inconclusive, never as evidence of the destination.
+        bool handoff =
+            next is null
+            && window != source.Handle
+            && policy.AllowsHandoff(
+                source,
+                KnownSwitcher(window, staging: true) || KnownSwitcher(window)
+            )
+            && GetForegroundWindow() == window;
+        if (!handoff)
+            detector.Cancel();
+        return false;
     }
 
     public void Dispose()

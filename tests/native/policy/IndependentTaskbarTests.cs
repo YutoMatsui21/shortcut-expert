@@ -60,6 +60,153 @@ internal static partial class Program
             () => TaskbarConcurrentInputs(false)
         );
         TaskbarDisplayTests();
+        TaskbarDiagnosticTests();
+    }
+
+    private static void TaskbarDiagnosticTests()
+    {
+        Check(
+            "taskbar key chord survives neutral polling during low-level delivery",
+            () => TaskbarNeutralDuringChord(true)
+        );
+        Check(
+            "taskbar does not use a stale held Win key during the neutral delay",
+            () => TaskbarNeutralDuringChord(false)
+        );
+        Check(
+            "taskbar can rearm immediately after injected input is released",
+            () => TaskbarNeutralAfterRelease(injectedPress: true)
+        );
+        Check(
+            "taskbar rearms after an injected release of a physical Win press",
+            () => TaskbarNeutralAfterRelease(injectedPress: false)
+        );
+        Check(
+            "taskbar diagnostics identify key, layout, and confirmation boundaries",
+            TaskbarDiagnostics
+        );
+        Check("taskbar exclusion reasons require direct evidence", TaskbarExclusions);
+        Check(
+            "taskbar diagnostics reject expiry during confirmation",
+            () => TaskbarDiagnosticExpiry(TaskbarExpiryStage.Confirmation)
+        );
+        Check(
+            "taskbar diagnostics reject expiry during publication",
+            () => TaskbarDiagnosticExpiry(TaskbarExpiryStage.Publication)
+        );
+    }
+
+    private static void TaskbarNeutralAfterRelease(bool injectedPress)
+    {
+        var replay = new TaskbarReplay("key", "valid");
+        var detector = replay.Detector;
+        detector.Complete(detector.BeginQuery(50), replay.Layout, 7, null);
+        detector.Key(new(VK_RWIN, true, injectedPress, false));
+        detector.Key(new(VK_RWIN, false, true, false));
+        replay.At = 105;
+        detector.Neutral(true);
+        detector.Key(new(VK_LWIN, true, false, false));
+        detector.Key(new(0x31, true, false, false) { WinDown = true });
+        replay.At = 125;
+        detector.Complete(detector.BeginQuery(106), replay.Layout, 7, null);
+        Equal(1, replay.Output.Count);
+    }
+
+    private static void TaskbarNeutralDuringChord(bool winStillDown)
+    {
+        var replay = new TaskbarReplay("key", "valid");
+        var detector = replay.Detector;
+        detector.Complete(detector.BeginQuery(50), replay.Layout, 7, null);
+        detector.Key(new(0x5b, true, false, false));
+        detector.Neutral(true);
+        replay.At = 102;
+        detector.Key(new(0x31, true, false, false) { WinDown = winStillDown });
+        replay.At = 125;
+        detector.Complete(detector.BeginQuery(103), replay.Layout, 7, null);
+        Equal(winStillDown ? 1 : 0, replay.Output.Count);
+    }
+
+    private static void TaskbarExclusions()
+    {
+        foreach (string mode in new[] { "empty", "stale", "unknown", "modifier", "no-win" })
+        {
+            var replay = new TaskbarReplay("key", "valid");
+            var detector = replay.Detector;
+            var reasons = new List<WindowDiagnosticReason>();
+            detector.Diagnostic = reasons.Add;
+            detector.Complete(
+                detector.BeginQuery(50),
+                mode == "unknown" ? TaskbarSnapshot.Unknown : replay.Layout,
+                7,
+                null
+            );
+            replay.At = mode == "stale" ? 801 : 100;
+            if (mode != "no-win")
+                detector.Key(new(VK_LWIN, true, false, false));
+            detector.Key(new(0x30, true, false, mode is "modifier" or "no-win") { WinDown = true });
+            Equal(mode == "empty", reasons.Contains(WindowDiagnosticReason.W12EmptySlotRejected));
+            Equal(mode == "modifier", reasons.Contains(WindowDiagnosticReason.W12ModifierRejected));
+            Equal(0, replay.Output.Count);
+        }
+    }
+
+    private static void TaskbarDiagnostics()
+    {
+        var replay = new TaskbarReplay("key", "valid");
+        var reasons = new List<WindowDiagnosticReason>();
+        var detector = replay.Detector;
+        detector.Diagnostic = reasons.Add;
+        detector.Key(new(0x31, true, false, false));
+        detector.Key(new(0x31, false, false, false));
+        detector.Key(new(0x5b, true, false, false));
+        replay.At += TaskbarDetector.NeutralPollMilliseconds;
+        detector.Neutral(true);
+        detector.Key(new(0x5b, true, false, false));
+        detector.Key(new(0x31, true, false, false) { WinDown = true });
+        Equal(0, replay.Output.Count);
+        Equal(
+            true,
+            reasons.SequenceEqual([
+                WindowDiagnosticReason.W12KeyChordRejected,
+                WindowDiagnosticReason.W12NeutralClearedHeldKeys,
+                WindowDiagnosticReason.W12KeyChordAccepted,
+                WindowDiagnosticReason.W12SnapshotRejected,
+            ])
+        );
+        reasons.Clear();
+        replay.Add();
+        detector.Complete(detector.BeginQuery(151), TaskbarSnapshot.Unknown, 0, null);
+        replay.Add();
+        replay.At = 180;
+        detector.Complete(detector.BeginQuery(160), replay.Layout, 7, null);
+        Equal(1, replay.Output.Count);
+        Equal(
+            true,
+            reasons.SequenceEqual([
+                WindowDiagnosticReason.W12ResultRejected,
+                WindowDiagnosticReason.W12ResultConfirmed,
+            ])
+        );
+    }
+
+    private enum TaskbarExpiryStage
+    {
+        Confirmation,
+        Publication,
+    }
+
+    private static void TaskbarDiagnosticExpiry(TaskbarExpiryStage stage)
+    {
+        var replay = new TaskbarReplay("key", "valid");
+        var reasons = new List<WindowDiagnosticReason>();
+        replay.Detector.Diagnostic = reasons.Add;
+        replay.Add();
+        int reads = 0;
+        int validReads = stage == TaskbarExpiryStage.Confirmation ? 2 : 6;
+        replay.ReadClock = () => ++reads <= validReads ? 2600 : 2601;
+        replay.Detector.Complete(replay.Detector.BeginQuery(101), replay.Layout, 7, null);
+        Equal(0, replay.Output.Count);
+        Equal(true, reasons.SequenceEqual([WindowDiagnosticReason.W12ResultRejected]));
     }
 
     private static void TaskbarDisplayTests()
@@ -271,6 +418,7 @@ internal static partial class Program
         internal readonly TaskbarDetector Detector;
         internal readonly DisplayTopology Topology;
         internal long At = 100;
+        internal Func<long>? ReadClock;
         internal string? DisplayTopology = "initial";
         internal Action? AfterOutput;
         internal readonly TaskbarSnapshot Layout = new(
@@ -297,14 +445,13 @@ internal static partial class Program
             sink.Start(1, 2);
             Router.Reset(1);
             Topology = new(() => DisplayTopology);
-            Detector = TaskbarDetector.Register(
-                Router,
+            Detector = new TaskbarDetector(
                 session,
                 sink,
-                () => At,
+                () => ReadClock?.Invoke() ?? At,
                 Topology.Capture,
                 () => "2026-11-15"
-            );
+            ).Register(Router);
             Detector.Start(1);
             Detector.Neutral(true);
             switching = new(session, sink, new DetectionRouter(), session.Allocator(1), new());
@@ -403,9 +550,11 @@ internal static partial class Program
         private void PressKeys()
         {
             Detector.Key(new(VK_LWIN, true, false, false));
-            Detector.Key(new(0x31, true, mode == "injected", mode == "modifier"));
+            Detector.Key(
+                new(0x31, true, mode == "injected", mode == "modifier") { WinDown = true }
+            );
             if (mode == "repeat")
-                Detector.Key(new(0x31, true, false, false));
+                Detector.Key(new(0x31, true, false, false) { WinDown = true });
             switching.Dispatch(new SwitchKeyEvent(1, 100, VK_LWIN, true, false, new(12, 8)));
             switching.Dispatch(new SwitchKeyEvent(1, 100, 0x31, true, false, null));
         }

@@ -242,6 +242,9 @@ internal sealed class IndependentOperationAdapter
             reductionFacts,
             tracker.MinimizeInputEpoch(input.Gesture, o.Foreground)
         );
+        // A single emitted result alone cannot distinguish a joined re-press from a miss.
+        if (reductionFacts is not null && reduced is null)
+            tracker.Diagnostic?.Invoke(WindowDiagnosticReason.W04RepeatJoined);
         bool accepted = results.Finish(o.After!, o.At, null, maximize, null, reduced);
         reduction.Completed(facts, reductionFacts, tracker.InputEpoch, accepted);
         gestures.Pending = null;

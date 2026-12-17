@@ -50,15 +50,18 @@ internal sealed class TaskbarKeys
     private readonly HashSet<uint> held = new(),
         synthetic = new();
     private bool tainted = true;
+    private bool HasHeldWin => held.Contains(0x5b) || held.Contains(0x5c);
+    internal bool ProtectsWinPress => !tainted && HasHeldWin;
 
-    internal void Neutral(bool released)
+    internal bool Neutral(bool released)
     {
-        if (released)
-        {
-            held.Clear();
-            synthetic.Clear();
-            tainted = false;
-        }
+        if (!released)
+            return false;
+        bool clearedHeld = held.Count != 0;
+        held.Clear();
+        synthetic.Clear();
+        tainted = false;
+        return clearedHeld;
     }
 
     internal static bool Relevant(uint key) =>
@@ -93,7 +96,7 @@ internal sealed class TaskbarKeys
     private bool CanActivateSlot()
     {
         bool modifiers = held.Any(k => k is 0x10 or 0x11 or 0x12 || k is >= 0xa0 and <= 0xa5);
-        return !tainted && !modifiers && (held.Contains(0x5b) || held.Contains(0x5c));
+        return !tainted && !modifiers && HasHeldWin;
     }
 
     private static int Slot(uint key) =>
@@ -121,10 +124,16 @@ internal sealed class TaskbarConfirmation
 
     internal void Clear() => pending.Clear();
 
-    internal static bool Valid(TaskbarPending value) =>
-        KnownSnapshot(value.Snapshot)
-        && ValidSlot(value)
-        && value.At - value.SnapshotAt is >= 0 and <= 750;
+    internal static bool Valid(TaskbarPending value) => Fresh(value) && ValidSlot(value);
+
+    internal static bool EmptyNumber(TaskbarPending value) =>
+        value.Origin == "key" && value.Slot is >= 1 and <= 10 && BeyondEnd(value);
+
+    private static bool BeyondEnd(TaskbarPending value) =>
+        Fresh(value) && value.Snapshot.Items.Length > 0 && value.Slot > value.Snapshot.Items.Length;
+
+    private static bool Fresh(TaskbarPending value) =>
+        KnownSnapshot(value.Snapshot) && value.At - value.SnapshotAt is >= 0 and <= 750;
 
     private static bool KnownSnapshot(TaskbarSnapshot snapshot) =>
         snapshot.Error is null && snapshot.Root != 0;

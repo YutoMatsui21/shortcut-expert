@@ -76,6 +76,7 @@ internal static partial class Program
         CaptionHitResolution();
         MouseEvents();
         KeyAndWindowEvents();
+        InjectedInputCounters();
         CloseWindowEvents();
         AccessibleCloseWindowEvents();
         AccessibleCloseEvidence();
@@ -83,6 +84,7 @@ internal static partial class Program
         InactiveCaptionCancellation();
         SnapInvocationFixtures();
         SwitchProcessLookupFailure();
+        TaskbarUiaFixtures();
         Console.WriteLine("Observer fixtures passed.");
     }
 
@@ -375,6 +377,32 @@ internal static partial class Program
         Noted(reasons, WindowDiagnosticReason.TargetMissing);
         Equal(Forwarded, FixtureKey(0, KeyUp, VK_UP, LLKHF_INJECTED));
         Equal(1, candidates.Count);
+    }
+
+    private static void InjectedInputCounters()
+    {
+        var reasons = new List<WindowDiagnosticReason>();
+        var candidates = new List<object>();
+        using var observer = new Observer(candidates.Add, windowDiagnostic: reasons.Add);
+        FixtureTargets(Root, Root, Root);
+        FixtureState(SW_SHOWNORMAL, 0);
+        observer.Start(1);
+        Equal(Forwarded, FixtureMouse(0, MouseMove, LLMHF_INJECTED));
+        Equal(Forwarded, FixtureMouse(0, WM_LBUTTONDOWN, LLMHF_INJECTED));
+        Equal(Forwarded, FixtureMouse(0, WM_LBUTTONUP, LLMHF_INJECTED));
+        Equal(Forwarded, FixtureKey(0, WM_KEYDOWN, VK_LWIN, LLKHF_INJECTED));
+        FixtureState(SW_SHOWNORMAL, 1);
+        Equal(Forwarded, FixtureKey(0, WM_KEYDOWN, VK_UP, LLKHF_INJECTED));
+        FixtureState(SW_SHOWMAXIMIZED, 1);
+        PollResults(observer);
+        FixtureState(SW_SHOWMAXIMIZED, 0);
+        Equal(Forwarded, FixtureKey(0, KeyUp, VK_UP, LLKHF_INJECTED));
+        Equal(Forwarded, FixtureKey(0, KeyUp, VK_LWIN, LLKHF_INJECTED));
+        Equal(2, reasons.Count(x => x == WindowDiagnosticReason.InjectedButtonObserved));
+        Equal(4, reasons.Count(x => x == WindowDiagnosticReason.InjectedKeyObserved));
+        Equal(false, reasons.Contains(WindowDiagnosticReason.E2EKeyProcessed));
+        Equal(false, reasons.Contains(WindowDiagnosticReason.E2EMouseProcessed));
+        Equal(0, candidates.Count);
     }
 
     private static void InactiveCaptionCancellation()

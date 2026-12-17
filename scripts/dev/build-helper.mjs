@@ -19,6 +19,7 @@ const result = spawnSync(
     "native-helper/WindowObserver.csproj",
     "-c",
     "Release",
+    "-p:WindowsE2E=false",
     "-r",
     "win-x64",
     "--self-contained",

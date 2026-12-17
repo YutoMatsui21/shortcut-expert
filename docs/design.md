@@ -63,13 +63,14 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 
 **目的は誤記録・誤通知・データ喪失・入力妨害の検出。** テスト件数やcoverageだけで実機受入を代用しない。
 
-| 層                                                   | 確認するもの                                            | 証明しないもの               |
-| ---------------------------------------------------- | ------------------------------------------------------- | ---------------------------- |
-| Node unit（`tests/**/*.test.ts`のうち`native/`以外） | Coreの判定・集計、Main境界の契約・故障対応              | 実際のWindows入力            |
-| C# policy／native                                    | 本番C#の判定、JSON→Main→Coreの契約、helper起動停止      | 実OSイベントの到着精度       |
-| Electron smoke                                       | 実Main・Preload・React・SQLiteの接続を隔離fixtureで確認 | 通常利用環境の動作・通知表示 |
-| 同梱版smoke                                          | 配布用exeとhelperの同梱・起動経路                       | NSIS導入、自然入力の認識精度 |
-| 自然入力・配布受入                                   | 対象Windows 11環境の実操作・通知・導入・終了            | 未試行の環境や全アプリの保証 |
+| 層                                                   | 確認するもの                                              | 証明しないもの                   |
+| ---------------------------------------------------- | --------------------------------------------------------- | -------------------------------- |
+| Node unit（`tests/**/*.test.ts`のうち`native/`以外） | Coreの判定・集計、Main境界の契約・故障対応                | 実際のWindows入力                |
+| C# policy／native                                    | 本番C#の判定、JSON→Main→Coreの契約、helper起動停止        | 実OSイベントの到着精度           |
+| Electron smoke                                       | 実Main・Preload・React・SQLiteの接続を隔離fixtureで確認   | 通常利用環境の動作・通知表示     |
+| 同梱版smoke                                          | 配布用exeとhelperの同梱・起動経路                         | NSIS導入、自然入力の認識精度     |
+| [Windows自動操作E2E](windows-e2e.md)                 | 隔離fixtureへの疑似入力、OSの結果、検出・記録・通知の照合 | 物理入力の認識精度、未試行の環境 |
+| 自然入力・配布受入                                   | 対象Windows 11環境の実操作・通知・導入・終了              | 未試行の環境や全アプリの保証     |
 
 `tests/`は自動回帰、`validation/probes/`は技術成立性の調査、`validation/evidence/`は実測原本。人工入力は通常の利用記録へ混ぜない。操作・リスクに応じたテスト選択は[テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)、実行方法は[開発ガイド](development.md)を参照。
 

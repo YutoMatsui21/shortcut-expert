@@ -8,7 +8,7 @@ import type { ObserverClient } from "./observer";
 export async function runNotificationAcceptance(
   coach: DurableCoach,
   observer: Pick<ObserverClient, "stop" | "start" | "inject">,
-  wait: () => Promise<void> = () =>
+  wait: (sequence: number) => Promise<void> = () =>
     new Promise((resolve) => setTimeout(resolve, 3000)),
 ): Promise<void> {
   coach.stop();
@@ -21,7 +21,7 @@ export async function runNotificationAcceptance(
   const today = localDate();
   const before = coach.snapshot().counts[today];
   for (let sequence = 1; sequence <= 3; sequence++) {
-    await wait();
+    await wait(sequence);
     const sample: CandidateV2 = {
       type: "candidate",
       protocolVersion: 2,

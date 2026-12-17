@@ -10,3 +10,5 @@ tests/native/policy/bin/
 tests/native/policy/obj/
 tests/native/observer/bin/
 tests/native/observer/obj/
+validation/windows-e2e/bin/
+validation/windows-e2e/obj/

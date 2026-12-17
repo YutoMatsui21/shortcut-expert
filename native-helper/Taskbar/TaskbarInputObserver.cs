@@ -4,7 +4,10 @@ using Point = NativeMethods.Point;
 // Message-thread state only. Polling completions are consumed here, never on a hook callback.
 internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> now) : IDisposable
 {
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
+    private readonly System.Windows.Forms.Timer timer = new()
+    {
+        Interval = TaskbarDetector.NeutralPollMilliseconds,
+    };
     private TaskbarDetector.Query? readingIdentity;
     private TaskbarQuery? query;
     private Task<TaskbarSnapshot>? reading;
@@ -64,13 +67,20 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
         if (generation == 0)
             return;
         bool injected = (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
-        detector.Key(new(key, down, injected, Modifiers()));
+        detector.Key(
+            new(key, down, injected, Modifiers())
+            {
+                WinDown = key is >= 0x30 and <= 0x39 && WinDown(),
+            }
+        );
         if (down)
             nextQuery = now();
     }
 
     private static bool Modifiers() =>
         new[] { VK_SHIFT, VK_CONTROL, VK_MENU }.Any(k => GetAsyncKeyState(k) < 0);
+
+    private static bool WinDown() => GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0;
 
     internal void Mouse(nint message, Point point, uint flags)
     {
@@ -85,7 +95,7 @@ internal sealed class TaskbarInputObserver(TaskbarDetector detector, Func<long> 
                     ? GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT)
                     : 0,
                 injected,
-                Modifiers() || GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0
+                Modifiers() || WinDown()
             )
         );
         if (message == WM_LBUTTONUP)

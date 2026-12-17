@@ -75,16 +75,16 @@ internal sealed class Observer : IDisposable
         captionHit = new(windowDiagnostic);
         tracker.Diagnostic = windowDiagnostic;
         captionClick.Diagnostic = windowDiagnostic;
-        taskbar = new(
-            TaskbarDetector.Register(
-                router,
-                session,
-                protocol,
-                () => clock.ElapsedMilliseconds,
-                displayTopology.Capture
-            ),
-            () => clock.ElapsedMilliseconds
-        );
+        var taskbarDetector = new TaskbarDetector(
+            session,
+            protocol,
+            () => clock.ElapsedMilliseconds,
+            displayTopology.Capture
+        )
+        {
+            Diagnostic = windowDiagnostic,
+        };
+        taskbar = new(taskbarDetector.Register(router), () => clock.ElapsedMilliseconds);
         closing = new(
             new WindowCloseDetector(
                 session,
@@ -444,10 +444,10 @@ internal sealed class Observer : IDisposable
 
     private bool AcceptsInputHook(int code) => code >= 0 && ObservingLiveWindows;
 
-    private void CancelInput()
+    private void CancelInput(WindowDiagnosticReason dragReason)
     {
         CancelCaption();
-        tracker.ClearInput();
+        tracker.ClearInput(dragReason);
         switching.Cancel();
         closing.Cancel();
     }
@@ -461,7 +461,7 @@ internal sealed class Observer : IDisposable
         }
         catch
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByMouseHookError);
         }
         return CallNextHookEx(0, code, message, data);
     }
@@ -469,6 +469,28 @@ internal sealed class Observer : IDisposable
     private bool ObserveMouse(nint message, nint data)
     {
         var mouse = Marshal.PtrToStructure<MouseData>(data);
+        if (IsButton(message) && (mouse.Flags & LLMHF_INJECTED) != 0)
+            windowDiagnostic?.Invoke(WindowDiagnosticReason.InjectedButtonObserved);
+#if WINDOWS_E2E
+        if (!E2EInput.TryAdmit(ref mouse, message))
+        {
+            if (message != 0x200)
+                CancelInput(WindowDiagnosticReason.DragCancelledByMouseAdmission);
+            return false;
+        }
+#endif
+        bool result = ProcessMouse(message, mouse);
+#if WINDOWS_E2E
+        if (IsButton(message))
+            windowDiagnostic?.Invoke(WindowDiagnosticReason.E2EMouseProcessed);
+#endif
+        return result;
+    }
+
+    private static bool IsButton(nint message) => message is 0x201 or 0x202 or 0x204 or 0x205;
+
+    private bool ProcessMouse(nint message, MouseData mouse)
+    {
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
         {
@@ -481,7 +503,7 @@ internal sealed class Observer : IDisposable
             probeRelease && GetPhysicalCursorPos(out Point entry) ? entry : null;
         DispatchRawMouse(message, mouse);
         if (message == WM_LBUTTONDOWN)
-            return ObserveMousePress(Marshal.PtrToStructure<MouseData>(data), pressForeground);
+            return ObserveMousePress(mouse, pressForeground);
         CompleteMouseMessage(message, mouse, probeRelease, physicalBefore);
         return false;
     }
@@ -685,7 +707,7 @@ internal sealed class Observer : IDisposable
         }
         catch
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByKeyHookError);
         }
         finally
         {
@@ -697,6 +719,24 @@ internal sealed class Observer : IDisposable
     private bool ObserveKey(nint message, nint data)
     {
         var key = Marshal.PtrToStructure<KeyData>(data);
+        if ((key.Flags & LLKHF_INJECTED) != 0)
+            windowDiagnostic?.Invoke(WindowDiagnosticReason.InjectedKeyObserved);
+#if WINDOWS_E2E
+        if (!E2EInput.TryAdmit(ref key))
+        {
+            CancelInput(WindowDiagnosticReason.DragCancelledByKeyAdmission);
+            return false;
+        }
+#endif
+        bool result = ProcessKey(message, key);
+#if WINDOWS_E2E
+        windowDiagnostic?.Invoke(WindowDiagnosticReason.E2EKeyProcessed);
+#endif
+        return result;
+    }
+
+    private bool ProcessKey(nint message, KeyData key)
+    {
         CancelCaption();
         tracker.CancelMouseState();
         bool down = message is WM_KEYDOWN or WM_SYSKEYDOWN;
@@ -724,7 +764,7 @@ internal sealed class Observer : IDisposable
     {
         bool injected = (key.Flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
         if (injected)
-            tracker.ClearInput();
+            tracker.ClearInput(WindowDiagnosticReason.DragCancelledByInjectedKeyRelease);
         router.Dispatch(new KeyReleaseEvent(epoch, clock.ElapsedMilliseconds, key.Key));
         if (!ReadsKeyResult(key.Key))
             return;
@@ -891,7 +931,7 @@ internal sealed class Observer : IDisposable
         }
         catch
         {
-            CancelInput();
+            CancelInput(WindowDiagnosticReason.DragCancelledByWindowEventError);
         }
     }
 

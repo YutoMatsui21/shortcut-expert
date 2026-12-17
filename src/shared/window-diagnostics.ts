@@ -43,6 +43,12 @@ export const windowDiagnosticKeys = [
   "W01ReadFailed",
   "W01ShellHostChanged",
   "W01SwitcherUnknownType",
+  "W12KeyChordAccepted",
+  "W12KeyChordRejected",
+  "W12NeutralClearedHeldKeys",
+  "W12SnapshotRejected",
+  "W12ResultRejected",
+  "W12ResultConfirmed",
   "MaxDockThresholdChanged",
   "MouseDown",
   "CaptionInactivePress",
@@ -91,6 +97,14 @@ export const windowDiagnosticKeys = [
   "DragArrangedResult",
   "DragForegroundCancelled",
   "DragInputCancelled",
+  "DragCancelledByInjectedMove",
+  "DragCancelledByInjectedRelease",
+  "DragCancelledByMouseHookError",
+  "DragCancelledByMouseAdmission",
+  "DragCancelledByKeyHookError",
+  "DragCancelledByKeyAdmission",
+  "DragCancelledByInjectedKeyRelease",
+  "DragCancelledByWindowEventError",
   "PlacementInputUnmatched",
   "PlacementIncompatible",
   "PlacementStartInvalid",
@@ -201,11 +215,30 @@ export const windowDiagnosticKeys = [
   "ReleaseAfterWithin32",
   "ReleaseAfterFar",
   "ReleaseAfterUnavailable",
+  "E2EKeyProcessed",
+  "E2EMouseProcessed",
+  "W01EscapeCancelled",
+  "W12ModifierRejected",
+  "W12EmptySlotRejected",
+  "InjectedKeyObserved",
+  "InjectedButtonObserved",
+  "W04RepeatJoined",
+  "W04StartTiedToPress",
+  "W04DepartureTickMismatch",
 ] as const;
 export type WindowDiagnosticCounts = Record<
   (typeof windowDiagnosticKeys)[number],
   number
 >;
+
+export function matchesWindowDiagnosticKeys(keys: unknown): boolean {
+  return (
+    Array.isArray(keys) &&
+    keys.length === windowDiagnosticKeys.length &&
+    windowDiagnosticKeys.every((key) => keys.includes(key))
+  );
+}
+
 function isDiagnosticObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }

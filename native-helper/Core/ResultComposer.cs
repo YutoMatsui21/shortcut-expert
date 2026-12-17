@@ -48,6 +48,7 @@ internal sealed class ResultComposer(
         private readonly DetectorResults results;
         private bool closed,
             sealedInput;
+        internal bool Published { get; private set; }
 
         internal Pending(ResultComposer composer, ComposerGesture gesture, DetectorResults results)
         {
@@ -132,7 +133,7 @@ internal sealed class ResultComposer(
             // Close before crossing the sink boundary, even for an empty result.
             Cancel();
             if (accepted.Length > 0)
-                composer.output.Submit(gesture.Draft(accepted));
+                Published = composer.output.Submit(gesture.Draft(accepted));
         }
     }
 }

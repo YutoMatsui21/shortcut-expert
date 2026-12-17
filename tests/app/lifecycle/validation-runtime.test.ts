@@ -117,6 +117,7 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
       BrowserWindow: class {},
       screen: {},
       powerMonitor: {},
+      Notification: class {},
     },
   });
   t.mock.module("../../../src/main/storage-smoke.ts", {
@@ -212,7 +213,7 @@ async function assertShutdownBeforeReport(
   }
 }
 
-test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
+void test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 30, 12) });
   const exits: number[] = [];
   const activation = mockSmokeRunners(t, exits);
@@ -249,4 +250,17 @@ test("fixture startup runs the selected validation and reports its result after 
     /standard-notification-fixture/,
   );
   assert.equal(errorLog.mock.calls.at(-1)?.arguments[0], "COACH_SMOKE_FAILED");
+
+  const acceptance = "--os-notification-acceptance";
+  assert.equal(
+    new ValidationRuntime(startupMode([acceptance])).createNotification,
+    undefined,
+  );
+  assert.equal(
+    new ValidationRuntime(
+      startupMode([acceptance, "--isolated-notification-probe"]),
+    ).createNotification,
+    undefined,
+    "sender isolation must preserve the product's title and body",
+  );
 });

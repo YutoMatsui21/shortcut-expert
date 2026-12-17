@@ -11,6 +11,10 @@ internal static class Program
             return RunWorker(args[0], args[1]);
         if (args.Length != 1)
             return 2;
+#if WINDOWS_E2E
+        if (E2EInput.ValidateMode(args[0]) is int exit)
+            return exit;
+#endif
         return RunObserver(args[0]);
     }
 

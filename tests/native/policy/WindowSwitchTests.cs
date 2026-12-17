@@ -24,6 +24,13 @@ internal static class WindowSwitchTests
             CheckLateAndUnknownForeground();
             CheckSwitcherContinuity();
             CheckStagingContinuity();
+            CheckPollHandoff();
+            CheckAsyncNeutral();
+            CheckTabWithoutAlt();
+            CheckMissingForeground();
+            CheckGapRelease();
+            CheckGapClock();
+            CheckEscapeReason();
             CheckShellIdentities();
             CheckTransientRelease();
             CheckUnrelatedInputs();
@@ -50,7 +57,7 @@ internal static class WindowSwitchTests
             var p = new WindowSwitchPolicy();
             p.Neutral(new(0, 0, true));
             p.Key(new(0, 0, 0xa4, true, false, a));
-            p.Key(new(0, 10, 9, true, false, null));
+            p.Key(new(0, 10, 9, true, false, null) { AltContext = true });
             p.Key(new(0, 20, 9, false, false, null));
             return p;
         }
@@ -80,9 +87,9 @@ internal static class WindowSwitchTests
                         p.Diagnostic = reasons.Add;
                     p.Neutral(new(0, 0, mode != "no-neutral"));
                     p.Key(new(0, 0, 0xa4, true, false, a));
-                    p.Key(new(0, 10, 9, true, false, null));
+                    p.Key(new(0, 10, 9, true, false, null) { AltContext = true });
                     p.Key(new(0, 20, 9, false, false, null));
-                    p.Key(new(0, 25, 9, true, false, null));
+                    p.Key(new(0, 25, 9, true, false, null) { AltContext = true });
                     p.Key(new(0, 26, 9, false, false, null));
                     if (mode == "extra-key")
                         p.Key(new(0, 27, 0x41, true, false, null));
@@ -360,8 +367,8 @@ internal static class WindowSwitchTests
         private SwitchCompletion CompleteKeyboardSwitch()
         {
             var multi = Key();
-            multi.Key(new(0, 25, 9, true, false, null));
-            multi.Key(new(0, 26, 9, true, false, null));
+            multi.Key(new(0, 25, 9, true, false, null) { AltContext = true });
+            multi.Key(new(0, 26, 9, true, false, null) { AltContext = true });
             multi.Key(new(0, 27, 9, false, false, null));
             Foreground(multi, c);
             multi.Key(new(0, 40, 0xa4, false, false, c));
@@ -680,6 +687,174 @@ internal static class WindowSwitchTests
                     && !WindowSwitchPolicy.ShellHostUnchanged(7, 8)
                     && !WindowSwitchPolicy.ShellHostUnchanged(0, 0)
             );
+        }
+
+        private void CheckPollHandoff()
+        {
+            var p = Key();
+            Check("a poll can straddle the start of a Shell handoff", p.AllowsHandoff(a, true));
+            Check("an unknown window is not a handoff", !p.AllowsHandoff(a, false));
+            Check("another ordinary window is not the source", !p.AllowsHandoff(b, true));
+            Check("mouse cannot skip a conflicting poll", !Mouse().AllowsHandoff(a, true));
+            p.Key(new(0, 35, 9, true, false, null) { AltContext = true });
+            p.Key(new(0, 40, 9, false, false, null));
+            p.Key(new(0, 45, 0xa4, false, false, null));
+            Check("released Alt cannot skip a poll", !p.AllowsHandoff(a, true));
+            Check("a handoff is not foreground evidence", p.Poll(new(0, 350, b, null)) is null);
+            Foreground(p, b, 360);
+            Check("new foreground is still required", p.Poll(new(0, 400, b, null))?.Target == b);
+            var alt = new WindowSwitchPolicy();
+            alt.Neutral(new(0, 0, true));
+            alt.Key(new(0, 0, 0xa4, true, false, a));
+            Check("Alt alone cannot skip a poll", !alt.AllowsHandoff(a, true));
+            var changed = Key();
+            Foreground(changed, b);
+            Check("an established new target cannot skip a poll", !changed.AllowsHandoff(a, true));
+        }
+
+        private void CheckTabWithoutAlt()
+        {
+            var suppressed = new WindowSwitchPolicy();
+            suppressed.Neutral(new(0, 0, true));
+            suppressed.Key(new(0, 0, 0xa4, true, false, a));
+            suppressed.Neutral(new(0, 12, true));
+            suppressed.Key(new(0, 13, 9, true, false, null));
+            Check("ordinary Tab after suppressed Alt", !suppressed.Pending);
+            var lost = Key();
+            lost.Key(new(0, 26, 9, true, false, null));
+            Check("loss of Alt context on second Tab", !lost.Pending);
+        }
+
+        private void CheckAsyncNeutral()
+        {
+            foreach (int sampleAt in new[] { 0, 12, 49, 50, 250 })
+            {
+                var p = new WindowSwitchPolicy();
+                p.Neutral(new(0, 0, true));
+                p.Key(new(0, 0, 0xa4, true, false, a));
+                p.Neutral(new(0, sampleAt, true));
+                p.Key(new(0, sampleAt + 1, 9, true, false, null) { AltContext = true });
+                p.Key(new(0, sampleAt + 2, 9, false, false, null));
+                p.Key(new(0, sampleAt + 3, 0xa4, false, false, null));
+                Foreground(p, b, sampleAt + 4);
+                Check(
+                    "neutral sample after Alt press " + sampleAt,
+                    (p.Poll(new(0, sampleAt + 303, b, null))?.Target == b) == (sampleAt < 50)
+                );
+            }
+            var injected = Key();
+            injected.Neutral(new(0, 22, true));
+            injected.Key(new(0, 24, 9, true, true, null) { AltContext = true });
+            Check("neutral cannot admit injected Tab", !injected.Pending);
+        }
+
+        private void CheckGapClock()
+        {
+            foreach (
+                var (gap, stamp, pass) in new[]
+                {
+                    (90u, 89u, false),
+                    (90u, 90u, true),
+                    (90u, 91u, true),
+                    (0u, uint.MaxValue, false),
+                    (uint.MaxValue, 1u, true),
+                }
+            )
+            {
+                var p = Key();
+                p.Poll(new(0, 22, null, null, a, gap));
+                p.NativeForeground(
+                    new(0, 25, 98, 98, null, unchecked(gap - 10), stamp, KnownStaging: true)
+                );
+                p.Key(new(0, 30, 0xa4, false, false, null));
+                Foreground(p, b, 40);
+                Check(
+                    "a Shell event must not predate the observed gap " + stamp,
+                    (p.Poll(new(0, 340, b, null))?.Target == b) == pass
+                );
+            }
+        }
+
+        private void CheckEscapeReason()
+        {
+            foreach (bool early in new[] { false, true })
+            {
+                var p = Key();
+                var reasons = new List<WindowDiagnosticReason>();
+                p.Diagnostic = reasons.Add;
+                if (early)
+                    p.Cancel();
+                p.Key(new(0, 24, 0x1b, true, false, null));
+                Check(
+                    "Escape reason at live cancellation " + early,
+                    reasons.Contains(WindowDiagnosticReason.W01EscapeCancelled) != early
+                );
+            }
+        }
+
+        private void CheckGapRelease()
+        {
+            foreach (var atRelease in new SwitchWindow?[] { a, null, c })
+            {
+                var p = Key();
+                p.Poll(new(0, 22, null, null, a));
+                p.Key(new(0, 23, 0xa4, false, false, atRelease));
+                p.Foreground(new(0, 25, 98, 98, null, 0, 0, KnownStaging: true), 25);
+                Foreground(p, b, 30);
+                Check(
+                    "Alt release invalidates a pending Shell gap",
+                    p.Poll(new(0, 340, b, null)) == null
+                );
+            }
+        }
+
+        private void CheckMissingForeground()
+        {
+            foreach (
+                string mode in new[]
+                {
+                    "staging",
+                    "switcher",
+                    "unverified",
+                    "late",
+                    "skipped",
+                    "wrong-source",
+                    "second-gap",
+                    "after-release",
+                }
+            )
+            {
+                var p = Key();
+                if (mode == "after-release")
+                    p.Key(new(0, 21, 0xa4, false, false, null));
+                p.Poll(new(0, 22, null, null, mode == "wrong-source" ? b : a));
+                if (mode == "second-gap")
+                    p.Poll(new(0, 23, null, null, a));
+                int at = mode == "late" ? 73 : 25;
+                if (mode != "skipped")
+                    p.Foreground(
+                        new(
+                            0,
+                            at,
+                            98,
+                            98,
+                            null,
+                            0,
+                            0,
+                            mode == "switcher",
+                            mode is not ("unverified" or "switcher")
+                        ),
+                        at
+                    );
+                if (mode != "after-release")
+                    p.Key(new(0, at + 1, 0xa4, false, false, null));
+                Foreground(p, b, at + 5);
+                Check(
+                    "missing foreground requires prompt Shell evidence " + mode,
+                    (p.Poll(new(0, at + 301, b, null))?.Target == b)
+                        == (mode is "switcher" or "staging")
+                );
+            }
         }
 
         private void CheckUnrelatedInputs()

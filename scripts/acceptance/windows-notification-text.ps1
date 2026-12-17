@@ -1,0 +1,11 @@
+# Keep the PowerShell 5.1 scripts ASCII without changing the expected Japanese text.
+$noticeText = @{
+    W03 = @{
+        Title = 'Win + ' + [char]0x2191
+        Body = -join [char[]](0x30a6,0x30a3,0x30f3,0x30c9,0x30a6,0x3092,0x6700,0x5927,0x5316,0x3059,0x308b)
+    }
+    W04 = @{
+        Title = 'Win + ' + [char]0x2193
+        Body = -join [char[]](0x6700,0x5927,0x5316,0x89e3,0x9664,0x30fb,0x6700,0x5c0f,0x5316)
+    }
+}

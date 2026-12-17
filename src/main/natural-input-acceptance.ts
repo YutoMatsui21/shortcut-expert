@@ -339,6 +339,6 @@ export function runNaturalInputAcceptance(
     quit,
     operation,
     (start) => new NaturalInputTrials({ ...deps, start }, operation),
-    operation === "W01",
+    { countdown: operation === "W01" },
   );
 }

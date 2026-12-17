@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import { DurableCoach, type Capability } from "../core/durable-coach";
@@ -111,10 +110,13 @@ export class ValidationRuntime {
       this.noticeResults.push(result);
   }
   get createNotification() {
-    return this.mode.fixture && !this.mode.osAcceptance
+    // Both OS acceptance modes exercise the real notification constructor.
+    // The probe's unique sender identity is configured at startup.
+    const capture = this.mode.fixture && !this.mode.osAcceptance;
+    return capture || this.mode.isolatedAutomation
       ? () => {
           const events = new EventEmitter();
-          this.noticeEvents.push(events);
+          if (capture) this.noticeEvents.push(events);
           return Object.assign(events, {
             show: () => {
               events.emit("show");
@@ -183,19 +185,25 @@ export class ValidationRuntime {
             quit,
             "ALL",
             (start) =>
-              new FinalInputTrials({
-                ...deps,
-                start,
-                date: localDate,
-                configure: async (states) => {
-                  for (const [op, state] of Object.entries(states))
-                    await coach.setLearningState(
-                      op as import("../shared/coach").OperationId,
-                      state!,
-                    );
+              new FinalInputTrials(
+                {
+                  ...deps,
+                  start,
+                  date: localDate,
+                  configure: async (states) => {
+                    for (const [op, state] of Object.entries(states))
+                      await coach.setLearningState(
+                        op as import("../shared/coach").OperationId,
+                        state!,
+                      );
+                  },
                 },
-              }),
-            true,
+                this.mode.isolatedAutomation,
+              ),
+            {
+              countdown: !this.mode.isolatedAutomation,
+              numberedStatus: this.mode.isolatedAutomation,
+            },
           )
         : runNaturalInputAcceptance(
             app.getPath("userData"),
@@ -210,16 +218,16 @@ export class ValidationRuntime {
     app.once("will-quit", () => this.naturalControl?.dispose());
   }
 
-  private async runOsAcceptance({
-    coach,
-    observer,
-    showCoach,
-    ticker,
-  }: ValidationContext) {
+  private async runOsAcceptance(context: ValidationContext) {
+    const { coach, observer, ticker } = context;
     clearInterval(ticker);
-    showCoach();
+    if (!this.mode.isolatedNotificationProbe) context.showCoach();
     if (!(coach instanceof DurableCoach))
       throw new Error("V01 requires isolated SQLite");
+    if (this.mode.isolatedNotificationProbe) {
+      const deadline = setTimeout(() => void context.quit(), 40_000);
+      app.once("will-quit", () => clearTimeout(deadline));
+    }
     await runNotificationAcceptance(coach, observer);
   }
 

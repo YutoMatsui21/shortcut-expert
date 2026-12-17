@@ -246,9 +246,11 @@ function operatorConfirmation(confirmation: Confirmation | null) {
 export class FinalInputTrials {
   readonly results: Result[] = [];
   private deps: Deps;
+  private readonly automation: boolean;
   private active: ActiveTrial | null = null;
-  constructor(deps: Deps) {
+  constructor(deps: Deps, automation = false) {
     this.deps = deps;
+    this.automation = automation;
   }
   get armed() {
     return this.active !== null;
@@ -315,7 +317,7 @@ export class FinalInputTrials {
   async arm(value: unknown) {
     if (this.active || this.results.length >= 200)
       throw new Error("invalid-plan");
-    const { plan, definition } = readFinalPlan(value);
+    const { plan, definition } = readFinalPlan(value, this.automation);
     await this.deps.stop();
     await this.deps.idle();
     const states = trialLearningStates(plan, definition);

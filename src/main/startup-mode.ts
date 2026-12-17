@@ -2,6 +2,8 @@ import { naturalInputOperation } from "./natural-input-mode.ts";
 
 function fixtureMode(argv: readonly string[]) {
   const osAcceptance = argv.includes("--os-notification-acceptance");
+  const isolatedNotificationProbe =
+    osAcceptance && argv.includes("--isolated-notification-probe");
   const uiAcceptance = argv.includes("--ui-acceptance");
   const migration = argv.includes("--migration-smoke");
   const fixture =
@@ -10,7 +12,13 @@ function fixtureMode(argv: readonly string[]) {
     argv.includes("--coach-smoke") ||
     argv.includes("--storage-smoke") ||
     migration;
-  return { osAcceptance, uiAcceptance, migration, fixture };
+  return {
+    osAcceptance,
+    isolatedNotificationProbe,
+    uiAcceptance,
+    migration,
+    fixture,
+  };
 }
 
 function diagnosticMode(
@@ -51,13 +59,48 @@ function activationMode(argv: readonly string[], fixture: boolean) {
   };
 }
 
+function displayMode(
+  mode: ReturnType<typeof fixtureMode>,
+  signInSmoke: boolean,
+) {
+  const { fixture, osAcceptance, uiAcceptance, isolatedNotificationProbe } =
+    mode;
+  if (isolatedNotificationProbe)
+    return { showTray: false, systemNotifications: true };
+  return {
+    showTray: !fixture || osAcceptance || uiAcceptance || signInSmoke,
+    systemNotifications: !fixture || osAcceptance,
+  };
+}
+
 // Secondary smoke flags only select a runner after a fixture entry was requested.
 export function startupMode(argv: readonly string[]) {
-  const { osAcceptance, uiAcceptance, migration, fixture } = fixtureMode(argv);
+  const fixtureOptions = fixtureMode(argv);
+  const {
+    osAcceptance,
+    isolatedNotificationProbe,
+    uiAcceptance,
+    migration,
+    fixture,
+  } = fixtureOptions;
   const naturalOperation = naturalInputOperation(argv);
   const activation = activationMode(argv, fixture);
+  const isolatedAutomation =
+    !fixture &&
+    naturalOperation === "ALL" &&
+    argv.includes("--isolated-automation");
+  const display = isolatedAutomation
+    ? { showTray: false, systemNotifications: false }
+    : displayMode(
+        fixtureOptions,
+        activation.activation && argv.includes("--login-startup-smoke"),
+      );
   return {
-    background: backgroundMode(argv, fixture, activation.activation),
+    background:
+      isolatedAutomation ||
+      backgroundMode(argv, fixture, activation.activation),
+    isolatedAutomation,
+    isolatedNotificationProbe,
     fixture,
     osAcceptance,
     uiAcceptance,
@@ -67,17 +110,7 @@ export function startupMode(argv: readonly string[]) {
     comparison: fixture && argv.includes("--comparison-smoke"),
     settings: argv.includes("--settings-smoke"),
     uiExit: argv.includes("--ui-acceptance-exit"),
-    get showTray() {
-      return (
-        !fixture ||
-        osAcceptance ||
-        uiAcceptance ||
-        (activation.activation && argv.includes("--login-startup-smoke"))
-      );
-    },
-    get systemNotifications() {
-      return !fixture || osAcceptance;
-    },
+    ...display,
   };
 }
 
