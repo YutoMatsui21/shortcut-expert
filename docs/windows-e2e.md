@@ -2,6 +2,8 @@
 
 WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと WinEvent、ウィンドウの状態、Shortcut Expert の候補・記録・通知要求を照合する。Windows 11 の通常の対話デスクトップで実行する。
 
+[標準開発フロー](development.md#development-workflow)の実機検証では、[テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md#変更範囲に応じたテスト選択)で決めた範囲を対象にする。
+
 ## 調査から回帰テストへ
 
 1. **技術調査・不具合調査**は公式プラグインの `winapp-ui-automation`、`winapp-find-api`、`winapp-ask` を優先する。汎用コマンドと探索手順は公式 Skill を参照する。プラグインの版と `winapp --version` を別々に確認し、コマンドの利用可否は実行するバイナリのヘルプで確かめる。公式プラグイン 0.8.1 の手順のうち、公開 CLI v0.8.0 では UI 探索・Invoke・状態待機を利用できる。`ask` が使えない版で公開仕様を確認する場合は Microsoft Learn を参照する。外部検索には公開 API 名と一般化した条件だけを渡す。 [公式プラグイン](https://learn.microsoft.com/windows/apps/develop/ai-assisted/winui-agent-plugin) · [CLI リリース](https://github.com/microsoft/winappCli/releases)

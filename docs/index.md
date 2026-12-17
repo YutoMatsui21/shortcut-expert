@@ -22,7 +22,9 @@
 ## 作業手順と実装の事実
 
 - **共通指示・安全上の不変条件**：[AGENTS.md](../AGENTS.md)。
+- **標準開発フロー・完了条件**：[開発・検証ガイド](development.md#development-workflow)。
 - **実装・テストの進め方**：[テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)。関連する変更のときだけ参照する。
+- **実機調査・自動操作E2Eの手順**：[Windows 11 自動操作 E2E](windows-e2e.md)。
 - **Issue・PR・CI・mergeの手順**：[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)。GitHub操作時だけ参照する。
 - **PR本文の作成・書き直し**：[PR記述Skill](../.agents/skills/pr-description/SKILL.md)。PR本文を記述するときだけ参照する。
 - **実際のコード構造・動作**：`src/`・`native-helper/`を調査する。文書の実装経路が古い可能性があれば現行コードを確認する。

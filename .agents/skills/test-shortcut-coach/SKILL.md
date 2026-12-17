@@ -24,15 +24,10 @@ Issueの目的・受入条件と、変更が失敗した場合の影響を先に
 
 ## 不具合・実入力失敗の切り分け
 
-Windows の技術調査・不具合再現は、導入済みなら公式 WinApp CLI プラグインの `winapp-ui-automation` と、目的に応じて `winapp-ask`・`winapp-find-api` を優先する。プラグインと実行バイナリのバージョンを区別し、使うコマンドを実際の CLI で確認する。操作は隔離 fixture に限定し、外部検索には公開 API 名と一般化した条件だけを渡す。画面画像・ウィンドウタイトル・入力内容を保存・外部送信しない。
+Windowsの技術調査・不具合再現と定型E2Eは、[Windows 11 自動操作 E2E](../../../docs/windows-e2e.md#調査から回帰テストへ)のツール選択・安全手順に従う。
 
-Windowsの定型試験には [Windows 11 自動操作 E2E](../../../docs/windows-e2e.md) のランナーを使う。公式プラグインは探索時に利用し、回帰試験は単体のCLIで再現できるようにする。
-
-- 本人の同意範囲、通常デスクトップ、入力の中立、隔離先を確認する。単独の `--check-input-consented` の `displays` と `blockedTools` で構成不足を切り分け、実行可否の事前確認を合格に含めない。デスクトップを使う試験は直列で実行する。既存アプリやShell画面、通知には触れず、試験外の押下は自動解放しない。
-- 製品検出は `--run-consented` の `--case` で対象を絞り、フック、WinEvent、実際の窓、候補、全記録、通知要求、隔離SQLite、通常版の除外を照合する。製品とOS操作を組み合わせない調査は `--shell-consented` を使う。入力の安全性を変更したら `guard-focus,guard-recipient,guard-release,guard-key,guard-idle,guard-start,guard-switch` で、前面・受取先・待機中の競合とマウス・キー・Shellの中断復旧を検証する。
-- 失敗したら `inProgress.stage` と固定の理由、診断カウンターから層を特定する。成立しなかった操作を製品の不検出として扱わない。新しい仮説を検証してから再試験する。両ビルドの除外前到達数と試験版の処理数を[合格の根拠](../../../docs/windows-e2e.md#合格の根拠)に沿って確認し、Alt+Tabでは `W01TabDown` と完了・取消・元窓復帰の内訳も見る。連続Win＋↓は `W04RepeatJoined` を確認し、時刻差による2件と片方の検出漏れを区別する。
-- 安全性の負例は `runs[].shell.guard` で拒否理由・実際の押下と解放・中立・復帰を照合する。Win＋数字の中断時は `cleanup.startRecovery` と `startActivation` で一覧照会と前面復帰を切り分ける。`guard-start` の復旧は `start-restored` と `esc-released` の両方を確認する。試験由来と確認できないキーやShell画面に触れず、復旧が未確認のまま次の入力を送らない。
-- 最終状態で `--regression --repeat=2` と影響した個別経路を検証する。中断時は `plannedBatches` と両版の `batch`・`iteration`、`os.foreground` と `standby` を確認し、割り込みを解消してから `--case` で独立に再検証する。ビルド識別子、未実行・構成不足、試験後の復旧を記録する。経路を追加するときは既存の受入ケースを参照し、E2E側には入力回数やOSの観測条件だけを定義する。通知要求・履歴・センター・可視バナーを区別し、UI Automation直接操作や疑似入力の成功を物理入力の精度に読み替えない。
+- 個別の変更は影響する経路を選ぶ。共通の検出経路やE2E基盤を変えて影響が広い場合は、最終状態で回帰スイートと影響する個別経路を実行する。入力の安全性を変更したら、競合時の拒否や中断・復旧を確かめる負例も実行する。[試験の選び方](../../../docs/windows-e2e.md#試験の選び方)
+- 失敗時は、OS操作の不成立と製品の不検出を切り分ける。安全性の負例は `runs[].shell.guard` で拒否理由、押下・解放、中立と復帰を確認する。ビルド識別子、未実行・構成不足、復旧結果を記録する。[合格の根拠](../../../docs/windows-e2e.md#合格の根拠)
 
 原因が明白でない失敗では、推測で判定条件を変える前に次を行う。軽微で原因が明白な修正に形式的な調査書は不要。
 
@@ -82,7 +77,7 @@ Windowsの定型試験には [Windows 11 自動操作 E2E](../../../docs/windows
 
 対象unitは`npm.cmd run test:unit -- --file=対象.test.ts`、nativeはhelperをbuild後に`node scripts/test/test.mjs native --file=native/native-operation-policy.test.ts`などで絞る。正確なコマンドは[package.json](../../../package.json)、実行方法は[開発・検証ガイド](../../../docs/development.md)を正本とする。
 
-PRでは実装・テスト・設定・workflowを変更したらWindowsフルCIを維持する。MarkdownのみはフルCIを省略するが、必須チェック`windows-quality`は成功させる。依存関係が不明なら安全側に検証を広げる。
+Windows操作、操作検出、記録、通知、UIなど実機上の振る舞いに影響する変更は、その受入条件と影響に対応する実機検証を追加する。Windows上の動作を確かめる必要がある回帰ケースには自動操作E2Eを使う。文書のみなど実機に影響しない変更では実機検証を省略する。依存関係が不明なら安全側に検証を広げる。
 
 自動試験は隔離fixtureだけを使う。実入力観測は本人の明示的な同意後に行い、人工入力を認識率の証拠にしない。通常userData・他アプリ画像・入力内容を試験artifactに含めない。コミット・push・公開の許可はこのSkillから与えない。
 

@@ -1,11 +1,11 @@
 ---
 name: github-workflow
-description: shortcut-expertのGitHub操作（Issue・PRの参照/更新、ローカルレビューからPR・CI・merge、Issue完了・ラベル更新）を行うときに使う。
+description: shortcut-expertのGitHub操作（Issue・PRの参照/更新、ローカルレビュー、PR・CI、マージ可能性の確認、取り込み後のIssue・ラベル更新）を行うときに使う。
 ---
 
 # GitHub操作
 
-GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Issueの受入条件を優先する。コマンドや監視方法の詳細は[開発手順](../../../docs/development.md#development-workflow)・[PR監視入口](../../../docs/development-tools.md#pr監視)を参照する。
+GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Issueの受入条件を優先する。工程と完了条件は[標準開発フロー](../../../docs/development.md#development-workflow)、監視コマンドは[開発ツール](../../../docs/development-tools.md#pr監視)を参照する。
 
 ## 1. GitHubの操作方法
 
@@ -21,18 +21,11 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 - 検索結果0件やコマンド失敗だけでCLIが利用不能とは判断しない。原因を確認する。
 - 認証・権限は実行環境ごとに確認する。
 
-## 2. 実装Issueの完了フロー
+## 2. PRの作成から引き渡しまで
 
 ### 2.1. 実装・ローカル検証
 
-1. 対象Issueの目的・受入条件、関連する要件・設計を確認する。
-2. 必要な実装・修正を行う。
-3. [テスト設計Skill](../test-shortcut-coach/SKILL.md)に従い、変更に対応する試験を実行する。
-
-**制約**
-
-- 人工fixtureの成功を実入力精度の証拠にしない。
-- 変更範囲・検証結果・未検証事項を区別する。
+[標準開発フロー](../../../docs/development.md#development-workflow)に従い、受入条件に対応するローカル検証を行う。変更範囲、確認した結果、未検証事項を記録する。
 
 ### 2.2. PR前にローカルレビュー
 
@@ -77,7 +70,7 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 ### 2.5. CI失敗・レビュー指摘へ対応する
 
 1. CI失敗なら原因を調査し修正する。
-2. 修正内容に応じたローカルテストを実行する。
+2. 修正内容に応じて、影響を受けるローカルテストと必要な実機検証を再実行する。
 3. [追加レビュー規則](../../../docs/code-review.md#レビュー対象と再レビュー)に基づき、ローカル再レビューの要否を判断する。
    - CI環境・設定のみ：原則不要。
    - テストの期待値・検証条件：仕様との整合性を確認し、必要時に再レビュー。
@@ -91,17 +84,17 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 - テストを無理に通すために期待値や検証条件を弱めず、Issueの受入条件と照合する。
 - 保存・移行に関する変更ではテスト設計Skillの故障境界も確認する。
 
-### 2.6. PRをmergeする
+### 2.6. マージ可能性を確認して報告する
 
 1. 最新headのCI成功、ローカルレビューの実施・必要な再レビューの対応（または省略理由）を確認する。
-2. 未解決thread・競合・branch protection等のMerge条件を確認し、すべて満たしたらmainへmergeする。
+2. 未解決thread・競合・branch protection等のマージ条件を確認する。
+3. [開発完了の判定](../../../docs/development.md#開発完了の判定)に従い、PRと最新head、テスト・レビュー・CIの結果、未確認事項と阻害要因を報告する。
 
-**制約**
+## 3. マージと取り込み後の処理
 
-- CI失敗、必要なローカルレビュー未完了、重大指摘未解決、権限不足ではmergeしない。
-- アプリの公開・配布には別途承認が必要。
+Codexによるマージを明示的に依頼された場合は、上記のマージ条件を最新headで再確認し、すべて満たした場合に実行する。権限不足の場合は阻害要因を報告する。
 
-### 2.7. Issue・ラベルを更新する
+### Issue・ラベルを更新する
 
 1. mainへの取り込みを確認する。
 2. 対象Issueを`Closed (completed)`にする。
@@ -117,14 +110,9 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 - mainへの取り込み前にIssueを完了扱いにしない。
 - 保留・対象外Issueを勝手に着手可能に変更しない。
 
-### 2.8. 結果を報告する
+取り込み後の報告には、取り込み先と更新したIssue・ラベルを記載する。
 
-- PRとmerge先
-- ローカルレビュー・CIの結果
-- 更新したIssue・ラベル
-- 未確認事項・残作業
-
-## 3. 例外
+## 4. 例外
 
 - **実装がすでにmainへ反映済み**：重複PRを作らず、取り込み・受入条件を確認してIssueを更新する。
 - **調査・Figma等の非実装Issue**：成果物を確認してIssue状態を更新する。不要なPRは作成しない。

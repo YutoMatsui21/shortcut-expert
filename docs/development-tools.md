@@ -51,7 +51,7 @@ node scripts/dev/github-workflow.mjs issue 14 --repo=YutoMatsui21/shortcut-exper
 
 ## 3. PRとCIを確認する
 
-PR前レビュー・merge条件は[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)。**PR後は最新headの必須CI `windows-quality` を確認**し、GitHub Codexレビューの結果をmerge条件にしない。
+PR前レビュー、必須チェック、マージ可能性の確認手順は[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)を参照する。
 
 ```powershell
 gh pr checks <PR番号> --watch --interval 30
@@ -65,7 +65,6 @@ node scripts/dev/github-workflow.mjs pr-status <PR番号> --repo=YutoMatsui21/sh
 ```
 
 - `head`不一致、チェック未開始・skip・取得失敗を成功と扱わない。必要時のみ`--details`で全文を取得する。
-- Markdownのみの変更は軽量CI、コード・設定変更はWindowsフルCI。いずれも`windows-quality`成功が必須（[quality.yml](../.github/workflows/quality.yml)）。
 - 反復取得ではステータス要約を優先し、生ログや全コメントを繰り返し取り込まない。branch protectionの追加条件は別に確認する。
 
 ## 4. 編集・診断の注意

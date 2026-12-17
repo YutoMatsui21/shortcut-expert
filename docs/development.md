@@ -24,15 +24,26 @@ W02/W03/W07は既定で独立Detectorを使用する。比較・切戻しでは�
 
 <a id="development-workflow"></a>
 
-## 2. 普段の開発フロー
+## 2. 標準開発フロー
 
 1. `git status --short --branch`、`git worktree list`で作業先を確認し、Issueの受入条件と影響範囲を読む。
-2. [テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)で変更に合う先行テスト・必要な検証を決める。動作変更・バグ修正は原則テストファースト。
-3. 実装後、関連unit/native → 影響層の結合・smoke → 必要な同梱版確認の順に実行する。PR前に`npm.cmd run lint`を実行して新たなerrorを修正し、warnは内容を確認して必要な場合に対応する。警告を消すだけの変更は行わない。Nodeのトップレベル`test()`登録に対する既知の警告は、未awaitのサブテストを見逃さないため維持する。**隔離fixtureのPASSを実入力精度の証拠にしない。**
-4. PR前に[コードレビュー規則](code-review.md)と[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)に従いローカルレビューを行う（文書のみ等の例外を除く）。
-5. PRで最新headの必須CI `windows-quality`を確認してからmerge。失敗後は修正範囲を再検証し、重要なロジック変更は必要な再レビューを行う。GitHub上の`@codex review`は依頼しない。
+2. [テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)で必要な検証を選び、実装する。動作変更・バグ修正は原則テストファースト。
+3. 関連するunit・native、影響層の結合・smoke、必要な同梱版smokeの順に実行する。
+4. 変更範囲に応じて実機で調査・検証する。[Windows 11 自動操作 E2E](windows-e2e.md)に従い、探索・再現と定型の回帰試験を使い分ける。
+5. lintと必要なローカルレビュー・品質確認を行う。レビューとCodeSceneの要否は[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)に従う。
+6. PRを作成または更新し、最新headの必須チェックを確認する。
+7. 不具合やチェックの失敗を調査・修正し、必須のレビュー指摘に対応する。修正の影響に応じてテストとレビューをやり直し、push後は最新headのチェックを確認する。
+8. 開発完了を判定し、PR、検証した範囲と結果、未検証事項・技術的制約を報告する。
+
+PR前に`npm.cmd run lint`を実行して新たなerrorを修正し、warnは内容を確認して必要な場合に対応する。警告を消すだけの変更は行わない。Nodeのトップレベル`test()`登録に対する既知の警告は、未awaitのサブテストを見逃さないため維持する。
 
 変更対象がMarkdownだけならCIは軽量確認へ切り替わる。実装・設定・CI変更はWindowsフルCI。判定は[quality.yml](../.github/workflows/quality.yml)が正本。
+
+### 開発完了の判定
+
+Issueの受入条件を満たし、必要な単体・結合・実機E2Eテストが成功し、確認された不具合と対応必須のレビュー指摘を解消していることを確認する。最新headの必要な品質チェック・CIが成功し、GitHubのマージ条件を満たしたPRを引き渡す。必要な確認が残る場合は開発完了とせず、阻害要因を報告する。
+
+マージは原則としてユーザーが判断・実行する。Codexがマージするのは明示的な依頼がある場合に限る。Issueのクローズと完了に伴うラベル更新はmainへの取り込み後に行う。
 
 ## 3. 主なコマンド
 
@@ -76,6 +87,7 @@ node scripts/test/test.mjs native --file=native/native-operation-policy.test.ts
 | unit / native      | 判定・保存・IPC・C# policy・プロトコルの回帰。実入力は観測しない         |
 | `smoke`            | 隔離候補を通したMain → Preload → React・SQLite・通知adapterの結合        |
 | `smoke:packaged`   | 配布用のexe・helper・preloadが同梱され動作すること                       |
+| 自動操作E2E        | 隔離fixtureへの疑似入力で、実Windows上の操作結果と製品の動作を照合       |
 | 自然入力の実機受入 | 代表アプリで実際のマウス／キー入力と検出結果・案内を照合                 |
 | NSIS受入           | インストール／再インストール／通知クリック／アンインストール・データ保護 |
 
