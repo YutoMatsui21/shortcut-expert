@@ -51,13 +51,19 @@ internal static partial class QuickLinkMenu
             && Enumerable.Range(0, count).Count(i => Caption(menu, i) == label) == 1;
     }
 
-    private static unsafe string Caption(nint menu, int index)
+    private static string Caption(nint menu, int index)
     {
         const int capacity = 256;
-        char* text = stackalloc char[capacity];
-        int length = GetMenuString(menu, (uint)index, text, capacity, 0x400);
+        Span<char> text = stackalloc char[capacity];
+        int length = GetMenuString(
+            menu,
+            (uint)index,
+            MemoryMarshal.Cast<char, ushort>(text),
+            text.Length,
+            0x400
+        );
         return length is > 0 and < capacity - 1
-            ? new string(text, 0, length).Split('\t')[0].Replace("&", "").Trim()
+            ? new string(text[..length]).Split('\t')[0].Replace("&", "").Trim()
             : "";
     }
 
@@ -94,10 +100,10 @@ internal static partial class QuickLinkMenu
     private static partial int GetMenuItemCount(nint menu);
 
     [LibraryImport("user32.dll", EntryPoint = "GetMenuStringW")]
-    private static unsafe partial int GetMenuString(
+    private static partial int GetMenuString(
         nint menu,
         uint item,
-        char* text,
+        Span<ushort> text,
         int capacity,
         uint flags
     );

@@ -328,7 +328,7 @@ internal static partial class ShellLinkFixtures
             StandardApp? Resolve(string label)
             {
                 catalogReads++;
-                if (label != "Task Manager")
+                if (label != "タスク マネージャー")
                     throw new InvalidOperationException("The menu caption was not normalized.");
                 return StandardApp.TaskManager;
             }

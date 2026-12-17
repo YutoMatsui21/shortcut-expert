@@ -394,7 +394,8 @@ EXPORT int GetMenuStringW(Handle menu, unsigned item, wchar_t *text, int capacit
         return capacity - 1;
     }
     const wchar_t *label = item == 0 || quick_link_menu_case == menu_duplicate_caption
-        ? L"  Task &Manager\tCtrl+Shift+Esc  " : L"Settings";
+        ? L"  \u30bf\u30b9\u30af &\u30de\u30cd\u30fc\u30b8\u30e3\u30fc\tCtrl+Shift+Esc  "
+        : L"Settings";
     int length = (int)wcslen(label);
     for (int i = 0; i <= length; i++) text[i] = label[i];
     return length;
