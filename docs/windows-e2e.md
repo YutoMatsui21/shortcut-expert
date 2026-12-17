@@ -51,8 +51,13 @@ node $runner @product '--case=minimize-repeat' --repeat=2
 node $runner @product '--case=chrome-tab,chrome-tab-close,chrome-max,chrome-min,chrome-min-max' --repeat=2
 node $runner @shell '--case=guard-focus,guard-recipient,guard-release,guard-key,guard-idle,guard-start,guard-switch' --repeat=2
 node $runner @shell '--case=start,search' --repeat=2
+node $runner @shell '--case=search-click' --repeat=2
 node $runner @shell '--case=settings' --repeat=2
 ```
+
+検索の `search` は、空の検索欄に試験アプリ名を設定し、検索結果の UI Automation の Invoke からアプリが開くところまで確認する。`search-click` は、検索結果のクリック可能位置と押下時の受取先を照合してから、WinApp CLI でクリックする。
+
+`search-settings-read` は Windows の「設定」の検索項目を検証する読み取りケース。現在のソースからビルドした通常ヘルパーの絶対パスを `COACH_TEST_SHELL_READER` に指定して実行する。WinApp CLI が特定した項目の位置で、製品ヘルパーも「設定」を識別できるかを確かめる。
 
 [ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。複数の代表経路は `--regression`、必要な操作だけ試す場合は `--case` を使う。E2E経路は入力回数や WinEvent などの観測条件を定義し、記録する操作と入力種別は既存の受入ケースを参照する。
 

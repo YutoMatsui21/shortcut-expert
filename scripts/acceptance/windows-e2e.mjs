@@ -31,6 +31,8 @@ const runModes = new Set([
 const menuRoutes = ["start", "search"];
 const shellRoutes = [
   ...menuRoutes,
+  "search-click",
+  "search-settings-read",
   "settings",
   "explorer",
   "task-manager",

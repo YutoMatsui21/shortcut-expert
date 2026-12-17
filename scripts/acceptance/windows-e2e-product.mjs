@@ -401,7 +401,7 @@ function launchPassed(route, proof) {
       "restored",
     );
   return (
-    ["start", "search"].includes(route) &&
+    ["start", "search", "search-click"].includes(route) &&
     proof.launch?.via === route &&
     confirmed(proof.launch, "newProcess", "visible")
   );
@@ -410,6 +410,11 @@ function launchPassed(route, proof) {
 export function shellPassed(route, proof) {
   if (proof?.code !== 0 || !returnedSafely(proof)) return false;
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
+  if (route === "search-settings-read")
+    return (
+      proof.launch?.via === route &&
+      confirmed(proof.launch, "shellItem", "helperItem")
+    );
   if (["settings", "explorer", "task-manager"].includes(route))
     return (
       proof.systemTool?.route === route &&

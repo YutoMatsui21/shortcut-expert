@@ -43,7 +43,13 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         catalogRemoved;
 
     private static bool Supported(string name) =>
-        name is "start" or "search" or "taskbar-cold" or NotificationCenter.Route
+        name
+            is "start"
+                or "search"
+                or "search-click"
+                or "search-settings-read"
+                or "taskbar-cold"
+                or NotificationCenter.Route
         || WindowsTool.Supports(name)
         || GuardTrial.Supports(name);
 
@@ -90,7 +96,25 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             return ExerciseWithCleanup(center.Open, center.Restore);
         if (GuardTrial.Supports(route))
             return ExerciseGuard();
+        if (route == "search-settings-read")
+            return ExerciseSearchRead();
         return WindowsTool.Supports(route) ? ExerciseTool() : ExerciseFixture();
+    }
+
+    private async Task<string?> ExerciseSearchRead()
+    {
+        var menu = new LaunchMenu(this, route);
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                StartWaitingGuard();
+                await Focus();
+                await menu.ReadSettings();
+            },
+            menu.Restore
+        );
+        launch = menu.Report ?? menu.Availability;
+        return failure;
     }
 
     private bool Restored(ForegroundSnapshot desktop) =>
@@ -225,12 +249,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
 
     private async Task<string?> ExerciseMenuLaunch(ShellShortcut shortcut)
     {
-        var menu = new LaunchMenu(this);
+        var menu = new LaunchMenu(this, route);
         var failure = await ExerciseWithCleanup(
             async () =>
             {
                 await Register(shortcut);
-                await menu.Launch(route == "search");
+                await menu.Launch();
             },
             menu.Restore
         );

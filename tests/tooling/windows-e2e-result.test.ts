@@ -416,6 +416,27 @@ void test("launching through a menu requires the right route, a new window, and 
   };
   assert.equal(shellPassed("start", result), true);
   assert.equal(shellPassed("search", result), false);
+  assert.equal(shellPassed("search-click", result), false);
+  assert.equal(
+    shellPassed("search-click", {
+      ...result,
+      launch: { ...result.launch, via: "search-click" },
+    }),
+    true,
+  );
+  const readOnly = {
+    ...result,
+    launch: { via: "search-settings-read", shellItem: true, helperItem: true },
+  };
+  assert.equal(shellPassed("search-settings-read", readOnly), true);
+  assert.equal(shellPassed("search-click", readOnly), false);
+  assert.equal(
+    shellPassed("search-settings-read", {
+      ...readOnly,
+      launch: { ...readOnly.launch, helperItem: false },
+    }),
+    false,
+  );
   for (const flag of ["newProcess", "visible"]) {
     assert.equal(
       shellPassed("start", {

@@ -7,6 +7,7 @@ internal enum ShellPoint
 {
     Taskbar,
     Start,
+    Search,
     OtherCategory,
 }
 
@@ -77,6 +78,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         var prefix = target switch
         {
             ShellPoint.Start => "start-",
+            ShellPoint.Search => "search-",
             ShellPoint.OtherCategory => "category-",
             _ => "",
         };
@@ -179,6 +181,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         mode switch
         {
             "start-prepare" or "start-press" => CheckStart(native, hit, ShellPoint.Start),
+            "search-prepare" or "search-press" => CheckSearch(native, hit),
             "category-prepare" or "category-press" => CheckStart(
                 native,
                 hit,
@@ -197,6 +200,17 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return "start-surface-changed";
         return native.StartProblem(hit, target)
             ?? (SameSurface() ? "matched" : "start-surface-changed");
+    }
+
+    private static string CheckSearch(NativeTaskbarPoint native, ShellHit hit)
+    {
+        bool SameSurface() =>
+            hit.Window == GetForegroundWindow()
+            && ShellSurface.Owner(hit.Window) == ShellSurface.Search
+            && NativeHitRoot(hit.Position) == hit.Window;
+        if (!SameSurface())
+            return "search-surface-changed";
+        return native.SearchProblem(hit) ?? (SameSurface() ? "matched" : "search-surface-changed");
     }
 
     private static string CheckButton(NativeTaskbarPoint native, ShellHit hit)
