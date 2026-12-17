@@ -63,7 +63,7 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 
 **判定・制約**
 
-- 対象：最新headの必須チェック`windows-quality`と、GitHubで必須化されているCodeSceneチェック。未開始・skip・古いheadの成功を合格扱いにしない。
+- 最新headの`windows-quality`と、GitHubのルールセットやブランチ保護で必須になっているチェック（CodeSceneやSonarCloudなど）を確認する。未開始・skip・古いheadの成功を合格扱いにしない。
 - 生ログを全量Codexに返さず、まず成否と失敗箇所を絞る。実行エラーとCI失敗を区別する。
 - GitHub Codexレビューの結果はMerge条件にしない。
 
