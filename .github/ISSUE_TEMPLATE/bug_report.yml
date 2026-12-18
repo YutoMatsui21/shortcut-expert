@@ -1,0 +1,49 @@
+name: 不具合報告
+description: 実際に発生した不具合を報告する
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        症状と再現方法を簡潔に記載してください。脆弱性は公開Issueではなく [非公開の報告窓口](https://github.com/YutoMatsui21/shortcut-expert/security/advisories/new) へ。
+        入力した文字・キー生ログ・ウィンドウタイトル・ファイルパス・URL・画面画像などの個人情報は添付しないでください。
+  - type: input
+    id: versions
+    attributes:
+      label: アプリ・Windowsのバージョン
+      placeholder: "Shortcut Expert / Windows 11 のバージョン"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      description: 操作、対象アプリの種類、再現頻度（分かる範囲）を記載してください。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待する動作
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の動作
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 補足（任意）
+      description: 調査結果がある場合は、観測事実と推測を区別し、個人情報を含めないでください。
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 投稿前の確認
+      options:
+        - label: 既存Issueを検索し、重複がないことを確認しました。
+          required: true
+        - label: 個人情報・機密情報を含めていません。
+          required: true

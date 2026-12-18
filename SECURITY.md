@@ -1,21 +1,15 @@
-# Security Policy
+# セキュリティポリシー
 
-## Supported Versions
+## 対象バージョン
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+まず [最新リリース](https://github.com/YutoMatsui21/shortcut-expert/releases/latest) を対象に報告してください。旧バージョンで発生した場合は、該当バージョンも記載してください。修正対象バージョンと配布時期は個別の報告を確認して判断します。
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## 脆弱性の報告
 
-## Reporting a Vulnerability
+脆弱性を発見した場合は、[GitHubの非公開脆弱性報告](https://github.com/YutoMatsui21/shortcut-expert/security/advisories/new) を利用してください。公開IssueやDiscussionに未修正の脆弱性を投稿しないでください。
 
-Use this section to tell people how to report a vulnerability.
+- 影響を受けるバージョン・環境
+- 問題の概要・影響
+- 安全に再現できる手順（分かる範囲）
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+実際のキー入力内容、ウィンドウタイトル、ファイルパス、閲覧URL、機密情報などは含めないでください。必要な場合は、個人情報を除いた隔離環境での再現結果を使用してください。修正・公開の調整は非公開報告の中で行います。

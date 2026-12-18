@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: セキュリティ上の脆弱性を報告
+    url: https://github.com/YutoMatsui21/shortcut-expert/security/advisories/new
+    about: 公開せず、GitHubの非公開報告機能を利用してください。
+  - name: 質問・相談
+    url: https://github.com/YutoMatsui21/shortcut-expert/discussions
+    about: 不具合・機能提案以外の相談はこちら。
