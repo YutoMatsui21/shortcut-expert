@@ -21,6 +21,14 @@ GitHub操作はこのSkillに従う。[AGENTS.md](../../../AGENTS.md)と対象Is
 - 検索結果0件やコマンド失敗だけでCLIが利用不能とは判断しない。原因を確認する。
 - 認証・権限は実行環境ごとに確認する。
 
+## 着手するIssueの確認
+
+- GitHub Issuesの `ready-for-agent` を着手候補の目印とする。ProjectsのTodoは人間向けの一覧であり、表示だけで着手を決めない。
+- 対象がOpenで、`blocked` がなく、GitHubの正式な依存関係（Blocked by）と本文に記載された前提・受入条件がすべて成立していることを確認する。
+- 依存関係は、利用できる場合は `gh api repos/YutoMatsui21/shortcut-expert/issues/<番号>/dependencies/blocked_by` で取得する。取得できない場合は未確認として扱い、本文だけで解消済みと判断しない。
+- 新しい依存関係はGitHubのRelationshipsに登録する。外部から作成されたIssueや保留中のIssueを自動的に実装対象にしない。
+- [Shortcut Expert Project](https://github.com/users/YutoMatsui21/projects/1) のStatusは進捗に合わせて更新する。マージ前にDoneへ変更せず、Issueのクローズを完了の正本とする。
+
 ## 2. PRの作成から引き渡しまで
 
 ### 2.1. 実装・ローカル検証

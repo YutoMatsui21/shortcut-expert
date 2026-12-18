@@ -1,0 +1,29 @@
+name: 機能提案
+description: 新しい機能や既存機能の改善を提案する
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解決したい問題
+      description: 現在の使い方で何に困っているかを記載してください。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望する動作
+      description: 利用者から見てどう変わってほしいかを記載してください。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 補足（任意）
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 投稿前の確認
+      options:
+        - label: 既存Issueを検索し、重複がないことを確認しました。
+          required: true
