@@ -14,15 +14,36 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
             })
             .WaitAsync(TimeSpan.FromSeconds(4));
 
-    internal static bool Matches(
+    internal static bool Prepare(
         NativeTaskbarPoint native,
         nint window,
         string app,
         bool pinned,
         Point point
     ) =>
-        Inspect(native.Client, window, app, pinned, tile => native.ReceivesPoint(point, tile)).Item
-        == point;
+        Inspect(
+            native.Client,
+            window,
+            app,
+            pinned,
+            tile => native.PrepareStandardTile(point, tile)
+        ).Item == point;
+
+    internal static bool Recheck(
+        NativeTaskbarPoint native,
+        nint window,
+        string app,
+        bool pinned,
+        Point point
+    ) =>
+        Recipe(app) is { } recipe
+        && native.RecheckStandardTile(
+            point,
+            tile =>
+                Text(tile, 29).Equals(TileId(recipe.Id, pinned), StringComparison.OrdinalIgnoreCase)
+                && Actionable(tile, recipe.Title, pinned)
+                && CenterOnSurface(tile, window) == point
+        );
 
     private static StandardStartItems Inspect(
         nint client,
@@ -63,11 +84,7 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
         Func<nint, bool>? atPoint
     )
     {
-        using var entries = NativeTaskbarPoint.FindId(
-            client,
-            root,
-            pinned ? "tile-" + recipe.Id : recipe.Id
-        );
+        using var entries = NativeTaskbarPoint.FindId(client, root, TileId(recipe.Id, pinned));
         int count = entries.Value == 0 ? 0 : Int(entries.Value, 3);
         if (count is <= 0 or > 16)
             return null;
@@ -77,11 +94,8 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
         {
             using var element = NativeTaskbarPoint.ElementAt(entries.Value, i);
             if (
-                element.Value == 0
-                || Int(element.Value, 21) != 50007
-                || !Caption(Text(element.Value, 23), recipe.Title, pinned)
+                !Actionable(element.Value, recipe.Title, pinned)
                 || CenterOnSurface(element.Value, window) is not { } center
-                || !HasInvoke(element.Value)
             )
                 continue;
             if (result is not null)
@@ -91,6 +105,14 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
         }
         return receivesPoint ? result : null;
     }
+
+    private static string TileId(string key, bool pinned) => pinned ? "tile-" + key : key;
+
+    private static bool Actionable(nint element, string title, bool pinned) =>
+        element != 0
+        && Int(element, 21) == 50007
+        && Caption(Text(element, 23), title, pinned)
+        && HasInvoke(element);
 
     private static bool HasInvoke(nint element)
     {

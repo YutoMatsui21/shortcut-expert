@@ -107,7 +107,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         return QueryFailure(query.Result);
     }
 
-    // Standard Start clicks re-read the visible list by registered tile ID.
+    // Standard Start clicks recheck the prepared tile and its live hit element.
     // Keep this provider query bounded separately from the cached taskbar hit test.
     private int PressDeadline =>
         target is ShellPoint.StandardStartPinned or ShellPoint.StandardStartAll ? 200 : 110;
@@ -151,14 +151,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
                 or "standard-all-prepare"
                 or "standard-all-press"
         )
-            return CheckStandardStart(
-                native,
-                window,
-                first,
-                second,
-                id,
-                mode.StartsWith("standard-pinned-", StringComparison.Ordinal)
-            );
+            return CheckStandardStart(native, window, first, second, id, mode);
         if (ParseFixture(id) is not { } app)
             return Invalid;
         if (mode is "number" or "press-number")
@@ -180,7 +173,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         string x,
         string y,
         string app,
-        bool pinned
+        string mode
     )
     {
         if (!int.TryParse(x, out int left) || !int.TryParse(y, out int top))
@@ -188,9 +181,11 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         var point = new Point(left, top);
         if (ShellSurface.Owner(window) != ShellSurface.Start || NativeHitRoot(point) != window)
             return "start-surface-changed";
-        return StandardStartItems.Matches(native, window, app, pinned, point)
-            ? "matched"
-            : "start-standard-target-changed";
+        bool pinned = mode.StartsWith("standard-pinned-", StringComparison.Ordinal);
+        bool matched = mode.EndsWith("-prepare", StringComparison.Ordinal)
+            ? StandardStartItems.Prepare(native, window, app, pinned, point)
+            : StandardStartItems.Recheck(native, window, app, pinned, point);
+        return matched ? "matched" : "start-standard-target-changed";
     }
 
     private static ShellFixture? ParseFixture(string appId)

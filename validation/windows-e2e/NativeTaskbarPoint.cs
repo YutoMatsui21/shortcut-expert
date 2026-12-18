@@ -179,7 +179,7 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         return same != 0;
     }
 
-    internal bool ReceivesPoint(Point point, nint expected)
+    private bool ReceivesPoint(Point point, nint expected)
     {
         using var hit = ElementAt(point);
         return hit.Value != 0
@@ -192,6 +192,19 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
                     && same != 0
             );
     }
+
+    internal bool PrepareStandardTile(Point point, nint tile)
+    {
+        if (!ReceivesPoint(point, tile))
+            return false;
+        RememberButton(tile);
+        return true;
+    }
+
+    internal bool RecheckStandardTile(Point point, Func<nint, bool> stillIdentifies) =>
+        preparedButton != 0
+        && ReceivesPoint(point, preparedButton)
+        && stillIdentifies(preparedButton);
 
     private static bool Available(nint element, Point point) =>
         Bounds(element, CachedBounds).Contains(point.X, point.Y)
@@ -238,14 +251,19 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
     {
         if (prepare)
         {
-            ReleasePreparedButton();
-            Marshal.AddRef(element);
-            preparedButton = element;
+            RememberButton(element);
             return null;
         }
         if (preparedButton == 0)
             return "start-point-not-ready";
         return SameButton(element) ? null : "start-point-changed";
+    }
+
+    private void RememberButton(nint element)
+    {
+        ReleasePreparedButton();
+        Marshal.AddRef(element);
+        preparedButton = element;
     }
 
     internal string? Problem(ShellHit hit)
