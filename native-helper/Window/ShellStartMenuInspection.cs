@@ -94,15 +94,19 @@ internal sealed class ShellStartMenuInspection
 
     private static StandardApp? RegisteredTile(Entry entry)
     {
-        if (!entry.IsListItem || entry.Id.Length <= 7)
+        if (!entry.IsListItem)
             return null;
-        var registered = TaskbarAppClick.IdentifyAppId(entry.Id[7..]);
+        bool pinned = entry.Id.StartsWith("tile-", StringComparison.Ordinal);
+        string tile = pinned ? entry.Id[5..] : entry.Id;
+        if (tile.Length <= 2)
+            return null;
+        var registered = TaskbarAppClick.IdentifyAppId(tile[2..]);
         bool standardTile =
-            (entry.Id[..7], registered)
+            (tile[..2], registered)
             is
-                ("tile-P~", StandardApp.Settings)
+                ("P~", StandardApp.Settings)
                 or
-                ("tile-W~", StandardApp.Explorer or StandardApp.TaskManager);
+                ("W~", StandardApp.Explorer or StandardApp.TaskManager);
         if (!standardTile)
             return null;
         var caption = entry.Caption.Split(
@@ -110,11 +114,14 @@ internal sealed class ShellStartMenuInspection
             StringSplitOptions.TrimEntries
         );
         return
-            caption is [_] or [_, "System" or "システム"]
+            ValidTileCaption(caption, pinned)
             && ShellLaunchNames.ExactTitle(caption[0]) == registered
             ? registered
             : null;
     }
+
+    private static bool ValidTileCaption(string[] caption, bool pinned) =>
+        caption is [_, "System" or "システム"] || pinned && caption.Length == 1;
 
     private static ShellLaunchItem Item(nint root, uint owner, Rectangle screen, StandardApp app) =>
         new(
