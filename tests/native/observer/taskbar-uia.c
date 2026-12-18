@@ -166,7 +166,7 @@ HRESULT WINAPI FixtureVariantClear(VARIANT *value) { return VariantClear(value);
 enum ShellTree {
     search_ready, search_no_window, search_wrong_owner, search_offscreen, search_outside,
     search_wrong_caption, search_non_invokable, search_duplicate, search_blocked, search_mixed_text,
-    search_external_overlap, search_broken,
+    search_external_overlap, search_unrelated_branch, search_broken,
     taskbar_start, taskbar_app, taskbar_background, taskbar_menu, taskbar_menu_without_settings,
     desktop_empty, quicklink_disabled
 };
@@ -175,9 +175,14 @@ static enum ShellTree shell_tree;
 enum ShellNode { shell_window, shell_branch, shell_app, shell_other, search_box, search_results,
     search_title, search_kind, search_other_title, search_other_kind, search_document,
     search_title_group, search_kind_group, search_other_title_group, search_other_kind_group, search_external_group };
-static IUIAutomationElement shell_nodes[16];
+enum { FIRST_UNRELATED_NODE = 16, SHELL_NODE_COUNT = 456 };
+static IUIAutomationElement shell_nodes[SHELL_NODE_COUNT];
+static void InitializeUnrelatedNodes(void);
 
-__declspec(dllexport) void FixtureShellTree(int tree) { shell_tree = (enum ShellTree)tree; }
+__declspec(dllexport) void FixtureShellTree(int tree) {
+    shell_tree = (enum ShellTree)tree;
+    if (shell_tree == search_unrelated_branch) InitializeUnrelatedNodes();
+}
 
 static HRESULT ShellNodeResult(int node, IUIAutomationElement **element) {
     *element = node < 0 ? NULL : &shell_nodes[node];
@@ -194,6 +199,10 @@ static HRESULT STDMETHODCALLTYPE ShellPoint(IUIAutomation *self, POINT point, IU
 }
 
 static HRESULT STDMETHODCALLTYPE ShellParent(IUIAutomationTreeWalker *self, IUIAutomationElement *node, IUIAutomationElement **element) {
+    if (shell_tree <= search_broken && node == &shell_nodes[shell_app])
+        return ShellNodeResult(search_results, element);
+    if (shell_tree <= search_broken && node == &shell_nodes[shell_other])
+        return ShellNodeResult(shell_tree == search_external_overlap ? search_external_group : search_results, element);
     return ShellNodeResult(node == &shell_nodes[shell_app] ? shell_branch : -1, element);
 }
 
@@ -203,6 +212,8 @@ static int SearchChild(enum ShellNode node) {
         -1, shell_app, -1, -1, -1, -1, search_results,
         search_title, search_kind, search_other_title, search_other_kind, shell_other
     };
+    if (node >= FIRST_UNRELATED_NODE) return -1;
+    if (node == search_external_group && shell_tree == search_unrelated_branch) return FIRST_UNRELATED_NODE;
     if (node == shell_app && shell_tree == search_mixed_text) return search_title;
     return children[node];
 }
@@ -216,7 +227,9 @@ static HRESULT STDMETHODCALLTYPE ShellChild(IUIAutomationTreeWalker *self, IUIAu
 }
 
 static int SearchSibling(enum ShellNode node) {
-    if (node == search_results && shell_tree == search_external_overlap) return search_external_group;
+    if (node >= FIRST_UNRELATED_NODE) return node + 1 < SHELL_NODE_COUNT ? node + 1 : -1;
+    if (node == search_results && (shell_tree == search_external_overlap || shell_tree == search_unrelated_branch))
+        return search_external_group;
     if (node == search_title_group) return search_kind_group;
     if (node == search_other_title_group) return search_other_kind_group;
     if (node == search_title && shell_tree == search_mixed_text) return search_kind;
@@ -256,7 +269,8 @@ static HRESULT STDMETHODCALLTYPE ShellType(IUIAutomationElement *self, CONTROLTY
         UIA_GroupControlTypeId
     };
     if (shell_tree <= search_broken) {
-        *value = search_types[self - shell_nodes];
+        int index = (int)(self - shell_nodes);
+        *value = index < FIRST_UNRELATED_NODE ? search_types[index] : UIA_GroupControlTypeId;
         return S_OK;
     }
     if (self == &shell_nodes[shell_window] || self == &shell_nodes[shell_branch]) {
@@ -388,32 +402,70 @@ static HRESULT STDMETHODCALLTYPE ShellFindItems(IUIAutomationElement *self, enum
 }
 
 static HRESULT STDMETHODCALLTYPE ShellCondition(IUIAutomation *self, PROPERTYID id, VARIANT value, IUIAutomationCondition **result) {
-    if (id != UIA_ControlTypePropertyId || V_VT(&value) != VT_I4 || V_I4(&value) != UIA_ListItemControlTypeId)
+    if (id != UIA_ControlTypePropertyId || V_VT(&value) != VT_I4)
         return E_INVALIDARG;
     references++;
     *result = &condition;
     return S_OK;
 }
 
+static HRESULT STDMETHODCALLTYPE ShellOr(IUIAutomation *self, IUIAutomationCondition **items,
+    int count, IUIAutomationCondition **result) {
+    if (count != 4) return E_INVALIDARG;
+    references++;
+    *result = &condition;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ShellActionCount(IUIAutomationElementArray *self, int *count) {
+    *count = shell_tree == search_external_overlap || shell_tree == search_duplicate ||
+        shell_tree == search_blocked ? 2 : 1;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ShellActionAt(IUIAutomationElementArray *self, int index,
+    IUIAutomationElement **item) {
+    return ShellNodeResult(index == 0 ? shell_app : shell_other, item);
+}
+
+static IUIAutomationElementArrayVtbl shell_action_array_vtable = {
+    .Release = ReleaseArray, .get_Length = ShellActionCount, .GetElement = ShellActionAt
+};
+static IUIAutomationElementArray shell_action_array = { &shell_action_array_vtable };
+
+static HRESULT STDMETHODCALLTYPE ShellFindActions(IUIAutomationElement *self, enum TreeScope scope,
+    IUIAutomationCondition *filter, IUIAutomationElementArray **items) {
+    if (self != &shell_nodes[search_document] || scope != TreeScope_Descendants || filter != &condition)
+        return E_INVALIDARG;
+    references++;
+    *items = &shell_action_array;
+    return S_OK;
+}
+
 static IUIAutomationElementVtbl shell_element_vtable = {
     .AddRef = AddRefElement, .Release = ReleaseElement, .FindAllBuildCache = ShellFindItems, .GetCurrentPattern = ShellPattern,
+    .FindAll = ShellFindActions,
     .get_CurrentProcessId = ShellOwner, .get_CurrentControlType = ShellType,
     .get_CurrentIsEnabled = Enabled, .get_CurrentIsOffscreen = ShellOffscreen,
     .get_CurrentAutomationId = ShellId, .get_CurrentClassName = ShellClass,
     .get_CurrentName = ShellLabel, .get_CurrentBoundingRectangle = ShellRectangle,
     .get_CurrentAriaRole = ShellRole, .get_CurrentControllerFor = ShellController
 };
-static IUIAutomationElement shell_nodes[16] = {
+static IUIAutomationElement shell_nodes[SHELL_NODE_COUNT] = {
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }
 };
+static void InitializeUnrelatedNodes(void) {
+    for (int i = FIRST_UNRELATED_NODE; i < SHELL_NODE_COUNT; i++)
+        shell_nodes[i].lpVtbl = &shell_element_vtable;
+}
 static IUIAutomationVtbl shell_automation_vtable = {
     .Release = ReleaseAutomation, .ElementFromHandle = ShellHandle, .ElementFromPoint = ShellPoint,
     .get_ControlViewWalker = ShellWalker, .get_RawViewWalker = ShellWalker, .CreateCacheRequest = CreateCache,
-    .CreatePropertyCondition = ShellCondition
+    .CreatePropertyCondition = ShellCondition, .CreateOrConditionFromNativeArray = ShellOr
 };
 static IUIAutomation shell_automation = { &shell_automation_vtable };
 

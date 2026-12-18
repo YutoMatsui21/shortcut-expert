@@ -39,6 +39,7 @@ internal static partial class ShellInspectionFixtures
         SearchBlocked,
         SearchMixedText,
         SearchExternalOverlap,
+        SearchUnrelatedBranch,
         SearchBroken,
         TaskbarStart,
         TaskbarApp,
@@ -300,6 +301,8 @@ internal static partial class ShellInspectionFixtures
                     }
             );
             Check(hit.Stage == ShellReadStage.VerifiedItem);
+            FixtureShellTree(ShellTree.SearchUnrelatedBranch);
+            Check(reader.Read(TestTarget()).Item?.App == StandardApp.Settings);
 
             foreach (
                 var (tree, stage) in new[]

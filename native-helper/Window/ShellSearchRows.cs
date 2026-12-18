@@ -63,8 +63,6 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
         int type = Type(node);
         if (type == ListItemType && Text(node, 45) == "option")
             return ReadOption(node);
-        if (IndependentAction(node))
-            AddBlocker(node);
         return Children(walker, node).All(child => Read(child, depth + 1));
     }
 
@@ -86,7 +84,7 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
             return false;
         var app = AppFromText(caption, text);
         Rows.Add(new(bounds, app));
-        return app is null || ReadAlternativeActions(row, 0);
+        return true;
     }
 
     private static bool TargetAction(nint row, string caption) =>
@@ -103,62 +101,13 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
     private static bool SiblingGroups(Branch title, Branch kind) =>
         title.Group != kind.Group && title.Parent >= 0 && title.Parent == kind.Parent;
 
-    private bool ReadAlternativeActions(nint node, int depth)
-    {
-        foreach (var child in Children(walker, node))
-        {
-            if (!budget.Take(depth))
-                return false;
-            if (Offscreen(child))
-                continue;
-            if (IndependentAction(child))
-                AddBlocker(child);
-            else if (!ReadAlternativeActions(child, depth + 1))
-                return false;
-        }
-        return true;
-    }
-
-    private static bool IndependentAction(nint node) =>
-        Type(node) is (ButtonType or MenuItemType or 50005) && Invokable(node);
-
-    internal bool ReadObstacles(nint document, Func<nint, bool> alreadyScanned)
-    {
-        var area = Rows.Where(row => row.App is not null)
+    internal Rectangle AppArea() =>
+        Rows.Where(row => row.App is not null)
             .Select(row => row.Bounds)
             .Aggregate(System.Drawing.Rectangle.Empty, IncludeBounds);
-        return area.IsEmpty || ReadObstacles(document, alreadyScanned, area, 0);
-    }
 
     private static Rectangle IncludeBounds(Rectangle area, Rectangle bounds) =>
         area.IsEmpty ? bounds : System.Drawing.Rectangle.Union(area, bounds);
-
-    private bool ReadObstacles(
-        nint node,
-        Func<nint, bool> alreadyScanned,
-        Rectangle area,
-        int depth
-    )
-    {
-        if (!budget.Take(depth))
-            return false;
-        int type = Type(node);
-        // The results list has already been scanned. Its cached bounds need
-        // to compete with any separate actions in the same Search document.
-        if (type == 50008 && alreadyScanned(node))
-            return true;
-        if (IndependentAction(node) || type == ListItemType && Invokable(node))
-            AddOverlappingBlocker(node, area);
-        return Children(walker, node)
-            .All(child => ReadObstacles(child, alreadyScanned, area, depth + 1));
-    }
-
-    private void AddOverlappingBlocker(nint node, Rectangle area)
-    {
-        var bounds = VisibleBounds(node);
-        if (area.IntersectsWith(bounds))
-            Rows.Add(new(bounds, null));
-    }
 
     private Rectangle VisibleBounds(nint node)
     {
@@ -166,13 +115,6 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
             return System.Drawing.Rectangle.Empty;
         var bounds = System.Drawing.Rectangle.Intersect(viewport, Rectangle(node));
         return bounds.Width > 0 && bounds.Height > 0 ? bounds : System.Drawing.Rectangle.Empty;
-    }
-
-    private void AddBlocker(nint element)
-    {
-        var overlap = VisibleBounds(element);
-        if (!overlap.IsEmpty)
-            Rows.Add(new(overlap, null));
     }
 
     private bool ReadText(nint node, Rectangle bounds, List<RowText> text, Branch branch)
