@@ -29,31 +29,43 @@ internal sealed class ShellSearchActions(nint client, nint walker)
             using var element = ArrayElement(actions, index);
             if (element.Value == 0)
                 return false;
-            if (Blocker(element.Value, results.Value, area, scan.CardButtons) is { } blocker)
-                scan.Rows.Add(blocker);
+            ReadAction(element.Value, results.Value, area, scan);
         }
         return true;
     }
 
-    private ShellSearchRow? Blocker(
-        nint element,
-        nint results,
-        Rectangle area,
-        IReadOnlyList<(Reference Element, Rectangle Bounds)> cardButtons
-    )
+    private void ReadAction(nint element, nint results, Rectangle area, ShellSearchRows scan)
     {
         var bounds = Bounds(element, CachedBounds);
         if (!area.IntersectsWith(bounds) || Int(element, CachedOffscreen) != 0)
-            return null;
-        if (
-            !Invokable(element)
-            || IsScannedResult(element, results)
-            || cardButtons.Any(button =>
-                bounds == button.Bounds && SameElement(client, element, button.Element.Value)
-            )
-        )
-            return null;
-        return new(bounds, null);
+            return;
+        if (!Invokable(element) || IsScannedResult(element, results))
+            return;
+        var card = scan.CardButtons.Find(button =>
+            bounds == button.Bounds && SameElement(client, element, button.Element.Value)
+        );
+        if (card is null)
+            scan.Rows.Add(new(bounds, null));
+        else
+            KeepOutside(card, scan.Rows);
+    }
+
+    // The button can protrude from its owning row. Its excess cannot be clicked
+    // as that card, but it can still consume a click meant for a nearby result.
+    private static void KeepOutside(ShellSearchCardAction card, List<ShellSearchRow> rows)
+    {
+        var outer = card.Bounds;
+        var inner = card.AcceptedBounds;
+        Rectangle[] edges =
+        [
+            System.Drawing.Rectangle.FromLTRB(outer.Left, outer.Top, outer.Right, inner.Top),
+            System.Drawing.Rectangle.FromLTRB(outer.Left, inner.Bottom, outer.Right, outer.Bottom),
+            System.Drawing.Rectangle.FromLTRB(outer.Left, inner.Top, inner.Left, inner.Bottom),
+            System.Drawing.Rectangle.FromLTRB(inner.Right, inner.Top, outer.Right, inner.Bottom),
+        ];
+        foreach (var edge in edges)
+            if (edge.Width > 0 && edge.Height > 0)
+                rows.Add(new(edge, null));
     }
 
     private bool IsScannedResult(nint element, nint results)

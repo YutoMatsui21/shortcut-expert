@@ -6,7 +6,7 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
 {
     private readonly Reference automation;
     private readonly Reference pointProperties;
-    private nint Client => automation.Value;
+    internal nint Client => automation.Value;
     private nint preparedButton;
 
     internal NativeTaskbarPoint()

@@ -164,15 +164,10 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
 
     private async Task RehideExplorer()
     {
-        try
-        {
-            await trial.Focus(launched);
-        }
-        finally
-        {
-            Require(IsLaunchedWindow());
-            Require(ShowWindowAsync(launched, 0)); // SW_HIDE, returning this same HWND to its prior state.
-        }
+        await trial.Focus(launched);
+        Require(IsLaunchedWindow());
+        trial.Guard(trial.Anchor.Handle);
+        Require(ShowWindowAsync(launched, 0)); // SW_HIDE, returning this same HWND to its prior state.
     }
 
     private static bool HasExisting(string tool)

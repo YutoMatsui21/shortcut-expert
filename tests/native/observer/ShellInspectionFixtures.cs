@@ -44,6 +44,7 @@ internal static partial class ShellInspectionFixtures
         SearchTop,
         SearchRecentSettingsPage,
         SearchTopBlocked,
+        SearchTopProtrusion,
         SearchBroken,
         TaskbarStart,
         TaskbarApp,
@@ -429,6 +430,30 @@ internal static partial class ShellInspectionFixtures
             Check(reader.Read(TestTarget()).Item is null);
             Check(FixtureTaskbarReferences() == 1);
         }
+        FixtureShellTree(ShellTree.SearchTopProtrusion);
+        Check(reader.Read(TestTarget()).Item?.App == StandardApp.Settings);
+        Check(
+            reader
+                .Read(
+                    TestTarget() with
+                    {
+                        Point = new() { X = 50, Y = 20 },
+                    }
+                )
+                .Item
+                is null
+        );
+        Check(
+            reader
+                .Read(
+                    TestTarget() with
+                    {
+                        Point = new() { X = 65, Y = 20 },
+                    }
+                )
+                .Item?.App == StandardApp.Explorer
+        );
+        Check(FixtureTaskbarReferences() == 1);
     }
 
     private static void SearchResultNames()

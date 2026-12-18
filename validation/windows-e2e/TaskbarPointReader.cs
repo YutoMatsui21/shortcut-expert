@@ -9,6 +9,8 @@ internal enum ShellPoint
     Start,
     Search,
     OtherCategory,
+    StandardStartPinned,
+    StandardStartAll,
 }
 
 internal readonly record struct TaskbarNumber(int Slot, bool Empty)
@@ -80,6 +82,8 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             ShellPoint.Start => "start-",
             ShellPoint.Search => "search-",
             ShellPoint.OtherCategory => "category-",
+            ShellPoint.StandardStartPinned => "standard-pinned-",
+            ShellPoint.StandardStartAll => "standard-all-",
             _ => "",
         };
         string mode = phase == Phase.Prepare ? "prepare" : "press";
@@ -135,6 +139,21 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return Invalid;
         if (!nint.TryParse(handle, out nint window))
             return Invalid;
+        if (
+            mode
+            is "standard-pinned-prepare"
+                or "standard-pinned-press"
+                or "standard-all-prepare"
+                or "standard-all-press"
+        )
+            return CheckStandardStart(
+                native,
+                window,
+                first,
+                second,
+                id,
+                mode.StartsWith("standard-pinned-", StringComparison.Ordinal)
+            );
         if (ParseFixture(id) is not { } app)
             return Invalid;
         if (mode is "number" or "press-number")
@@ -148,6 +167,25 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             mode.EndsWith("prepare", StringComparison.Ordinal)
         );
         return InspectPoint(native, mode, hit);
+    }
+
+    private static string CheckStandardStart(
+        NativeTaskbarPoint native,
+        nint window,
+        string x,
+        string y,
+        string app,
+        bool pinned
+    )
+    {
+        if (!int.TryParse(x, out int left) || !int.TryParse(y, out int top))
+            return Invalid;
+        var point = new Point(left, top);
+        if (ShellSurface.Owner(window) != ShellSurface.Start || NativeHitRoot(point) != window)
+            return "start-surface-changed";
+        return StandardStartItems.Matches(native.Client, window, app, pinned, point)
+            ? "matched"
+            : "start-standard-target-changed";
     }
 
     private static ShellFixture? ParseFixture(string appId)

@@ -14,6 +14,12 @@ internal enum ShellSearchSection
 
 internal sealed record ShellSearchCardHit(Rectangle Bounds, ShellSearchSection Section);
 
+internal sealed record ShellSearchCardAction(
+    Reference Element,
+    Rectangle Bounds,
+    Rectangle AcceptedBounds
+);
+
 internal sealed record ShellSearchRow(
     Rectangle Bounds,
     StandardApp? App,
@@ -72,7 +78,7 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
 
     private int group;
     internal List<ShellSearchRow> Rows { get; } = [];
-    internal List<(Reference Element, Rectangle Bounds)> CardButtons { get; } = [];
+    internal List<ShellSearchCardAction> CardButtons { get; } = [];
 
     internal bool Read(nint node, int depth, nint parent = 0)
     {
@@ -126,7 +132,7 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
                 new(bounds, ShellSearchApp.CardApp(caption, section), new(card.Bounds, section))
             );
             System.Runtime.InteropServices.Marshal.AddRef(button.Value);
-            CardButtons.Add((button, card.ElementBounds));
+            CardButtons.Add(new(button, card.ElementBounds, card.Bounds));
         }
         return budget.Active;
     }

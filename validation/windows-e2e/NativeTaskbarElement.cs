@@ -27,6 +27,19 @@ internal sealed partial class NativeTaskbarPoint
         return new Reference(FindUnique(root, query.Value));
     }
 
+    internal static Reference FindId(nint client, nint root, string id)
+    {
+        using var query = StringCondition(client, id);
+        Marshal.ThrowExceptionForHR(Method<FindAll>(root, 6)(root, 4, query.Value, out nint array));
+        return new(array);
+    }
+
+    internal static Reference ElementAt(nint array, int index)
+    {
+        Marshal.ThrowExceptionForHR(Method<ArrayElement>(array, 4)(array, index, out nint element));
+        return new(element);
+    }
+
     private static nint FindUnique(nint root, nint condition)
     {
         Marshal.ThrowExceptionForHR(Method<FindAll>(root, 6)(root, 4, condition, out nint array));
