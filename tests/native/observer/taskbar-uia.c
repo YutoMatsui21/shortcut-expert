@@ -174,8 +174,8 @@ static enum ShellTree shell_tree;
 
 enum ShellNode { shell_window, shell_branch, shell_app, shell_other, search_box, search_results,
     search_title, search_kind, search_other_title, search_other_kind, search_document,
-    search_title_group, search_kind_group, search_other_title_group, search_other_kind_group };
-static IUIAutomationElement shell_nodes[15];
+    search_title_group, search_kind_group, search_other_title_group, search_other_kind_group, search_external_group };
+static IUIAutomationElement shell_nodes[16];
 
 __declspec(dllexport) void FixtureShellTree(int tree) { shell_tree = (enum ShellTree)tree; }
 
@@ -201,7 +201,7 @@ static int SearchChild(enum ShellNode node) {
     static const int children[] = {
         search_box, search_document, search_title_group, search_other_title_group,
         -1, shell_app, -1, -1, -1, -1, search_results,
-        search_title, search_kind, search_other_title, search_other_kind
+        search_title, search_kind, search_other_title, search_other_kind, shell_other
     };
     if (node == shell_app && shell_tree == search_mixed_text) return search_title;
     return children[node];
@@ -216,7 +216,7 @@ static HRESULT STDMETHODCALLTYPE ShellChild(IUIAutomationTreeWalker *self, IUIAu
 }
 
 static int SearchSibling(enum ShellNode node) {
-    if (node == search_results && shell_tree == search_external_overlap) return shell_other;
+    if (node == search_results && shell_tree == search_external_overlap) return search_external_group;
     if (node == search_title_group) return search_kind_group;
     if (node == search_other_title_group) return search_other_kind_group;
     if (node == search_title && shell_tree == search_mixed_text) return search_kind;
@@ -252,7 +252,8 @@ static HRESULT STDMETHODCALLTYPE ShellType(IUIAutomationElement *self, CONTROLTY
         UIA_GroupControlTypeId, UIA_PaneControlTypeId, UIA_ListItemControlTypeId, UIA_ListItemControlTypeId,
         UIA_EditControlTypeId, UIA_ListControlTypeId, UIA_TextControlTypeId, UIA_TextControlTypeId,
         UIA_TextControlTypeId, UIA_TextControlTypeId, UIA_DocumentControlTypeId,
-        UIA_GroupControlTypeId, UIA_GroupControlTypeId, UIA_GroupControlTypeId, UIA_GroupControlTypeId
+        UIA_GroupControlTypeId, UIA_GroupControlTypeId, UIA_GroupControlTypeId, UIA_GroupControlTypeId,
+        UIA_GroupControlTypeId
     };
     if (shell_tree <= search_broken) {
         *value = search_types[self - shell_nodes];
@@ -323,6 +324,7 @@ static HRESULT STDMETHODCALLTYPE ShellOffscreen(IUIAutomationElement *self, BOOL
 
 static HRESULT STDMETHODCALLTYPE ShellRectangle(IUIAutomationElement *self, RECT *rect) {
     *rect = (RECT){ 0, 0, 80, 80 };
+    if (self == &shell_nodes[search_external_group]) *rect = (RECT){ 100, 100, 120, 120 };
     if (self == &shell_nodes[shell_branch]) *rect = (RECT){ 0, 0, 0, 0 };
     if (shell_tree == search_outside && self == &shell_nodes[shell_app]) *rect = (RECT){ 100, 100, 120, 120 };
     return S_OK;
@@ -401,11 +403,12 @@ static IUIAutomationElementVtbl shell_element_vtable = {
     .get_CurrentName = ShellLabel, .get_CurrentBoundingRectangle = ShellRectangle,
     .get_CurrentAriaRole = ShellRole, .get_CurrentControllerFor = ShellController
 };
-static IUIAutomationElement shell_nodes[15] = {
+static IUIAutomationElement shell_nodes[16] = {
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
-    { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }
+    { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
+    { &shell_element_vtable }
 };
 static IUIAutomationVtbl shell_automation_vtable = {
     .Release = ReleaseAutomation, .ElementFromHandle = ShellHandle, .ElementFromPoint = ShellPoint,

@@ -142,26 +142,22 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
     {
         if (!budget.Take(depth))
             return false;
-        if (!CanOverlap(node, area))
-            return true;
         int type = Type(node);
         // The results list has already been scanned. Its cached bounds need
         // to compete with any separate actions in the same Search document.
         if (type == 50008 && alreadyScanned(node))
             return true;
         if (IndependentAction(node) || type == ListItemType && Invokable(node))
-            AddBlocker(node);
+            AddOverlappingBlocker(node, area);
         return Children(walker, node)
             .All(child => ReadObstacles(child, alreadyScanned, area, depth + 1));
     }
 
-    private static bool CanOverlap(nint node, Rectangle area)
+    private void AddOverlappingBlocker(nint node, Rectangle area)
     {
-        var bounds = Rectangle(node);
-        // Providers can omit the rectangle of an intermediary group.
-        if (bounds.Width <= 0 || bounds.Height <= 0)
-            return true;
-        return area.IntersectsWith(bounds);
+        var bounds = VisibleBounds(node);
+        if (area.IntersectsWith(bounds))
+            Rows.Add(new(bounds, null));
     }
 
     private Rectangle VisibleBounds(nint node)
