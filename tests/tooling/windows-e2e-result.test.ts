@@ -457,26 +457,6 @@ void test("launching through a menu requires the right route, a new window, and 
   }
   const systemTool = { route: "settings", opened: true, closed: true };
   assert.equal(shellPassed("settings", { ...result, systemTool }), true);
-  const searchRoute = "search-settings-click";
-  const observed = {
-    evidence: {
-      results: [{ kind: "standard-app-launch", route: "search-click" }],
-    },
-  };
-  for (const [candidates, expected] of [
-    [[observed], true],
-    [[], false],
-    [[observed, observed], false],
-  ] as const) {
-    assert.equal(
-      shellPassed(searchRoute, {
-        ...result,
-        systemTool,
-        launch: { via: searchRoute, candidates },
-      }),
-      expected,
-    );
-  }
   assert.equal(shellPassed("explorer", { ...result, systemTool }), false);
   assert.equal(
     shellPassed("settings", {
@@ -1092,4 +1072,31 @@ void test("a read-only route inventory is never evidence of a successful action"
     { code: 0, stdout },
   ])
     assert.throws(() => checkReadiness(broken, {}));
+});
+
+void test("a standard Search click requires exactly one native launch proof", () => {
+  const searchRoute = "search-settings-click";
+  const observed = {
+    evidence: {
+      results: [{ kind: "standard-app-launch", route: "search-click" }],
+    },
+  };
+  for (const [candidates, expected] of [
+    [[observed], true],
+    [[], false],
+    [[observed, observed], false],
+  ] as const) {
+    assert.equal(
+      shellPassed(searchRoute, {
+        code: 0,
+        interrupted: false,
+        releaseUnconfirmed: false,
+        foregroundRestored: true,
+        shellRestored: true,
+        systemTool: { opened: true, closed: true },
+        launch: { via: searchRoute, candidates },
+      }),
+      expected,
+    );
+  }
 });

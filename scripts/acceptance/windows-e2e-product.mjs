@@ -16,8 +16,9 @@ import {
   persistedCountsMatch,
 } from "./windows-e2e-result.mjs";
 import {
-  recordSearchLaunch,
+  checkSearchRecord,
   searchLaunchCodes,
+  searchLaunchPassed,
 } from "./windows-e2e-search-launch.mjs";
 import { taskbarPointer, matchingTaskbarSlot } from "./windows-e2e-taskbar.mjs";
 
@@ -350,18 +351,11 @@ export async function runShell(config, shellRoute, report, measure) {
   if (failure) throw failure;
   if (!shellPassed(shellRoute, report.shell))
     throw new ValidationFailure("shell-evidence-mismatch");
-  const expected = searchLaunchCodes[shellRoute];
-  if (expected) {
-    const candidates = report.shell.launch.candidates;
-    delete report.shell.launch.candidates;
-    report.records = await recordSearchLaunch(
-      join(config.work, `${shellRoute}-${report.iteration}`),
-      candidates,
-      expected,
-    );
-    if (!report.records.passed)
-      throw new ValidationFailure("search-sqlite-counts-mismatch");
-  }
+  if (
+    shellRoute in searchLaunchCodes &&
+    !(await checkSearchRecord(config, shellRoute, report))
+  )
+    throw new ValidationFailure("search-sqlite-counts-mismatch");
   return reason;
 }
 
@@ -434,17 +428,7 @@ export function shellPassed(route, proof) {
       proof.launch?.via === route &&
       confirmed(proof.launch, "shellItem", "helperItem")
     );
-  if (route in searchLaunchCodes)
-    return (
-      proof.launch?.via === route &&
-      confirmed(proof.systemTool, "opened", "closed") &&
-      Array.isArray(proof.launch.candidates) &&
-      proof.launch.candidates.length === 1 &&
-      proof.launch.candidates[0]?.evidence?.results?.some(
-        (item) =>
-          item.route === "search-click" && item.kind === "standard-app-launch",
-      ) === true
-    );
+  if (route in searchLaunchCodes) return searchLaunchPassed(route, proof);
   if (["settings", "explorer", "task-manager"].includes(route))
     return (
       proof.systemTool?.route === route &&

@@ -350,10 +350,11 @@ internal static partial class ShellInspectionFixtures
                 == StandardApp.Explorer
         );
         Check(
-            ShellSearchApp.Identify("Task Manager, App", ["Task Manager", "App"])
+            ShellSearchApp.Identify("Task Manager, System", ["Task Manager", "System"])
                 == StandardApp.TaskManager
         );
         Check(ShellSearchApp.Identify("Settings, App", ["Settings"]) is null);
+        Check(ShellSearchApp.Identify("Settings, App", ["Settings", "App"]) is null);
         Check(ShellSearchApp.Identify("Settings, App", ["Settings", "System setting"]) is null);
         Check(ShellSearchApp.Identify("Settings, Web", ["Settings", "App"]) is null);
         Check(ShellSearchApp.Identify("Settings, App", ["Settings for Windows", "App"]) is null);

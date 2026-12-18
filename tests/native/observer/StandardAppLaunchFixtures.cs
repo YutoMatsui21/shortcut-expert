@@ -252,7 +252,7 @@ internal static partial class Program
     }
 
     private static ShellSearchView SearchView(StandardApp? app = StandardApp.Settings) =>
-        new(SearchSurface, 715, [new(0, 0, 40, 40, app)]);
+        new(SearchSurface, 715, [new(new(0, 0, 40, 40), app)]);
 
     private static void SearchViewLaunch()
     {
@@ -336,7 +336,7 @@ internal static partial class Program
         var overlapping = new ShellSearchView(
             SearchSurface,
             715,
-            [new(0, 0, 20, 20, StandardApp.Settings), new(0, 0, 30, 30, null)]
+            [new(new(0, 0, 20, 20), StandardApp.Settings), new(new(0, 0, 30, 30), null)]
         );
         Equal<ShellLaunchItem?>(null, overlapping.At(point));
     }

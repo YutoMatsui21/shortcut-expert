@@ -79,7 +79,8 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             throw new InvalidOperationException();
         using var permit = acceptance.Permit(host, match);
         Require(permit is not null);
-        await tool.ClickSearch(foreground, host, match);
+        var click = FixtureGesture.ClickOther(match, host, searchPointCurrent: acceptance.Current);
+        await tool.ClickSearch(foreground, click);
     }
 
     internal async Task ReadSettings()

@@ -10,12 +10,12 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
     private Process? worker;
     private bool disposed;
     internal int? ProcessId => worker?.Id;
-    internal bool IsRunning
+    internal int? ExitedProcess
     {
         get
         {
             lock (gate)
-                return worker is { HasExited: false };
+                return worker is { HasExited: true } process ? process.Id : null;
         }
     }
 

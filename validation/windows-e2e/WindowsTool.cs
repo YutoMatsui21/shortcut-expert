@@ -67,7 +67,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         await VerifyOpened();
     }
 
-    internal async Task ClickSearch(nint source, nint host, E2EWin32.Point point)
+    internal async Task ClickSearch(nint source, FixtureGesture click)
     {
         if (Blocker(route) is { } reason)
         {
@@ -76,7 +76,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         }
         trial.Stage = "search-standard-click";
         long before = Environment.TickCount64;
-        await trial.Input(source, FixtureGesture.ClickOther(point, host));
+        await trial.Input(source, click);
         await VerifyOpened();
         foregroundDelayMs = Environment.TickCount64 - before;
     }

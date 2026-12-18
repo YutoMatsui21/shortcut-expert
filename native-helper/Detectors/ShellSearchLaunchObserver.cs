@@ -20,6 +20,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     private bool retry;
     private bool detach;
     private bool started;
+    private int? lastWorkerExit;
     private Pending? pending;
     internal nint Root { get; private set; }
     internal long Revision => revision;
@@ -70,27 +71,30 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         }
         if (Root == 0)
             return;
-        if (
-            notification.IsWindow
-            && window == Root
-            && kind is EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED or EVENT_OBJECT_DESTROY
-        )
+        if (ClosesSearch(notification))
         {
             Foreground(0);
             return;
         }
-        if (
-            kind
-                is EVENT_OBJECT_VALUECHANGE
-                    or EVENT_OBJECT_REORDER
-                    or EVENT_OBJECT_CONTENTSCROLLED
-                    or EVENT_OBJECT_SHOW
-                    or EVENT_OBJECT_HIDE
-                    or EVENT_OBJECT_LOCATIONCHANGE
-            && (window == Root || GetAncestor(window, GA_ROOT) == Root)
-        )
+        if (ChangesView(kind) && InSearch(window))
             Invalidate();
     }
+
+    private bool ClosesSearch(Observer.WindowEvent notification) =>
+        notification.IsWindow
+        && notification.Window == Root
+        && notification.Kind is EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED or EVENT_OBJECT_DESTROY;
+
+    private bool InSearch(nint window) => window == Root || GetAncestor(window, GA_ROOT) == Root;
+
+    private static bool ChangesView(uint kind) =>
+        kind
+            is EVENT_OBJECT_VALUECHANGE
+                or EVENT_OBJECT_REORDER
+                or EVENT_OBJECT_CONTENTSCROLLED
+                or EVENT_OBJECT_SHOW
+                or EVENT_OBJECT_HIDE
+                or EVENT_OBJECT_LOCATIONCHANGE;
 
     internal void Invalidate()
     {
@@ -136,11 +140,18 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
 
     private void ReadChanges()
     {
-        if (
-            Root != 0
-            && (changed?.WaitOne(0) == true || view is not null && worker?.IsRunning == false)
-        )
+        if (Root == 0)
+            return;
+        if (changed?.WaitOne(0) == true || WorkerExited())
             Invalidate();
+    }
+
+    private bool WorkerExited()
+    {
+        if (worker?.ExitedProcess is not { } exited || exited == lastWorkerExit)
+            return false;
+        lastWorkerExit = exited;
+        return true;
     }
 
     private void TakeReply()
@@ -148,30 +159,42 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         if (pending is not { Task.IsCompleted: true } reply)
             return;
         pending = null;
-        if (reply.Root == 0 || reply.Root != Root || reply.Revision != revision)
+        if (!MatchesRequest(reply))
             return;
-        if (
-            reply.Task.IsCompletedSuccessfully
-            && reply.Task.Result is { } result
-            && result.Root == Root.ToInt64()
-            && clock() - reply.At is >= 0 and <= ReadDeadlineMs
-        )
-        {
-            view = result;
-            diagnostic?.Invoke(WindowDiagnosticReason.SearchViewAccepted);
+        if (Accept(reply))
             return;
-        }
         requested = retry;
         diagnostic?.Invoke(WindowDiagnosticReason.SearchViewUnavailable);
         retry = false;
         readyAt = clock() + LayoutSettleMs;
     }
 
+    private bool MatchesRequest(Pending reply) =>
+        Root != 0 && reply.Root == Root && reply.Revision == revision;
+
+    private bool Accept(Pending reply)
+    {
+        if (clock() - reply.At is < 0 or > ReadDeadlineMs)
+            return false;
+        if (!reply.Task.IsCompletedSuccessfully)
+            return false;
+        if (reply.Task.Result is { } result && result.Root == Root.ToInt64())
+        {
+            view = result;
+            diagnostic?.Invoke(WindowDiagnosticReason.SearchViewAccepted);
+            return true;
+        }
+        return false;
+    }
+
     private async Task<ShellSearchView?> Read(nint root) =>
         read is not null
             ? await read(root)
             : (
-                await worker!.Read<ShellSearchInspection.Reply>($"{root.ToInt64()} {signalId:N}")
+                await worker!.Read<ShellSearchInspection.Reply>(
+                    $"{root.ToInt64()} {signalId:N}",
+                    startIfMissing: root != 0
+                )
             )?.View;
 
     public void Dispose()

@@ -4,15 +4,21 @@ internal static class ShellSearchApp
 {
     internal static StandardApp? Identify(string name, IReadOnlyList<string> text)
     {
-        if (text.Count < 2 || text[1] is not ("System" or "App" or "システム" or "アプリ"))
+        if (!HasAppType(text))
             return null;
         var parts = Parts(name);
-        if (parts.Length < 2 || parts[0] != text[0] || parts[1] != text[1])
-            return null;
-        return App(text[0]);
+        return SameLabel(parts, text) ? App(text[0]) : null;
     }
 
     internal static bool HasTargetName(string name) => App(Parts(name)[0]) is not null;
+
+    // The three Windows tools were exposed as System in both search views.
+    // A generic App result can be a user shortcut with the same name.
+    private static bool HasAppType(IReadOnlyList<string> text) =>
+        text.Count >= 2 && text[1] is "System" or "システム";
+
+    private static bool SameLabel(string[] parts, IReadOnlyList<string> text) =>
+        parts is [var title, var type, ..] && title == text[0] && type == text[1];
 
     private static string[] Parts(string name) =>
         name.Split([',', '、', '，', '\n', '\r'], StringSplitOptions.TrimEntries);

@@ -196,33 +196,35 @@ static HRESULT STDMETHODCALLTYPE ShellParent(IUIAutomationTreeWalker *self, IUIA
     return ShellNodeResult(node == &shell_nodes[shell_app] ? shell_branch : -1, element);
 }
 
+static int SearchChild(enum ShellNode node) {
+    static const int children[] = {
+        search_box, search_document, search_title_group, search_other_title_group,
+        -1, shell_app, -1, -1, -1, -1, search_results,
+        search_title, search_kind, search_other_title, search_other_kind
+    };
+    if (node == shell_app && shell_tree == search_mixed_text) return search_title;
+    return children[node];
+}
+
 static HRESULT STDMETHODCALLTYPE ShellChild(IUIAutomationTreeWalker *self, IUIAutomationElement *node, IUIAutomationElement **element) {
     if (shell_tree == search_broken) return E_FAIL;
-    if (shell_tree <= search_broken) {
-        if (node == &shell_nodes[shell_window]) return ShellNodeResult(search_box, element);
-        if (node == &shell_nodes[shell_branch]) return ShellNodeResult(search_document, element);
-        if (node == &shell_nodes[search_document]) return ShellNodeResult(search_results, element);
-        if (node == &shell_nodes[search_results]) return ShellNodeResult(shell_app, element);
-        if (node == &shell_nodes[shell_app])
-            return ShellNodeResult(shell_tree == search_mixed_text ? search_title : search_title_group, element);
-        if (node == &shell_nodes[shell_other]) return ShellNodeResult(search_other_title_group, element);
-        if (node == &shell_nodes[search_title_group]) return ShellNodeResult(search_title, element);
-        if (node == &shell_nodes[search_kind_group]) return ShellNodeResult(search_kind, element);
-        if (node == &shell_nodes[search_other_title_group]) return ShellNodeResult(search_other_title, element);
-        if (node == &shell_nodes[search_other_kind_group]) return ShellNodeResult(search_other_kind, element);
-    }
+    if (shell_tree <= search_broken) return ShellNodeResult(SearchChild(node - shell_nodes), element);
     if (node == &shell_nodes[shell_window]) return ShellNodeResult(shell_branch, element);
     if (node == &shell_nodes[shell_branch]) return ShellNodeResult(shell_app, element);
     return ShellNodeResult(-1, element);
 }
 
+static int SearchSibling(enum ShellNode node) {
+    if (node == search_title_group) return search_kind_group;
+    if (node == search_other_title_group) return search_other_kind_group;
+    if (node == search_title && shell_tree == search_mixed_text) return search_kind;
+    if (node != shell_app) return -1;
+    return shell_tree == search_duplicate || shell_tree == search_blocked ? shell_other : -1;
+}
+
 static HRESULT STDMETHODCALLTYPE ShellSibling(IUIAutomationTreeWalker *self, IUIAutomationElement *node, IUIAutomationElement **element) {
-    BOOL has_other = shell_tree == search_duplicate || shell_tree == search_blocked || shell_tree == taskbar_menu;
-    if (node == &shell_nodes[search_title] && shell_tree == search_mixed_text)
-        return ShellNodeResult(search_kind, element);
-    if (node == &shell_nodes[search_title_group]) return ShellNodeResult(search_kind_group, element);
-    if (node == &shell_nodes[search_other_title_group]) return ShellNodeResult(search_other_kind_group, element);
-    return ShellNodeResult(node == &shell_nodes[shell_app] && has_other ? shell_other : -1, element);
+    if (shell_tree <= search_broken) return ShellNodeResult(SearchSibling(node - shell_nodes), element);
+    return ShellNodeResult(node == &shell_nodes[shell_app] && shell_tree == taskbar_menu ? shell_other : -1, element);
 }
 
 static ULONG STDMETHODCALLTYPE ReleaseWalker(IUIAutomationTreeWalker *self) { return --references; }
@@ -244,11 +246,16 @@ static HRESULT STDMETHODCALLTYPE ShellOwner(IUIAutomationElement *self, int *val
 }
 
 static HRESULT STDMETHODCALLTYPE ShellType(IUIAutomationElement *self, CONTROLTYPEID *value) {
-    if (self == &shell_nodes[search_box]) { *value = UIA_EditControlTypeId; return S_OK; }
-    if (self == &shell_nodes[search_document]) { *value = UIA_DocumentControlTypeId; return S_OK; }
-    if (self == &shell_nodes[search_results]) { *value = UIA_ListControlTypeId; return S_OK; }
-    if (self >= &shell_nodes[search_title_group]) { *value = UIA_GroupControlTypeId; return S_OK; }
-    if (self >= &shell_nodes[search_title]) { *value = UIA_TextControlTypeId; return S_OK; }
+    const CONTROLTYPEID search_types[] = {
+        UIA_GroupControlTypeId, UIA_PaneControlTypeId, UIA_ListItemControlTypeId, UIA_ListItemControlTypeId,
+        UIA_EditControlTypeId, UIA_ListControlTypeId, UIA_TextControlTypeId, UIA_TextControlTypeId,
+        UIA_TextControlTypeId, UIA_TextControlTypeId, UIA_DocumentControlTypeId,
+        UIA_GroupControlTypeId, UIA_GroupControlTypeId, UIA_GroupControlTypeId, UIA_GroupControlTypeId
+    };
+    if (shell_tree <= search_broken) {
+        *value = search_types[self - shell_nodes];
+        return S_OK;
+    }
     if (self == &shell_nodes[shell_window] || self == &shell_nodes[shell_branch]) {
         *value = UIA_GroupControlTypeId;
         return S_OK;
@@ -268,9 +275,6 @@ static HRESULT STDMETHODCALLTYPE ShellId(IUIAutomationElement *self, BSTR *outpu
     if (self == &shell_nodes[search_box]) id = L"SearchTextBox";
     if (shell_tree == taskbar_start) id = L"StartButton";
     if (shell_tree == taskbar_app) id = L"Appid: Microsoft.Windows.Explorer";
-    if (shell_tree <= search_broken && (self == &shell_nodes[shell_app] ||
-        (self == &shell_nodes[shell_other] && shell_tree == search_duplicate)))
-        id = L"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
     *output = SysAllocString(id);
     return *output ? S_OK : E_OUTOFMEMORY;
 }
@@ -280,20 +284,29 @@ static HRESULT STDMETHODCALLTYPE ShellClass(IUIAutomationElement *self, BSTR *ou
     return *output ? S_OK : E_OUTOFMEMORY;
 }
 
+static BOOL IsNonAppSearchType(enum ShellNode node) {
+    if (shell_tree == search_wrong_caption) return TRUE;
+    return shell_tree == search_blocked && (node == shell_other || node == search_other_kind);
+}
+
+static const wchar_t *SearchLabel(enum ShellNode node) {
+    switch (node) {
+        case search_results: return L"Results";
+        case search_document: return L"Search";
+        case search_title: case search_other_title: return L"Settings";
+        case search_kind: case search_other_kind: return IsNonAppSearchType(node) ? L"Web" : L"System";
+        case shell_app: case shell_other:
+            return IsNonAppSearchType(node) ? L"Settings, Web" : L"Settings, System, result";
+        default: return L"";
+    }
+}
+
 static HRESULT STDMETHODCALLTYPE ShellLabel(IUIAutomationElement *self, BSTR *output) {
-    const wchar_t *label = L"";
-    if (self == &shell_nodes[search_results]) label = L"Results";
-    if (self == &shell_nodes[search_document]) label = L"Search";
-    if (self == &shell_nodes[search_title] || self == &shell_nodes[search_other_title]) label = L"Settings";
-    if (self == &shell_nodes[search_kind] || self == &shell_nodes[search_other_kind])
-        label = shell_tree == search_wrong_caption || (shell_tree == search_blocked && self == &shell_nodes[search_other_kind])
-            ? L"Web" : L"System";
+    const wchar_t *label = shell_tree <= search_broken ? SearchLabel(self - shell_nodes) : L"";
     if (self == &shell_nodes[shell_app] || self == &shell_nodes[shell_other]) {
         if (shell_tree == taskbar_menu || shell_tree == taskbar_menu_without_settings)
             label = self == &shell_nodes[shell_other] ? L"Taskbar settings" : L"Task Manager";
-        else if (shell_tree == search_wrong_caption || (shell_tree == search_blocked && self == &shell_nodes[shell_other]))
-            label = L"Settings, Web";
-        else if (shell_tree <= search_broken || shell_tree == quicklink_disabled)
+        else if (shell_tree == quicklink_disabled)
             label = L"Settings, System, result";
     }
     *output = SysAllocString(label);

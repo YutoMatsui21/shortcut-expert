@@ -211,6 +211,8 @@ internal sealed partial class FixtureInput(nint target, FixtureGesture gesture)
             return "fixture-caption-button-changed";
         if (gesture.Browser?.Matches(position) == false)
             return "browser-hit-changed";
+        if (gesture.SearchPointCurrent?.Invoke() == false)
+            return "search-result-hit-changed";
         return gesture.TaskbarPoint?.Problem(PointerWindow, position);
     }
 

@@ -11,6 +11,10 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     private readonly string scope = $@"Local\ShortcutExpertE2E-{Guid.NewGuid():N}";
     private readonly EventWaitHandle armed;
     private Process? observer;
+    private Process? scanner;
+    private EventWaitHandle? changed;
+    private readonly Guid scannerId = Guid.NewGuid();
+    private bool resultsChanged;
     private readonly List<JsonElement> candidates = [];
     internal Dictionary<string, int> DiagnosticCounts { get; } = new();
 
@@ -59,13 +63,12 @@ internal sealed class SearchLaunchAcceptance : IDisposable
 
     internal async Task<Point?> Locate(nint host, string app)
     {
-        var id = Guid.NewGuid();
-        using var signal = new EventWaitHandle(
+        changed ??= new EventWaitHandle(
             false,
             EventResetMode.AutoReset,
-            $@"Local\ShortcutExpert-Search-{id:N}"
+            $@"Local\ShortcutExpert-Search-{scannerId:N}"
         );
-        using var process =
+        scanner ??=
             Process.Start(StartInfo($"--search-launch-worker {Environment.ProcessId}"))
             ?? throw new InvalidOperationException();
         try
@@ -73,12 +76,14 @@ internal sealed class SearchLaunchAcceptance : IDisposable
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             while (!deadline.IsCancellationRequested)
             {
-                await process.StandardInput.WriteLineAsync($"{host.ToInt64()} {id:N}");
-                var line = await process.StandardOutput.ReadLineAsync(deadline.Token);
+                _ = changed.WaitOne(0);
+                resultsChanged = false;
+                await scanner.StandardInput.WriteLineAsync($"{host.ToInt64()} {scannerId:N}");
+                var line = await scanner.StandardOutput.ReadLineAsync(deadline.Token);
                 if (line is null || line.Length > 32768)
                     return null;
                 using var response = JsonDocument.Parse(line);
-                if (Target(response.RootElement, app) is { } match)
+                if (Target(response.RootElement, app) is { } match && Current())
                     return match;
                 await Task.Delay(100, deadline.Token);
             }
@@ -86,12 +91,24 @@ internal sealed class SearchLaunchAcceptance : IDisposable
         }
         catch (OperationCanceledException)
         {
+            StopScanner();
             return null;
         }
-        finally
-        {
-            Stop(process);
-        }
+    }
+
+    internal bool Current()
+    {
+        resultsChanged |= changed?.WaitOne(0) == true;
+        return !resultsChanged && scanner is { HasExited: false };
+    }
+
+    private void StopScanner()
+    {
+        if (scanner is null)
+            return;
+        Stop(scanner);
+        scanner.Dispose();
+        scanner = null;
     }
 
     private static Point? Target(JsonElement response, string app)
@@ -110,16 +127,19 @@ internal sealed class SearchLaunchAcceptance : IDisposable
         return rows.Count(row => row.Bounds.Contains(point.X, point.Y)) == 1 ? point : null;
     }
 
-    private static (Rectangle Bounds, string? App) ReadRow(JsonElement row) =>
-        (
+    private static (Rectangle Bounds, string? App) ReadRow(JsonElement row)
+    {
+        var bounds = row.GetProperty("Bounds");
+        return (
             Rectangle.FromLTRB(
-                row.GetProperty("Left").GetInt32(),
-                row.GetProperty("Top").GetInt32(),
-                row.GetProperty("Right").GetInt32(),
-                row.GetProperty("Bottom").GetInt32()
+                bounds.GetProperty("Left").GetInt32(),
+                bounds.GetProperty("Top").GetInt32(),
+                bounds.GetProperty("Right").GetInt32(),
+                bounds.GetProperty("Bottom").GetInt32()
             ),
             row.GetProperty("App").GetString()
         );
+    }
 
     private async Task ReadUntil(string marker)
     {
@@ -134,24 +154,25 @@ internal sealed class SearchLaunchAcceptance : IDisposable
                 return;
             if (type is "candidate" && candidates.Count < 8)
                 candidates.Add(message.RootElement.Clone());
-            if (
-                type == "window-diagnostics"
-                && message.RootElement.TryGetProperty("counts", out var counts)
-            )
-                foreach (var count in counts.EnumerateObject())
-                    if (
-                        count.Value.TryGetInt32(out int value)
-                        && value > 0
-                        && (
-                            count.Name.StartsWith("Search", StringComparison.Ordinal)
-                            || count.Name.StartsWith("ShellLaunch", StringComparison.Ordinal)
-                            || count.Name is "E2EMouseProcessed" or "InjectedButtonObserved"
-                        )
-                    )
-                        DiagnosticCounts[count.Name] = value;
+            if (type == "window-diagnostics")
+                ReadDiagnosticCounts(message.RootElement);
         }
         throw new InvalidOperationException("search-test-observer-stopped");
     }
+
+    private void ReadDiagnosticCounts(JsonElement message)
+    {
+        if (!message.TryGetProperty("counts", out var counts))
+            return;
+        foreach (var count in counts.EnumerateObject().Where(count => SearchDiagnostic(count.Name)))
+            if (count.Value.TryGetInt32(out int value) && value > 0)
+                DiagnosticCounts[count.Name] = value;
+    }
+
+    private static bool SearchDiagnostic(string key) =>
+        key.StartsWith("Search", StringComparison.Ordinal)
+        || key.StartsWith("ShellLaunch", StringComparison.Ordinal)
+        || key is "E2EMouseProcessed" or "InjectedButtonObserved";
 
     private ProcessStartInfo StartInfo(string arguments) =>
         new(helper, arguments)
@@ -172,6 +193,8 @@ internal sealed class SearchLaunchAcceptance : IDisposable
 
     public void Dispose()
     {
+        StopScanner();
+        changed?.Dispose();
         if (observer is not null)
         {
             Stop(observer);

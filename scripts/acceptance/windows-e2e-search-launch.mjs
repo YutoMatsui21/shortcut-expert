@@ -10,7 +10,33 @@ export const searchLaunchCodes = {
   "search-task-manager-click": "W17",
 };
 
-export async function recordSearchLaunch(data, messages, expected) {
+export function searchLaunchPassed(route, proof) {
+  if (proof.launch?.via !== route) return false;
+  if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
+    return false;
+  const candidates = proof.launch.candidates;
+  if (!Array.isArray(candidates) || candidates.length !== 1) return false;
+  const [candidate] = candidates;
+  return (
+    candidate.evidence?.results?.some(
+      (item) =>
+        item.route === "search-click" && item.kind === "standard-app-launch",
+    ) === true
+  );
+}
+
+export async function checkSearchRecord(config, route, report) {
+  const messages = report.shell.launch.candidates;
+  delete report.shell.launch.candidates;
+  report.records = await recordSearchLaunch(
+    resolve(config.work, `${route}-${report.iteration}`),
+    messages,
+    searchLaunchCodes[route],
+  );
+  return report.records.passed;
+}
+
+async function recordSearchLaunch(data, messages, expected) {
   await mkdir(data);
   const repository = new SqliteRepository(
     data,

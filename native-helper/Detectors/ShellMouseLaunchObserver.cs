@@ -110,11 +110,7 @@ internal sealed class ShellMouseLaunchObserver(
     private bool DispatchButton(nint message, MouseData data)
     {
         nint root = RootAt(data.Point);
-        if (
-            context == ShellContextSource.None
-            && search is { Root: not 0 } found
-            && root == found.Root
-        )
+        if (SearchAt(root) is { } found)
             return SearchButton(message, data, found);
         if (StartAt(root, data.Point) is { } menu)
             return StartButton(message, data, menu);
@@ -135,6 +131,13 @@ internal sealed class ShellMouseLaunchObserver(
     }
 
     private static nint RootAt(Point point) => GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
+
+    private ShellSearchLaunchObserver? SearchAt(nint root)
+    {
+        if (root == 0 || context != ShellContextSource.None)
+            return null;
+        return search?.Root == root ? search : null;
+    }
 
     private StartMenuLaunchObserver? StartAt(nint root, Point point)
     {
@@ -166,26 +169,21 @@ internal sealed class ShellMouseLaunchObserver(
     private bool SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
     {
         var sample = menu.Hit(menu.Root, data.Point);
+        if (message == WM_LBUTTONDOWN && sample is not null)
+        {
+            searchPressRevision = menu.Revision;
+            return PressLaunchItem(data, sample);
+        }
+        if (message == WM_LBUTTONUP && PressedSearch())
+            return ReleaseLaunchItem(
+                data,
+                menu.Revision == searchPressRevision ? sample : null,
+                menu.Root
+            );
+        if (message == WM_LBUTTONUP && click.SearchResultPending)
+            return false;
         if (message == WM_LBUTTONDOWN)
-        {
-            if (sample is not null)
-            {
-                searchPressRevision = menu.Revision;
-                return PressLaunchItem(data, sample);
-            }
             Diagnostic?.Invoke(WindowDiagnosticReason.SearchPressWithoutView);
-        }
-        if (message == WM_LBUTTONUP)
-        {
-            if (click.PressedItem?.Route == StandardAppLaunchRoute.SearchClick)
-                return ReleaseLaunchItem(
-                    data,
-                    menu.Revision == searchPressRevision ? sample : null,
-                    menu.Root
-                );
-            if (click.SearchResultPending)
-                return false;
-        }
         // Filter clicks and wheel input may change a row before UIA publishes
         // its new position or identity.
         menu.Invalidate();
@@ -193,15 +191,22 @@ internal sealed class ShellMouseLaunchObserver(
         return false;
     }
 
+    private bool PressedSearch() => click.PressedItem?.Route == StandardAppLaunchRoute.SearchClick;
+
     internal void WindowEvent(Observer.WindowEvent notification)
     {
         search?.WindowEvent(notification);
-        if (notification.Kind == EVENT_SYSTEM_FOREGROUND && click.SearchResultPending)
+        if (notification.Kind == EVENT_SYSTEM_FOREGROUND && PendingShellResult())
             ConfirmActive();
         if (start is not { } menu)
             return;
-        if (notification.Kind == EVENT_SYSTEM_FOREGROUND && click.StartResultPending)
-            ConfirmActive();
+        StartMenuEvent(menu, notification);
+    }
+
+    private bool PendingShellResult() => click.SearchResultPending || click.StartResultPending;
+
+    private void StartMenuEvent(StartMenuLaunchObserver menu, Observer.WindowEvent notification)
+    {
         switch (menu.Change(notification))
         {
             case StartMenuChange.Closed:
@@ -379,11 +384,7 @@ internal sealed class ShellMouseLaunchObserver(
         if (!GetPhysicalCursorPos(out Point point))
             return;
         readRoot = RootAt(point);
-        if (
-            context == ShellContextSource.None
-            && readRoot != 0
-            && (readRoot == start?.Root || readRoot == search?.Root)
-        )
+        if (HasSurfaceView(readRoot))
             return;
         readContext = context;
         readAt = now;
@@ -392,26 +393,35 @@ internal sealed class ShellMouseLaunchObserver(
         reading = readShell?.Invoke(request) ?? provider.Read<ShellLaunchHit>(request);
     }
 
+    private bool HasSurfaceView(nint root)
+    {
+        if (context != ShellContextSource.None || root == 0)
+            return false;
+        return root == start?.Root || root == search?.Root;
+    }
+
     private void TakeSample(long now)
     {
         if (reading is not { IsCompleted: true } sample)
             return;
         reading = null;
         long elapsed = now - readAt;
-        var result =
-            sample.IsCompletedSuccessfully
-            && readRoot != 0
-            && readContext == context
-            && elapsed is >= 0 and <= ReadDeadlineMs
-                ? sample.Result
-                : null;
-        if (result?.Item?.Route == StandardAppLaunchRoute.SearchClick)
-            result = null;
+        var result = ValidSample(sample, elapsed);
         if (result is null && hitRoot == readRoot && now - cacheAt <= VerifiedFreshMs)
             return;
         hit = result;
         hitRoot = readRoot;
         cacheAt = now;
+    }
+
+    private ShellLaunchHit? ValidSample(Task<ShellLaunchHit?> sample, long elapsed)
+    {
+        if (!sample.IsCompletedSuccessfully || elapsed is < 0 or > ReadDeadlineMs)
+            return null;
+        if (readRoot == 0 || readContext != context)
+            return null;
+        var result = sample.Result;
+        return result?.Item?.Route == StandardAppLaunchRoute.SearchClick ? null : result;
     }
 
     internal void ConfirmActive()
