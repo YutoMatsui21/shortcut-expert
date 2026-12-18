@@ -179,6 +179,20 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         return same != 0;
     }
 
+    internal bool ReceivesPoint(Point point, nint expected)
+    {
+        using var hit = ElementAt(point);
+        return hit.Value != 0
+            && Available(hit.Value, point)
+            && OwnsPoint(
+                hit.Value,
+                candidate =>
+                    Method<CompareElements>(Client, 3)(Client, expected, candidate, out int same)
+                        == 0
+                    && same != 0
+            );
+    }
+
     private static bool Available(nint element, Point point) =>
         Bounds(element, CachedBounds).Contains(point.X, point.Y)
         && Int(element, CachedEnabled) != 0

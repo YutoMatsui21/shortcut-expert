@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using static E2EWin32;
 using static ShortcutExpert.Detection.NativeUia;
 using Point = E2EWin32.Point;
@@ -13,10 +14,23 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
             })
             .WaitAsync(TimeSpan.FromSeconds(4));
 
-    internal static bool Matches(nint client, nint window, string app, bool pinned, Point point) =>
-        Inspect(client, window, app, pinned).Item == point;
+    internal static bool Matches(
+        NativeTaskbarPoint native,
+        nint window,
+        string app,
+        bool pinned,
+        Point point
+    ) =>
+        Inspect(native.Client, window, app, pinned, tile => native.ReceivesPoint(point, tile)).Item
+        == point;
 
-    private static StandardStartItems Inspect(nint client, nint window, string app, bool pinned)
+    private static StandardStartItems Inspect(
+        nint client,
+        nint window,
+        string app,
+        bool pinned,
+        Func<nint, bool>? atPoint = null
+    )
     {
         using var surface = FromWindow(client, window);
         if (surface.Value == 0 || Recipe(app) is not { } recipe)
@@ -29,7 +43,7 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
         var item =
             scope.Value == 0 || Int(scope.Value, 38) != 0
                 ? null
-                : Target(client, scope.Value, window, recipe, pinned);
+                : Target(client, scope.Value, window, recipe, pinned, atPoint);
         if (pinned || item is not null)
             return new(item, null, null);
         return new(
@@ -45,7 +59,8 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
         nint root,
         nint window,
         (string Id, string Title) recipe,
-        bool pinned
+        bool pinned,
+        Func<nint, bool>? atPoint
     )
     {
         using var entries = NativeTaskbarPoint.FindId(client, root, recipe.Id);
@@ -53,6 +68,7 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
         if (count is <= 0 or > 16)
             return null;
         Point? result = null;
+        bool receivesPoint = true;
         for (int i = 0; i < count; i++)
         {
             using var element = NativeTaskbarPoint.ElementAt(entries.Value, i);
@@ -61,14 +77,26 @@ internal sealed record StandardStartItems(Point? Item, Point? Scroll, Point? All
                 || Int(element.Value, 21) != 50007
                 || !Caption(Text(element.Value, 23), recipe.Title, pinned)
                 || CenterOnSurface(element.Value, window) is not { } center
+                || !HasInvoke(element.Value)
             )
                 continue;
             if (result is not null)
                 return null;
             result = center;
+            receivesPoint = atPoint?.Invoke(element.Value) ?? true;
         }
-        return result;
+        return receivesPoint ? result : null;
     }
+
+    private static bool HasInvoke(nint element)
+    {
+        int status = Method<GetPattern>(element, 16)(element, 10000, out nint value);
+        using var pattern = new Reference(value);
+        return status == 0 && pattern.Value != 0;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int GetPattern(nint element, int pattern, out nint result);
 
     private static (string Id, string Title)? Recipe(string app)
     {

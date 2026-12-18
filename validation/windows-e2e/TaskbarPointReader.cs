@@ -110,7 +110,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
     // Standard Start clicks re-read the visible list by registered tile ID.
     // Keep this provider query bounded separately from the cached taskbar hit test.
     private int PressDeadline =>
-        target is ShellPoint.StandardStartPinned or ShellPoint.StandardStartAll ? 350 : 110;
+        target is ShellPoint.StandardStartPinned or ShellPoint.StandardStartAll ? 200 : 110;
 
     private static string? QueryFailure(string? reply) =>
         reply == "matched" ? null : reply ?? "taskbar-point-worker-unconfirmed";
@@ -188,7 +188,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         var point = new Point(left, top);
         if (ShellSurface.Owner(window) != ShellSurface.Start || NativeHitRoot(point) != window)
             return "start-surface-changed";
-        return StandardStartItems.Matches(native.Client, window, app, pinned, point)
+        return StandardStartItems.Matches(native, window, app, pinned, point)
             ? "matched"
             : "start-standard-target-changed";
     }
