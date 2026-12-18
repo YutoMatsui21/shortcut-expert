@@ -298,6 +298,7 @@ internal static partial class Program
         input.Time = (uint)clock;
         Equal(true, detector.Mouse(WM_LBUTTONDOWN, input));
         Equal(true, detector.Mouse(WM_LBUTTONUP, input));
+        clock += 4000;
         FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
         detector.WindowEvent(new(EVENT_SYSTEM_FOREGROUND, SettingsTarget, (0, 0), (0, input.Time)));
         detector.ConfirmActive();

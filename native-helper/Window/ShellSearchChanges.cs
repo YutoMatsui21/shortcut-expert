@@ -13,13 +13,16 @@ internal sealed class ShellSearchChanges : IDisposable
     private ChangeHandler? handler;
     private nint structureInterface;
     private nint propertyInterface;
+    private bool ready;
+    private bool nestedStructure;
 
     internal static string SignalName(Guid id) => $@"Local\ShortcutExpert-Search-{id:N}";
 
     internal bool Observe(nint api, nint document, nint resultsArea, Guid signal)
     {
         if (
-            signal == id
+            ready
+            && signal == id
             && SameElement(api, structureRoot, document)
             && SameElement(api, propertyRoot, resultsArea)
         )
@@ -27,45 +30,61 @@ internal sealed class ShellSearchChanges : IDisposable
         Reset();
         if (!EventWaitHandle.TryOpenExisting(SignalName(signal), out var changed))
             return false;
+        handler = new(changed);
+        try
+        {
+            ready = Register(api, document, resultsArea, signal);
+            if (ready)
+                return true;
+        }
+        catch
+        {
+            Reset();
+            throw;
+        }
+        Reset();
+        return false;
+    }
+
+    private bool Register(nint api, nint outer, nint content, Guid signal)
+    {
         client = api;
         id = signal;
-        Marshal.AddRef(document);
-        structureRoot = document;
-        if (resultsArea != 0)
-            Marshal.AddRef(resultsArea);
-        propertyRoot = resultsArea;
-        handler = new(changed);
+        Marshal.AddRef(outer);
+        structureRoot = outer;
+        if (content != 0)
+            Marshal.AddRef(content);
+        propertyRoot = content;
         structureInterface = Marshal.GetComInterfaceForObject<
             ChangeHandler,
             ISearchStructureChange
-        >(handler);
-        if (resultsArea != 0)
-            propertyInterface = Marshal.GetComInterfaceForObject<
-                ChangeHandler,
-                ISearchPropertyChange
-            >(handler);
+        >(handler!);
+        var subscribe = Method<ChangeRegistration>(client, 37);
+        if (subscribe(client, outer, Subtree, 0, structureInterface) < 0)
+            return false;
+        if (content == 0)
+            return true;
+        if (!SameElement(api, outer, content))
+        {
+            nestedStructure = subscribe(client, content, Subtree, 0, structureInterface) >= 0;
+            if (!nestedStructure)
+                return false;
+        }
+        propertyInterface = Marshal.GetComInterfaceForObject<ChangeHandler, ISearchPropertyChange>(
+            handler!
+        );
         // Use only properties that can change the identity, visibility, or
         // physical bounds of a row. Focus/selection alone can be hover.
         int[] properties = [30001, 30005, 30010, 30022, 30053, 30055];
-        if (
-            Method<ChangeRegistration>(client, 37)(client, document, Subtree, 0, structureInterface)
-                >= 0
-            && (
-                resultsArea == 0
-                || Method<PropertyRegistration>(client, 34)(
-                    client,
-                    resultsArea,
-                    Subtree,
-                    0,
-                    propertyInterface,
-                    properties,
-                    properties.Length
-                ) >= 0
-            )
-        )
-            return true;
-        Reset();
-        return false;
+        return Method<PropertyRegistration>(client, 34)(
+                client,
+                content,
+                Subtree,
+                0,
+                propertyInterface,
+                properties,
+                properties.Length
+            ) >= 0;
     }
 
     private static bool SameElement(nint api, nint previous, nint current) =>
@@ -77,8 +96,12 @@ internal sealed class ShellSearchChanges : IDisposable
 
     internal void Reset()
     {
+        ready = false;
         if (structureInterface != 0)
         {
+            if (nestedStructure)
+                _ = Method<Remove>(client, 38)(client, propertyRoot, structureInterface);
+            nestedStructure = false;
             _ = Method<Remove>(client, 38)(client, structureRoot, structureInterface);
             Marshal.Release(structureInterface);
             structureInterface = 0;

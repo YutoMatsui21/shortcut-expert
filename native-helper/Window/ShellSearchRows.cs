@@ -122,21 +122,24 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
     private static bool IndependentAction(nint node) =>
         Type(node) is (ButtonType or MenuItemType or 50005) && Invokable(node);
 
-    internal bool ReadObstacles(nint document, nint list)
+    internal bool ReadObstacles(nint document, Func<nint, bool> alreadyScanned)
     {
         var area = Rows.Where(row => row.App is not null)
             .Select(row => row.Bounds)
             .Aggregate(System.Drawing.Rectangle.Empty, IncludeBounds);
-        return area.IsEmpty || ReadObstacles(document, list, area, 0);
+        return area.IsEmpty || ReadObstacles(document, alreadyScanned, area, 0);
     }
 
     private static Rectangle IncludeBounds(Rectangle area, Rectangle bounds) =>
         area.IsEmpty ? bounds : System.Drawing.Rectangle.Union(area, bounds);
 
-    private bool ReadObstacles(nint node, nint list, Rectangle area, int depth)
+    private bool ReadObstacles(
+        nint node,
+        Func<nint, bool> alreadyScanned,
+        Rectangle area,
+        int depth
+    )
     {
-        if (node == list)
-            return true;
         if (!budget.Take(depth))
             return false;
         if (!CanOverlap(node, area))
@@ -144,11 +147,12 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
         int type = Type(node);
         // The results list has already been scanned. Its cached bounds need
         // to compete with any separate actions in the same Search document.
-        if (type == 50008 && Text(node, 45) == "listbox" && Label(node) is "Results" or "結果")
+        if (type == 50008 && alreadyScanned(node))
             return true;
         if (IndependentAction(node) || type == ListItemType && Invokable(node))
             AddBlocker(node);
-        return Children(walker, node).All(child => ReadObstacles(child, list, area, depth + 1));
+        return Children(walker, node)
+            .All(child => ReadObstacles(child, alreadyScanned, area, depth + 1));
     }
 
     private static bool CanOverlap(nint node, Rectangle area)

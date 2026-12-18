@@ -144,7 +144,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             [',', '、', '，', '\n', '\r'],
             StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
         )
-            is ["設定" or "Settings", "アプリ" or "App", ..];
+            is ["設定" or "Settings", "システム" or "System", ..];
 
     private static string? DescribeSettingsNode(ShellNode node)
     {

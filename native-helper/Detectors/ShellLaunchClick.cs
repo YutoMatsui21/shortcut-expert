@@ -21,6 +21,7 @@ internal sealed record ShellLaunchItem(
 internal sealed class ShellLaunchClick
 {
     internal const int ResultDeadlineMs = 2500;
+    private const int SearchResultDeadlineMs = 5000;
 
     internal sealed record Press(
         ShellLaunchItem Item,
@@ -104,7 +105,8 @@ internal sealed class ShellLaunchClick
     {
         if (released is not { } pending)
             return null;
-        if (!Within(at, pending.At, ResultDeadlineMs))
+        uint deadline = (uint)(SearchResultPending ? SearchResultDeadlineMs : ResultDeadlineMs);
+        if (!Within(at, pending.At, deadline))
         {
             if (StartResultPending)
                 diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);

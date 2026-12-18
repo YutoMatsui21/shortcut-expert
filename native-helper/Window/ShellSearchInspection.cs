@@ -111,7 +111,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         if (surface.Bounds.IsEmpty)
             return null;
         using var walker = Walker(api.Value, RawView);
-        var tree = new SearchBranch(walker.Value);
+        var tree = new SearchBranch(api.Value, walker.Value);
         using var box = tree.Find(window, IsSearchBox);
         if (box.Value == 0 || Owner(box.Value) != surface.Process)
         {
@@ -142,10 +142,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             return null;
         }
         using var list = tree.Find(document, ResultsList);
-        using var resultsArea = tree.ParentOf(list);
-        if (observe?.Invoke(api.Value, document.Value, resultsArea.Value) == false)
-            return null;
-        if (observe is not null && resultsArea.Value == 0)
+        if (observe?.Invoke(api.Value, pane.Value, document.Value) == false)
             return null;
         return tree.CollectRows(list, surface, document);
     }
@@ -159,12 +156,9 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
     private static bool ResultsList(nint node) =>
         Type(node) == 50008 && Text(node, 45) == "listbox" && Label(node) is "Results" or "結果";
 
-    private sealed class SearchBranch(nint walker)
+    private sealed class SearchBranch(nint api, nint walker)
     {
         private readonly ShellSearchBudget budget = new();
-
-        internal Reference ParentOf(Reference element) =>
-            element.Value == 0 ? default : Parent(walker, element.Value);
 
         internal Reference Find(Reference from, Func<nint, bool> match) =>
             Find(from.Value, match, 0);
@@ -194,7 +188,9 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             if (list.Value == 0)
                 return null;
             var scan = new ShellSearchRows(walker, surface.Bounds, budget);
-            return scan.Read(list.Value, 0) && scan.ReadObstacles(document.Value, list.Value)
+            return
+                scan.Read(list.Value, 0)
+                && scan.ReadObstacles(document.Value, node => SameElement(api, node, list.Value))
                 ? new(surface.Root.ToInt64(), surface.Process, scan.Rows.ToArray())
                 : null;
         }
