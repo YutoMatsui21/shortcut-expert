@@ -2,16 +2,22 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mock, test, type TestContext } from "node:test";
 import type { NotificationResult } from "../../../src/main/standard-notification.ts";
+import type { ShortcutNotice } from "../../../src/shared/coach.ts";
+import { noticeActionChannel } from "../../../src/shared/notification-ipc.ts";
 import { deferred } from "../../support/fixtures.ts";
 
 class FakeWindow extends EventEmitter {
   readonly webContents = Object.assign(new EventEmitter(), {
     ipc: new EventEmitter(),
     mainFrame: {},
-    setWindowOpenHandler() {},
+    openHandler: undefined as (() => { action: string }) | undefined,
+    setWindowOpenHandler(handler: () => { action: string }) {
+      this.openHandler = handler;
+    },
   });
   readonly loaded = deferred<void>();
   query: Record<string, string> | undefined;
+  url: string | undefined;
   visible = false;
   destroyed = false;
   readonly options: Electron.BrowserWindowConstructorOptions;
@@ -24,6 +30,10 @@ class FakeWindow extends EventEmitter {
   }
   loadFile(_path: string, options: { query: Record<string, string> }) {
     this.query = options.query;
+    return this.loaded.promise;
+  }
+  loadURL(url: string) {
+    this.url = url;
     return this.loaded.promise;
   }
   showInactive() {
@@ -41,16 +51,18 @@ class FakeWindow extends EventEmitter {
     this.emit("closed");
   }
   action(action: unknown, senderFrame = this.webContents.mainFrame) {
-    this.webContents.ipc.emit("coach-notice:action", { senderFrame }, action);
+    this.webContents.ipc.emit(noticeActionChannel, { senderFrame }, action);
   }
 }
 
 const area = { x: -1000, y: 42, width: 1000, height: 740 };
+const app = { isPackaged: true };
+const screen = { getPrimaryDisplay: () => ({ workArea: area }) };
 mock.module("electron", {
   namedExports: {
-    app: { isPackaged: true },
+    app,
     BrowserWindow: FakeWindow,
-    screen: { getPrimaryDisplay: () => ({ workArea: area }) },
+    screen,
   },
 });
 Object.assign(globalThis, { __dirname: "out/main" });
@@ -73,9 +85,7 @@ function createAdapter(t: TestContext) {
   t.after(() => adapter.dispose());
   return {
     results,
-    show(
-      value: import("../../../src/shared/coach.ts").ShortcutNotice = notice,
-    ) {
+    show(value: ShortcutNotice = notice) {
       const shown = adapter.show(value);
       return { shown, window: FakeWindow.windows.at(-1)! };
     },
@@ -84,7 +94,7 @@ function createAdapter(t: TestContext) {
   };
 }
 
-test("positions a nonactivating window and expires it four seconds after show", async (t) => {
+void test("positions a nonactivating window and expires it four seconds after show", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const adapter = createAdapter(t);
   const { shown, window } = adapter.show();
@@ -108,7 +118,7 @@ test("positions a nonactivating window and expires it four seconds after show", 
   assert.equal(window.destroyed, true);
 });
 
-test("replaces older loads and only handles actions from the current window's main frame", async (t) => {
+void test("replaces older loads and only handles actions from the current window's main frame", async (t) => {
   const adapter = createAdapter(t);
   const older = adapter.show();
   const latest = adapter.show();
@@ -134,7 +144,7 @@ test("replaces older loads and only handles actions from the current window's ma
   assert.equal(next.window.destroyed, true);
 });
 
-test("keeps compound text and recovers from load failure and renderer exit", async (t) => {
+void test("keeps compound text and recovers from load failure and renderer exit", async (t) => {
   const adapter = createAdapter(t);
   const items = [notice, { ...notice, label: "別の操作" }, notice];
   const failed = adapter.show({ ...notice, items });
@@ -159,4 +169,58 @@ test("keeps compound text and recovers from load failure and renderer exit", asy
   pending.window.loaded.resolve();
   assert.equal(await pending.shown, false);
   assert.equal(pending.window.destroyed, true);
+});
+
+void test("loads from the development renderer and blocks navigation and popups", async (t) => {
+  const key = "ELECTRON_RENDERER_URL";
+  const previous = process.env[key];
+  process.env[key] = "http://localhost:5173/";
+  app.isPackaged = false;
+  t.after(() => {
+    app.isPackaged = true;
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+  const adapter = createAdapter(t);
+  const { shown, window } = adapter.show();
+  const url = new URL(window.url!);
+  assert.equal(
+    url.origin + url.pathname,
+    "http://localhost:5173/notification.html",
+  );
+  assert.equal(url.searchParams.get("title"), notice.shortcut);
+  assert.equal(url.searchParams.get("body"), notice.label);
+  assert.deepEqual(window.webContents.openHandler?.(), { action: "deny" });
+  const preventDefault = t.mock.fn();
+  window.webContents.emit("will-navigate", { preventDefault });
+  assert.equal(preventDefault.mock.callCount(), 1);
+  window.loaded.resolve();
+  assert.equal(await shown, true);
+});
+
+void test("rejects an unavailable display and discards a replaced window's load failure", async (t) => {
+  const adapter = createAdapter(t);
+  const unavailable = t.mock.method(
+    screen,
+    "getPrimaryDisplay",
+    () => {
+      throw new Error("display unavailable");
+    },
+    { times: 1 },
+  );
+  assert.equal(await adapter.show().shown, false);
+  assert.equal(unavailable.mock.callCount(), 1);
+  assert.equal(adapter.results.at(-1)?.status, "failed");
+
+  const older = adapter.show();
+  const latest = adapter.show();
+  older.window.loaded.reject(new Error("window was replaced"));
+  older.window.webContents.emit("render-process-gone");
+  assert.equal(await older.shown, false);
+  latest.window.loaded.resolve();
+  assert.equal(await latest.shown, true);
+  assert.equal(
+    adapter.results.filter((result) => result.status === "failed").length,
+    1,
+  );
 });

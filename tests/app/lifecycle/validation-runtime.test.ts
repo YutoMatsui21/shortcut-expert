@@ -145,7 +145,13 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
   t.mock.module("../../../src/main/activation-smoke.ts", {
     namedExports: { runActivationSmoke: activation },
   });
-  return activation;
+  const customNotification = t.mock.fn(async () => ({
+    customNotificationWindow: true,
+  }));
+  t.mock.module("../../../src/main/custom-notification-smoke.ts", {
+    namedExports: { runCustomNotificationSmoke: customNotification },
+  });
+  return { activation, customNotification };
 }
 
 async function assertStorageValidation(
@@ -216,7 +222,7 @@ async function assertShutdownBeforeReport(
 void test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 30, 12) });
   const exits: number[] = [];
-  const activation = mockSmokeRunners(t, exits);
+  const { activation, customNotification } = mockSmokeRunners(t, exits);
   const { ValidationRuntime } =
     await import("../../../src/main/validation-runtime.ts");
   const successLog = t.mock.method(console, "log", () => {});
@@ -250,6 +256,20 @@ void test("fixture startup runs the selected validation and reports its result a
     /standard-notification-fixture/,
   );
   assert.equal(errorLog.mock.calls.at(-1)?.arguments[0], "COACH_SMOKE_FAILED");
+
+  const custom = new ValidationRuntime(
+    startupMode(["--coach-smoke", "--custom-notification-smoke"]),
+  );
+  assert.equal(custom.createNotification, undefined);
+  const displayFixture = storageContext(custom, true);
+  await custom.run(displayFixture.context);
+  assert.equal(customNotification.mock.callCount(), 1);
+  assert.deepEqual(displayFixture.injected, []);
+  assert.deepEqual(exits, [0, 1, 0, 0]);
+  assert.match(
+    String(successLog.mock.calls.at(-1)?.arguments[0]),
+    /COACH_SMOKE_OK .*"customNotificationWindow":true/,
+  );
 
   const acceptance = "--os-notification-acceptance";
   assert.equal(
