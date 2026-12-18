@@ -7,6 +7,7 @@ enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow,
 enum { fixture_tray = 620 };
 static enum Layout layout;
 static unsigned cache_properties;
+static BOOL raw_filter;
 static int references;
 
 __declspec(dllexport) void FixtureTaskbarLayout(int value) { layout = (enum Layout)value; }
@@ -32,7 +33,14 @@ static HRESULT STDMETHODCALLTYPE AddProperty(IUIAutomationCacheRequest *self, PR
     return E_INVALIDARG;
 }
 
-static IUIAutomationCacheRequestVtbl cache_vtable = { .Release = ReleaseCache, .AddProperty = AddProperty };
+static HRESULT STDMETHODCALLTYPE SetTreeFilter(IUIAutomationCacheRequest *self, IUIAutomationCondition *filter) {
+    raw_filter = TRUE;
+    return S_OK;
+}
+
+static IUIAutomationCacheRequestVtbl cache_vtable = {
+    .Release = ReleaseCache, .AddProperty = AddProperty, .put_TreeFilter = SetTreeFilter
+};
 static IUIAutomationCacheRequest cache = { &cache_vtable };
 static IUIAutomationConditionVtbl condition_vtable = { .Release = ReleaseCondition };
 static IUIAutomationCondition condition = { &condition_vtable };
@@ -132,6 +140,7 @@ static HRESULT STDMETHODCALLTYPE ElementFromHandle(IUIAutomation *self, UIA_HWND
 
 static HRESULT STDMETHODCALLTYPE CreateCache(IUIAutomation *self, IUIAutomationCacheRequest **result) {
     cache_properties = 0;
+    raw_filter = FALSE;
     references++;
     *result = &cache;
     return S_OK;
@@ -363,6 +372,8 @@ static HRESULT STDMETHODCALLTYPE EmptyShellArray(IUIAutomationElementArray *self
 }
 static IUIAutomationElementArrayVtbl empty_shell_array_vtable = { .Release = ReleaseArray, .get_Length = EmptyShellArray };
 static IUIAutomationElementArray empty_shell_array = { &empty_shell_array_vtable };
+static HRESULT STDMETHODCALLTYPE ShellFindActions(IUIAutomationElement *self, enum TreeScope scope,
+    IUIAutomationCondition *filter, IUIAutomationElementArray **items);
 
 static HRESULT STDMETHODCALLTYPE ShellRelationCount(IUIAutomationElementArray *self, int *count) {
     *count = 1;
@@ -393,6 +404,8 @@ static HRESULT STDMETHODCALLTYPE ShellRole(IUIAutomationElement *self, BSTR *rol
 
 static HRESULT STDMETHODCALLTYPE ShellFindItems(IUIAutomationElement *self, enum TreeScope scope,
     IUIAutomationCondition *filter, IUIAutomationCacheRequest *requested, IUIAutomationElementArray **items) {
+    if (self == &shell_nodes[search_document] && requested == &cache && raw_filter && cache_properties == 17)
+        return ShellFindActions(self, scope, filter, items);
     if (self != &shell_nodes[shell_window] || scope != TreeScope_Descendants ||
         filter != &condition || requested != &cache || cache_properties != 31)
         return E_INVALIDARG;
@@ -403,6 +416,8 @@ static HRESULT STDMETHODCALLTYPE ShellFindItems(IUIAutomationElement *self, enum
 
 static HRESULT STDMETHODCALLTYPE ShellCondition(IUIAutomation *self, PROPERTYID id, VARIANT value, IUIAutomationCondition **result) {
     if (id != UIA_ControlTypePropertyId || V_VT(&value) != VT_I4)
+        return E_INVALIDARG;
+    if (shell_tree > search_broken && V_I4(&value) != UIA_ListItemControlTypeId)
         return E_INVALIDARG;
     references++;
     *result = &condition;
@@ -442,14 +457,26 @@ static HRESULT STDMETHODCALLTYPE ShellFindActions(IUIAutomationElement *self, en
     return S_OK;
 }
 
+static HRESULT STDMETHODCALLTYPE ShellRawCondition(IUIAutomation *self, IUIAutomationCondition **result) {
+    references++;
+    *result = &condition;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ShellIsControl(IUIAutomationElement *self, BOOL *visible) {
+    *visible = shell_tree != search_external_overlap || self != &shell_nodes[shell_other];
+    return S_OK;
+}
+
 static IUIAutomationElementVtbl shell_element_vtable = {
     .AddRef = AddRefElement, .Release = ReleaseElement, .FindAllBuildCache = ShellFindItems, .GetCurrentPattern = ShellPattern,
-    .FindAll = ShellFindActions,
     .get_CurrentProcessId = ShellOwner, .get_CurrentControlType = ShellType,
     .get_CurrentIsEnabled = Enabled, .get_CurrentIsOffscreen = ShellOffscreen,
     .get_CurrentAutomationId = ShellId, .get_CurrentClassName = ShellClass,
     .get_CurrentName = ShellLabel, .get_CurrentBoundingRectangle = ShellRectangle,
-    .get_CurrentAriaRole = ShellRole, .get_CurrentControllerFor = ShellController
+    .get_CurrentAriaRole = ShellRole, .get_CurrentControllerFor = ShellController,
+    .get_CurrentIsControlElement = ShellIsControl,
+    .get_CachedBoundingRectangle = ShellRectangle, .get_CachedIsOffscreen = ShellOffscreen
 };
 static IUIAutomationElement shell_nodes[SHELL_NODE_COUNT] = {
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
@@ -465,7 +492,8 @@ static void InitializeUnrelatedNodes(void) {
 static IUIAutomationVtbl shell_automation_vtable = {
     .Release = ReleaseAutomation, .ElementFromHandle = ShellHandle, .ElementFromPoint = ShellPoint,
     .get_ControlViewWalker = ShellWalker, .get_RawViewWalker = ShellWalker, .CreateCacheRequest = CreateCache,
-    .CreatePropertyCondition = ShellCondition, .CreateOrConditionFromNativeArray = ShellOr
+    .CreatePropertyCondition = ShellCondition, .CreateOrConditionFromNativeArray = ShellOr,
+    .get_RawViewCondition = ShellRawCondition
 };
 static IUIAutomation shell_automation = { &shell_automation_vtable };
 

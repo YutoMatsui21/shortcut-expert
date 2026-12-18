@@ -21,7 +21,8 @@ internal sealed class ShellSearchActions(nint client, nint walker)
         if (area.IsEmpty)
             return true;
         using var condition = ActionTypes();
-        using var actions = FindActions(document, condition);
+        using var cache = RawActionCache();
+        using var actions = FindActions(document, condition, cache);
         if (actions.Value == 0)
             return false;
         int count = Int(actions.Value, 3);
@@ -40,8 +41,8 @@ internal sealed class ShellSearchActions(nint client, nint walker)
 
     private ShellSearchRow? Blocker(nint element, nint results, Rectangle area)
     {
-        var bounds = Rectangle(element);
-        if (!area.IntersectsWith(bounds) || Offscreen(element))
+        var bounds = Bounds(element, CachedBounds);
+        if (!area.IntersectsWith(bounds) || Int(element, CachedOffscreen) != 0)
             return null;
         if (!Invokable(element) || IsScannedResult(element, results))
             return null;
@@ -83,10 +84,37 @@ internal sealed class ShellSearchActions(nint client, nint walker)
         return new(condition);
     }
 
-    private static Reference FindActions(Reference document, Reference condition)
+    private Reference RawActionCache()
+    {
+        Marshal.ThrowExceptionForHR(Method<ReadPointer>(client, 20)(client, out var request));
+        var cache = new Reference(request);
+        try
+        {
+            Marshal.ThrowExceptionForHR(Method<ReadPointer>(client, 17)(client, out var filter));
+            using var raw = new Reference(filter);
+            Marshal.ThrowExceptionForHR(Method<SetTreeFilter>(request, 9)(request, raw.Value));
+            var add = Method<AddProperty>(request, 3);
+            Marshal.ThrowExceptionForHR(add(request, 30001)); // BoundingRectangle
+            Marshal.ThrowExceptionForHR(add(request, 30022)); // IsOffscreen
+            return cache;
+        }
+        catch
+        {
+            cache.Dispose();
+            throw;
+        }
+    }
+
+    private static Reference FindActions(Reference document, Reference condition, Reference cache)
     {
         Marshal.ThrowExceptionForHR(
-            Method<FindAll>(document.Value, 6)(document.Value, 4, condition.Value, out var array)
+            Method<FindAll>(document.Value, 8)(
+                document.Value,
+                4,
+                condition.Value,
+                cache.Value,
+                out var array
+            )
         );
         return new(array);
     }
@@ -126,7 +154,22 @@ internal sealed class ShellSearchActions(nint client, nint walker)
     );
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int FindAll(nint document, int scope, nint condition, out nint result);
+    private delegate int FindAll(
+        nint document,
+        int scope,
+        nint condition,
+        nint cache,
+        out nint result
+    );
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int ReadPointer(nint instance, out nint value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int SetTreeFilter(nint instance, nint filter);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int AddProperty(nint instance, int property);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ReadIndex(nint array, int index, out nint result);
