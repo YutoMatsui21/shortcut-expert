@@ -26,6 +26,10 @@ internal static partial class Program
             StandardWindowBaseline();
             DedicatedKeyEmission();
             ShellMouseEmission();
+            StartLaunchAfterStationaryHover();
+            StartLaunchAfterPointerMove();
+            StartViewInvalidation();
+            StartViewDeadlineAndIdentity();
             StaleAndCompetingInput();
             TaskbarLaunchObservation();
         }
@@ -243,6 +247,225 @@ internal static partial class Program
         );
         Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
         Equal(0, capture.Output.Count);
+    }
+
+    private static void StartLaunchAfterStationaryHover()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        int reads = 0;
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            now: () => clock,
+            readStart: _ =>
+            {
+                reads++;
+                return Task.FromResult<StartMenuLaunchView?>(StartView());
+            }
+        );
+        FixturePointer(10, 10);
+        FixtureTargets(StartSurface, StartSurface, StartSurface);
+        detector.Start(1);
+        clock += 100;
+        detector.Poll();
+        clock++;
+        detector.Poll();
+        clock += 5000;
+        detector.Mouse(
+            0x200,
+            new()
+            {
+                Point = new() { X = 12, Y = 12 },
+            }
+        );
+        detector.Poll();
+        var click = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+            Time = (uint)clock,
+        };
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, click));
+        Equal(true, detector.Mouse(WM_LBUTTONUP, click));
+        FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
+        detector.ConfirmActive();
+        Equal(StandardAppLaunchRoute.StartClick, LaunchProof(capture.Output).route);
+        Equal(1, reads);
+    }
+
+    private static StartMenuLaunchView StartView() =>
+        new(
+            StartSurface,
+            [
+                new(
+                    StartSurface,
+                    714,
+                    0,
+                    0,
+                    40,
+                    40,
+                    StandardApp.Settings,
+                    StandardAppLaunchRoute.StartClick,
+                    false
+                ),
+                new(
+                    StartSurface,
+                    714,
+                    40,
+                    0,
+                    80,
+                    40,
+                    StandardApp.Explorer,
+                    StandardAppLaunchRoute.StartClick,
+                    false
+                ),
+                new(
+                    StartSurface,
+                    714,
+                    80,
+                    0,
+                    120,
+                    40,
+                    StandardApp.TaskManager,
+                    StandardAppLaunchRoute.StartClick,
+                    false
+                ),
+            ]
+        );
+
+    private static void StartLaunchAfterPointerMove()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            now: () => clock,
+            readStart: _ => Task.FromResult<StartMenuLaunchView?>(StartView())
+        );
+        FixturePointer(10, 10);
+        FixtureTargets(StartSurface, StartSurface, StartSurface);
+        detector.Start(1);
+        clock += 100;
+        detector.Poll();
+        detector.Poll();
+        var click = new MouseData
+        {
+            Point = new() { X = 90, Y = 10 },
+            Time = (uint)clock,
+        };
+        detector.Mouse(0x200, click);
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, click));
+        Equal(true, detector.Mouse(WM_LBUTTONUP, click));
+        detector.WindowEvent(
+            new(EVENT_OBJECT_HIDE, StartSurface, (OBJID_WINDOW, CHILDID_SELF), default)
+        );
+        Equal(false, detector.Mouse(WM_LBUTTONUP, click));
+        FixtureTargets(TaskManagerTarget, TaskManagerTarget, TaskManagerTarget);
+        detector.WindowEvent(
+            new(EVENT_SYSTEM_FOREGROUND, TaskManagerTarget, (OBJID_WINDOW, CHILDID_SELF), default)
+        );
+        Equal(StandardApp.TaskManager, LaunchProof(capture.Output).app);
+    }
+
+    private static void StartViewInvalidation()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        var replies = new Queue<TaskCompletionSource<StartMenuLaunchView?>>();
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            now: () => clock,
+            readStart: _ =>
+            {
+                var response = new TaskCompletionSource<StartMenuLaunchView?>();
+                replies.Enqueue(response);
+                return response.Task;
+            }
+        );
+        FixtureTargets(StartSurface, StartSurface, StartSurface);
+        FixturePointer(10, 10);
+        detector.Start(1);
+        clock += 100;
+        detector.Poll();
+        var first = replies.Dequeue();
+        detector.WindowEvent(
+            new(EVENT_OBJECT_REORDER, StartSurface, (OBJID_WINDOW, CHILDID_SELF), default)
+        );
+        first.SetResult(StartView());
+        clock += 100;
+        detector.Poll();
+        var data = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+            Time = (uint)clock,
+        };
+        var second = replies.Dequeue();
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
+        second.SetResult(StartView());
+        clock += 100;
+        detector.Poll();
+        var third = replies.Dequeue();
+        third.SetResult(StartView());
+        detector.Poll();
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, data));
+        detector.Mouse(WM_MOUSEWHEEL, data);
+        Equal(false, detector.Mouse(WM_LBUTTONUP, data));
+        FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
+        detector.ConfirmActive();
+        Equal(0, capture.Output.Count);
+        detector.WindowEvent(
+            new(EVENT_OBJECT_HIDE, StartSurface, (OBJID_WINDOW, CHILDID_SELF), default)
+        );
+        clock += 100;
+        detector.Poll();
+        Equal(0, replies.Count);
+    }
+
+    private static void StartViewDeadlineAndIdentity()
+    {
+        long clock = 0;
+        var source = new TaskCompletionSource<StartMenuLaunchView?>();
+        var observer = new StartMenuLaunchObserver(_ => source.Task, () => clock, null);
+        var point = new Point { X = 10, Y = 10 };
+        observer.Open(StartSurface);
+        clock = 100;
+        observer.Poll();
+        source.SetResult(StartView());
+        clock += 1001;
+        observer.Poll();
+        Equal<ShellLaunchHit?>(null, observer.Hit(StartSurface, point));
+
+        source = new();
+        clock += 100;
+        observer.Poll();
+        observer.Close();
+        observer.Open(StartSurface);
+        source.SetResult(StartView());
+        clock += 100;
+        observer.Poll();
+        Equal<ShellLaunchHit?>(null, observer.Hit(StartSurface, point));
+
+        var catalog = ShellLaunchCatalog.BuildStartCatalog(
+            new() { ["設定"] = null, ["エクスプローラー"] = "Microsoft.Windows.Explorer" },
+            _ => StandardApp.Settings
+        );
+        Equal(false, catalog.ContainsKey("設定"));
+        Equal(StandardApp.Settings, catalog["Settings"]);
+        var view = ShellStartMenuInspection.BuildView(
+            StartSurface,
+            714,
+            [
+                new("", "Settings", new System.Windows.Rect(0, 0, 20, 20)),
+                new("", "Other", new System.Windows.Rect(10, 10, 20, 20)),
+                new("", "Settings", new System.Windows.Rect(40, 0, 20, 20)),
+            ],
+            catalog
+        );
+        Equal<ShellLaunchItem?>(null, view.At(point));
+        Equal<StandardApp?>(StandardApp.Settings, view.At(new() { X = 5, Y = 5 })?.App);
+        Equal<StandardApp?>(StandardApp.Settings, view.At(new() { X = 50, Y = 10 })?.App);
     }
 
     private static void TaskbarLaunchObservation()

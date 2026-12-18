@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows.Automation;
+using static NativeMethods;
 using Rect = System.Windows.Rect;
 
 namespace ShortcutExpert.Detection;
@@ -11,6 +13,142 @@ internal sealed class ShellStartMenuInspection
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)
     );
     private readonly Dictionary<string, (StandardApp App, long At)> catalog = new();
+
+    internal static int Run(int parent)
+    {
+        var reader = new ShellStartMenuInspection();
+        return UiaWorker.Run(
+            parent,
+            command =>
+            {
+                // Keep an unanswered provider isolated behind the worker deadline.
+                try
+                {
+                    var request = JsonSerializer.Deserialize<StartMenuLaunchRequest>(command);
+                    if (request is not null && reader.ReadView(request) is { } view)
+                        return view;
+                }
+                catch (ElementNotAvailableException) { }
+                catch (COMException) { }
+                catch (JsonException) { }
+                return new StartMenuLaunchView(0, []);
+            }
+        );
+    }
+
+    internal StartMenuLaunchView? ReadView(StartMenuLaunchRequest request)
+    {
+        nint root = (nint)request.Root;
+        if (!StartMenuLaunchObserver.VisibleStart(root))
+            return null;
+        if (GetWindowThreadProcessId(root, out uint owner) == 0)
+            return null;
+        var entries = VisibleActions(AutomationElement.FromHandle(root), owner);
+        if (entries is null || !IsWindowVisible(root))
+            return null;
+        return BuildView(root, owner, entries, request.Apps);
+    }
+
+    internal static StartMenuLaunchView BuildView(
+        nint root,
+        uint owner,
+        Entry[] entries,
+        Dictionary<string, StandardApp> apps
+    )
+    {
+        var actions = entries
+            .Select(entry => (Bounds: ToScreenRectangle(entry.Bounds), App: Identify(entry, apps)))
+            .ToArray();
+        var items = actions
+            .Where(action => action.App.HasValue)
+            .Select(action => Item(root, owner, action.Bounds, action.App!.Value))
+            .ToArray();
+        return new(root.ToInt64(), items, FindOverlaps(actions));
+    }
+
+    private static StartMenuOverlap[] FindOverlaps(
+        (Rectangle Bounds, StandardApp? App)[] actions
+    ) =>
+        actions
+            .SelectMany(
+                (action, index) =>
+                    action.App.HasValue
+                        ? actions
+                            .Where((_, other) => other != index)
+                            .Select(other => Rectangle.Intersect(action.Bounds, other.Bounds))
+                        : []
+            )
+            .Where(bounds => bounds.Width > 0 && bounds.Height > 0)
+            .Select(bounds => new StartMenuOverlap(
+                bounds.Left,
+                bounds.Top,
+                bounds.Right,
+                bounds.Bottom
+            ))
+            .Distinct()
+            .ToArray();
+
+    private static StandardApp? Identify(Entry entry, Dictionary<string, StandardApp> apps) =>
+        ShellLaunchNames.DeclaredApp(entry.Id)
+        ?? (apps.TryGetValue(entry.Caption, out var app) ? app : null);
+
+    private static ShellLaunchItem Item(nint root, uint owner, Rectangle screen, StandardApp app) =>
+        new(
+            root.ToInt64(),
+            owner,
+            screen.Left,
+            screen.Top,
+            screen.Right,
+            screen.Bottom,
+            app,
+            StandardAppLaunchRoute.StartClick,
+            false
+        );
+
+    private static Entry[]? VisibleActions(AutomationElement surface, uint owner)
+    {
+        var cache = new CacheRequest();
+        foreach (
+            var property in new[]
+            {
+                AutomationElement.ProcessIdProperty,
+                AutomationElement.IsOffscreenProperty,
+                AutomationElement.IsEnabledProperty,
+                AutomationElement.BoundingRectangleProperty,
+                AutomationElement.AutomationIdProperty,
+                AutomationElement.NameProperty,
+                AutomationElement.IsInvokePatternAvailableProperty,
+            }
+        )
+            cache.Add(property);
+        using var scope = cache.Activate();
+        var entries = surface.FindAll(TreeScope.Descendants, actionable);
+        return entries.Count <= 256
+            ? entries
+                .Cast<AutomationElement>()
+                .Select(element => ReadEntry(element, owner))
+                .OfType<Entry>()
+                .ToArray()
+            : null;
+    }
+
+    private static Entry? ReadEntry(AutomationElement element, uint owner)
+    {
+        var details = element.Cached;
+        var bounds = details.BoundingRectangle;
+        if (
+            details.ProcessId != (int)owner
+            || details.IsOffscreen
+            || !details.IsEnabled
+            || bounds.IsEmpty
+            || bounds.Width < 1
+            || bounds.Height < 1
+            || element.GetCachedPropertyValue(AutomationElement.IsInvokePatternAvailableProperty)
+                is not true
+        )
+            return null;
+        return new(details.AutomationId, details.Name, bounds);
+    }
 
     internal ShellLaunchHit Read(ShellLaunchTarget target)
     {

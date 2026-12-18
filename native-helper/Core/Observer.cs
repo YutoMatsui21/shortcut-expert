@@ -50,7 +50,9 @@ internal sealed class Observer : IDisposable
         // One out-of-context subscription preserves the order of equal-tick system events.
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
         (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
-        (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED),
+        (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER),
+        (EVENT_OBJECT_CONTENTSCROLLED, EVENT_OBJECT_CONTENTSCROLLED),
+        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     ];
     private nint mouseHook,
         keyHook;
@@ -937,6 +939,14 @@ internal sealed class Observer : IDisposable
             return;
         try
         {
+            shellLaunch.WindowEvent(notification);
+            if (
+                notification.Kind
+                is EVENT_OBJECT_REORDER
+                    or EVENT_OBJECT_CONTENTSCROLLED
+                    or EVENT_OBJECT_CLOAKED
+            )
+                return;
             var (_, window, _, source) = notification;
             var time = source.Time;
             if (notification.IsWindow)

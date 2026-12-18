@@ -28,12 +28,7 @@ internal static class ShellLaunchSurfacePolicy
                 : ShellLaunchSurface.QuickLink;
         if (shellOwned)
             return ClassifyShellWindow(windowClass, context);
-        if (
-            StandardAppWindow.Matches(
-                image,
-                @"SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
-            )
-        )
+        if (IsStartImage(image))
             return ShellLaunchSurface.Start;
         if (
             StandardAppWindow.Matches(
@@ -46,6 +41,12 @@ internal static class ShellLaunchSurfacePolicy
             ? ShellLaunchSurface.TaskbarMenu
             : ShellLaunchSurface.Unknown;
     }
+
+    internal static bool IsStartImage(string? image) =>
+        StandardAppWindow.Matches(
+            image,
+            @"SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
+        );
 
     private static ShellLaunchSurface ClassifyShellWindow(
         string? windowClass,

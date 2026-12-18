@@ -7,7 +7,8 @@ internal sealed class ShellMouseLaunchObserver(
     DetectionSession session,
     CandidateSink sink,
     Func<string, Task<ShellLaunchHit?>>? readShell = null,
-    Func<long>? now = null
+    Func<long>? now = null,
+    Func<nint, Task<StartMenuLaunchView?>>? readStart = null
 ) : IDisposable
 {
     private readonly Func<long> clock = now ?? (() => Environment.TickCount64);
@@ -22,6 +23,7 @@ internal sealed class ShellMouseLaunchObserver(
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
     private readonly ShellLaunchClick click = new();
     private UiaWorker? worker;
+    private StartMenuLaunchObserver? start;
     private Task<ShellLaunchHit?>? reading;
     private long readAt,
         nextRead,
@@ -44,6 +46,10 @@ internal sealed class ShellMouseLaunchObserver(
         Stop();
         generation = epoch;
         worker = new("--shell-launch-worker", 512);
+        start = new(readStart, clock, Diagnostic);
+        start.Start();
+        if (GetPhysicalCursorPos(out Point point))
+            start.Move(RootAt(point), point);
         timer.Tick += Tick;
         timer.Start();
     }
@@ -54,6 +60,8 @@ internal sealed class ShellMouseLaunchObserver(
         timer.Tick -= Tick;
         worker?.Dispose();
         worker = null;
+        start?.Stop();
+        start = null;
         reading = null;
         generation = 0;
         Reset();
@@ -65,6 +73,7 @@ internal sealed class ShellMouseLaunchObserver(
         hit = null;
         readRoot = 0;
         nextRead = 0;
+        start?.Invalidate();
     }
 
     internal void Key(bool down, uint flags)
@@ -87,7 +96,14 @@ internal sealed class ShellMouseLaunchObserver(
             Reset();
             return false;
         }
-        nint root = GetAncestor(WindowFromPhysicalPoint(data.Point), GA_ROOT);
+        return DispatchButton(message, data);
+    }
+
+    private bool DispatchButton(nint message, MouseData data)
+    {
+        nint root = RootAt(data.Point);
+        if (StartAt(root, data.Point) is { } menu)
+            return StartButton(message, data, menu);
         var sample = CurrentHit(root);
         return message switch
         {
@@ -99,8 +115,72 @@ internal sealed class ShellMouseLaunchObserver(
 
     private void PointerMoved(Point point)
     {
+        start?.Move(RootAt(point), point);
         if (hit?.Item is { } previous && !previous.Contains(point))
             hit = null;
+    }
+
+    private static nint RootAt(Point point) => GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
+
+    private StartMenuLaunchObserver? StartAt(nint root, Point point)
+    {
+        if (context != ShellContextSource.None || start is not { } menu || root == 0)
+            return null;
+        menu.Move(root, point);
+        return root == menu.Root ? menu : null;
+    }
+
+    private bool StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
+    {
+        var sample = menu.Hit(menu.Root, data.Point);
+        if (message == WM_LBUTTONDOWN && sample is not null)
+            return PressLaunchItem(data, sample);
+        if (message == WM_LBUTTONUP)
+        {
+            if (click.PressedItem?.Route == StandardAppLaunchRoute.StartClick)
+                return ReleaseLaunchItem(data, sample, menu.Root);
+            if (click.StartResultPending)
+                return false;
+        }
+        // A non-launch click can expand a folder or switch views. Invalidate
+        // on both edges so reads begun while it was down cannot be reused.
+        InvalidateStart();
+        click.Reset();
+        return false;
+    }
+
+    internal void WindowEvent(Observer.WindowEvent notification)
+    {
+        if (start is not { } menu)
+            return;
+        if (notification.Kind == EVENT_SYSTEM_FOREGROUND && click.StartResultPending)
+            ConfirmActive();
+        switch (menu.Change(notification))
+        {
+            case StartMenuChange.Closed:
+                menu.Close();
+                CancelStartPress();
+                break;
+            case StartMenuChange.Opened:
+                menu.Open(notification.Window);
+                CancelStartPress();
+                break;
+            case StartMenuChange.Layout:
+                InvalidateStart();
+                break;
+        }
+    }
+
+    private void InvalidateStart()
+    {
+        start?.Invalidate();
+        CancelStartPress();
+    }
+
+    private void CancelStartPress()
+    {
+        if (click.PressedItem?.Route == StandardAppLaunchRoute.StartClick)
+            click.Reset();
     }
 
     private bool ContextButton(nint message, MouseData data, ShellLaunchHit? sample)
@@ -150,8 +230,15 @@ internal sealed class ShellMouseLaunchObserver(
     private bool ReleaseLaunchItem(MouseData data, ShellLaunchHit? sample, nint root)
     {
         bool ownsPress = click.Pressed;
+        if (!ownsPress && click.StartResultPending)
+            return false;
         var item = sample?.Item;
-        if (sample is null && click.PressedItem is { } pressed && pressed.Root == (long)root)
+        if (
+            sample is null
+            && click.PressedItem is { } pressed
+            && pressed.Root == (long)root
+            && pressed.Route != StandardAppLaunchRoute.StartClick
+        )
             item = pressed;
         click.Up(
             HitItem(item, data.Point),
@@ -201,6 +288,8 @@ internal sealed class ShellMouseLaunchObserver(
 
     private void ClearInput()
     {
+        if (click.StartResultPending)
+            Diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultCancelled);
         click.Reset();
         context = ShellContextSource.None;
         rightSource = ShellContextSource.None;
@@ -225,25 +314,29 @@ internal sealed class ShellMouseLaunchObserver(
     internal void Poll()
     {
         long now = clock();
+        start?.Poll();
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
         if (click.Waiting)
             ConfirmActive();
-        if (
-            worker is { } provider
-            && reading is null
-            && now >= nextRead
-            && GetPhysicalCursorPos(out Point point)
-        )
-        {
-            readRoot = GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
-            readContext = context;
-            readAt = now;
-            nextRead = now + ReadIntervalMs;
-            string request = $"{point.X} {point.Y} {context}";
-            reading = readShell?.Invoke(request) ?? provider.Read<ShellLaunchHit>(request);
-        }
+        PollShellReader(now);
+    }
+
+    private void PollShellReader(long now)
+    {
+        if (worker is not { } provider || reading is not null || now < nextRead)
+            return;
+        if (!GetPhysicalCursorPos(out Point point))
+            return;
+        readRoot = RootAt(point);
+        if (context == ShellContextSource.None && readRoot != 0 && readRoot == start?.Root)
+            return;
+        readContext = context;
+        readAt = now;
+        nextRead = now + ReadIntervalMs;
+        string request = $"{point.X} {point.Y} {context}";
+        reading = readShell?.Invoke(request) ?? provider.Read<ShellLaunchHit>(request);
     }
 
     private void TakeSample(long now)
@@ -275,7 +368,7 @@ internal sealed class ShellMouseLaunchObserver(
         if (GetForegroundWindow() != target)
             return;
         uint time = unchecked((uint)clock());
-        if (click.Foreground(target, actual, time) is not { } match)
+        if (click.Foreground(target, actual, time, Diagnostic) is not { } match)
             return;
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchResultMatched);
         int transaction = session.Allocator(generation)();

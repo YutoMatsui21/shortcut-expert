@@ -37,6 +37,7 @@ internal sealed class ShellLaunchClick
     private Press? released;
 
     internal bool Waiting => released is not null;
+    internal bool StartResultPending => released?.Item.Route == StandardAppLaunchRoute.StartClick;
     internal bool Pressed => press is not null;
     internal ShellLaunchItem? PressedItem => press?.Item;
 
@@ -93,12 +94,19 @@ internal sealed class ShellLaunchClick
         && Math.Abs((long)next.Point.X - previous.Point.X) <= width / 2
         && Math.Abs((long)next.Point.Y - previous.Point.Y) <= height / 2;
 
-    internal Match? Foreground(nint target, StandardApp? app, uint at)
+    internal Match? Foreground(
+        nint target,
+        StandardApp? app,
+        uint at,
+        Action<WindowDiagnosticReason>? diagnostic = null
+    )
     {
         if (released is not { } pending)
             return null;
         if (!Within(at, pending.At, ResultDeadlineMs))
         {
+            if (StartResultPending)
+                diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);
             Reset();
             return null;
         }

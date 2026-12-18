@@ -22,6 +22,72 @@ internal static partial class ShellLaunchCatalog
             : null;
     }
 
+    internal static int RunStartWorker(int parent) => UiaWorker.Run(parent, _ => StartApps());
+
+    private static Dictionary<string, StandardApp> StartApps()
+    {
+        object? shell = null,
+            folder = null,
+            items = null;
+        try
+        {
+            shell = Create("Shell.Application");
+            folder = ((dynamic)shell).NameSpace("shell:AppsFolder");
+            if (folder is null)
+                return new();
+            items = ((dynamic)folder).Items();
+            return ReadStartNames(items!);
+        }
+        finally
+        {
+            Release(items);
+            Release(folder);
+            Release(shell);
+        }
+    }
+
+    private static Dictionary<string, StandardApp> ReadStartNames(object items)
+    {
+        var names = new Dictionary<string, string?>();
+        int count = 0;
+        foreach (object entry in (dynamic)items)
+        {
+            try
+            {
+                if (++count > 1024)
+                    return new();
+                if (((dynamic)entry).Name is string name && ShellLaunchNames.Known(name))
+                    names[name] = names.ContainsKey(name) ? null : AppId(entry);
+            }
+            finally
+            {
+                Release(entry);
+            }
+        }
+        return BuildStartCatalog(names, QuickLink);
+    }
+
+    internal static Dictionary<string, StandardApp> BuildStartCatalog(
+        Dictionary<string, string?> names,
+        Func<string, StandardApp?> quickLink
+    )
+    {
+        var catalog = VerifiedStartNames(names);
+        foreach (string settings in new[] { "設定", "Settings" })
+            if (!names.ContainsKey(settings) && quickLink(settings) == StandardApp.Settings)
+                catalog.Add(settings, StandardApp.Settings);
+        return catalog;
+    }
+
+    private static Dictionary<string, StandardApp> VerifiedStartNames(
+        Dictionary<string, string?> names
+    ) =>
+        names
+            .Where(entry => entry.Value is not null)
+            .Select(entry => (entry.Key, App: TaskbarAppClick.IdentifyAppId(entry.Value!)))
+            .Where(entry => entry.App.HasValue)
+            .ToDictionary(entry => entry.Key, entry => entry.App!.Value);
+
     internal static StandardApp? Desktop(string label) => DesktopInFolder(label, 0);
 
     internal static StandardApp? Desktop(string label, string directory) =>
