@@ -9,6 +9,7 @@ static enum Layout layout;
 static unsigned cache_properties;
 static BOOL raw_filter;
 static int references;
+static IUIAutomationCondition raw_condition;
 
 __declspec(dllexport) void FixtureTaskbarLayout(int value) { layout = (enum Layout)value; }
 __declspec(dllexport) int FixtureTaskbarReferences(void) { return references; }
@@ -34,7 +35,7 @@ static HRESULT STDMETHODCALLTYPE AddProperty(IUIAutomationCacheRequest *self, PR
 }
 
 static HRESULT STDMETHODCALLTYPE SetTreeFilter(IUIAutomationCacheRequest *self, IUIAutomationCondition *filter) {
-    raw_filter = TRUE;
+    raw_filter = filter == &raw_condition;
     return S_OK;
 }
 
@@ -44,6 +45,7 @@ static IUIAutomationCacheRequestVtbl cache_vtable = {
 static IUIAutomationCacheRequest cache = { &cache_vtable };
 static IUIAutomationConditionVtbl condition_vtable = { .Release = ReleaseCondition };
 static IUIAutomationCondition condition = { &condition_vtable };
+static IUIAutomationCondition raw_condition = { &condition_vtable };
 static IUIAutomationElement tray;
 static IUIAutomationElement order[3];
 
@@ -404,7 +406,7 @@ static HRESULT STDMETHODCALLTYPE ShellRole(IUIAutomationElement *self, BSTR *rol
 
 static HRESULT STDMETHODCALLTYPE ShellFindItems(IUIAutomationElement *self, enum TreeScope scope,
     IUIAutomationCondition *filter, IUIAutomationCacheRequest *requested, IUIAutomationElementArray **items) {
-    if (self == &shell_nodes[search_document] && requested == &cache && raw_filter && cache_properties == 17)
+    if (self == &shell_nodes[search_document] && requested == &cache && cache_properties == 17)
         return ShellFindActions(self, scope, filter, items);
     if (self != &shell_nodes[shell_window] || scope != TreeScope_Descendants ||
         filter != &condition || requested != &cache || cache_properties != 31)
@@ -433,7 +435,7 @@ static HRESULT STDMETHODCALLTYPE ShellOr(IUIAutomation *self, IUIAutomationCondi
 }
 
 static HRESULT STDMETHODCALLTYPE ShellActionCount(IUIAutomationElementArray *self, int *count) {
-    *count = shell_tree == search_external_overlap || shell_tree == search_duplicate ||
+    *count = (shell_tree == search_external_overlap && raw_filter) || shell_tree == search_duplicate ||
         shell_tree == search_blocked ? 2 : 1;
     return S_OK;
 }
@@ -459,7 +461,7 @@ static HRESULT STDMETHODCALLTYPE ShellFindActions(IUIAutomationElement *self, en
 
 static HRESULT STDMETHODCALLTYPE ShellRawCondition(IUIAutomation *self, IUIAutomationCondition **result) {
     references++;
-    *result = &condition;
+    *result = &raw_condition;
     return S_OK;
 }
 
