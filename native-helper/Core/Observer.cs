@@ -5,7 +5,7 @@ using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
-internal sealed class Observer : IDisposable
+internal sealed partial class Observer : IDisposable
 {
     private readonly CaptionHitTest captionHit;
     private readonly CandidateSink protocol;
@@ -44,16 +44,6 @@ internal sealed class Observer : IDisposable
         keyCallback;
     private readonly EventHook eventCallback;
     private readonly List<nint> eventHooks = new();
-    private static readonly (uint Min, uint Max)[] winEventRanges =
-    [
-        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
-        // One out-of-context subscription preserves the order of equal-tick system events.
-        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
-        (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
-        (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER),
-        (EVENT_OBJECT_CONTENTSCROLLED, EVENT_OBJECT_CONTENTSCROLLED),
-        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
-    ];
     private nint mouseHook,
         keyHook;
     private int epoch;
@@ -921,64 +911,6 @@ internal sealed class Observer : IDisposable
             )
         );
     }
-
-    internal readonly record struct WindowEvent(
-        uint Kind,
-        nint Window,
-        (int Id, int Child) Object,
-        (uint Thread, uint Time) Source
-    )
-    {
-        internal bool IsWindow => Object is (OBJID_WINDOW, CHILDID_SELF);
-        internal uint Time => Source.Time;
-    }
-
-    private void OnEvent(WindowEvent notification)
-    {
-        if (!CanObserveWindowEvent(notification))
-            return;
-        try
-        {
-            shellLaunch.WindowEvent(notification);
-            if (
-                notification.Kind
-                is EVENT_OBJECT_REORDER
-                    or EVENT_OBJECT_CONTENTSCROLLED
-                    or EVENT_OBJECT_CLOAKED
-            )
-                return;
-            var (_, window, _, source) = notification;
-            var time = source.Time;
-            if (notification.IsWindow)
-                taskbar.WindowEvent(notification.Kind, window, time);
-            if (notification.Kind == EVENT_SYSTEM_FOREGROUND && notification.IsWindow)
-                standardApps.Foreground(epoch, window, time);
-            if (
-                notification.IsWindow
-                && notification.Kind
-                    is EVENT_OBJECT_SHOW
-                        or EVENT_OBJECT_UNCLOAKED
-                        or EVENT_SYSTEM_MINIMIZEEND
-            )
-                standardApps.Shown(epoch, window, time);
-            var foreground = ObserveForeground(notification);
-            UpdateCaptionFromEvent(notification);
-            closing.Event(notification);
-            if (foreground is not null)
-            {
-                router.Dispatch(foreground);
-                switching.Foreground(window, time);
-            }
-            ObserveWindowEvent(notification);
-        }
-        catch
-        {
-            CancelInput(WindowDiagnosticReason.DragCancelledByWindowEventError);
-        }
-    }
-
-    private bool CanObserveWindowEvent(WindowEvent notification) =>
-        ObservingLiveWindows && notification.Window != 0 && !IgnoreSystemEvent(notification.Kind);
 
     private void UpdateCaptionFromEvent(WindowEvent notification)
     {
