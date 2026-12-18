@@ -335,19 +335,30 @@ static BOOL IsNonAppSearchType(enum ShellNode node) {
     return shell_tree == search_blocked && (node == shell_other || node == search_other_kind);
 }
 
-static const wchar_t *SearchLabel(enum ShellNode node) {
-    if (SearchCards()) {
-        if (node == search_external_group) return shell_tree == search_recent || shell_tree == search_recent_settings_page ? L"Recent" : L"Top apps";
-        if (node == search_title_group) return L"Settings";
-        if (shell_tree == search_top_protrusion) {
-            if (node == shell_other) return L"File Explorer, System";
-            if (node == search_kind_group || node == search_kind) return L"File Explorer";
-        }
-        if (node == shell_app) {
-            if (shell_tree == search_recent_settings_page) return L"Recent, Settings, System settings";
-            return shell_tree == search_recent ? L"Recent, Settings, System" : L"Settings, System";
-        }
+static const wchar_t *SearchCardCaption(void) {
+    switch (shell_tree) {
+        case search_recent_settings_page: return L"Recent, Settings, System settings";
+        case search_recent: return L"Recent, Settings, System";
+        default: return L"Settings, System";
     }
+}
+
+static const wchar_t *SearchCardLabel(enum ShellNode node) {
+    switch (node) {
+        case search_external_group:
+            return shell_tree == search_recent || shell_tree == search_recent_settings_page ? L"Recent" : L"Top apps";
+        case search_title_group: return L"Settings";
+        case shell_app: return SearchCardCaption();
+        case shell_other: return shell_tree == search_top_protrusion ? L"File Explorer, System" : NULL;
+        case search_kind_group: case search_kind:
+            return shell_tree == search_top_protrusion ? L"File Explorer" : NULL;
+        default: return NULL;
+    }
+}
+
+static const wchar_t *SearchLabel(enum ShellNode node) {
+    const wchar_t *card = SearchCards() ? SearchCardLabel(node) : NULL;
+    if (card) return card;
     switch (node) {
         case search_results: return L"Results";
         case search_document: return L"Search";

@@ -529,12 +529,19 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 command.Cancel("interrupted");
             if (command.Poll() is { } status)
             {
-                if (wheel && status.State != "injected")
-                    Stage = status.State;
-                Require(status.State == "injected");
+                CheckInputResult(status.State, wheel);
                 return;
             }
             await Task.Delay(15);
         }
+    }
+
+    private void CheckInputResult(string state, bool wheel)
+    {
+        if (state == "injected")
+            return;
+        if (wheel)
+            Stage = state;
+        throw new InvalidOperationException();
     }
 }
