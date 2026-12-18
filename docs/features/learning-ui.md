@@ -26,7 +26,7 @@
 
 - `src/core/learning.ts`の`learningReadModel`は取得済みの直近7暦日の件数から表示値を作る。**未観測と観測済み0回**を区別し、分母0の率を0%と見せない。集計の安全整数超過は保全エラーとする。
 - `getLearning`はMainが期間を決めた有界queryだけを使う。Rendererから任意SQL・保存先・任意期間を受け付けず、通知ウィンドウ・子frameからの呼出しも拒否する。
-- 学習状態は[記録画面](records-ui.md)の集計フィルタにも影響するが、元の件数を改変しない。保存後の通知の条件・再送禁止は[標準通知](standard-notifications.md)を参照。
+- 学習状態は[記録画面](records-ui.md)の集計フィルタにも影響するが、元の件数を改変しない。保存後の通知の条件・再送禁止は[通知設計](standard-notifications.md)を参照。
 
 ## 4. アセットと検証
 

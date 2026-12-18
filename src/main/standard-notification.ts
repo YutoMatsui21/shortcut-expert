@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { EventEmitter } from "node:events";
 import { Notification } from "electron";
 import type { ShortcutNotice } from "../shared/coach.ts";
+import { notificationText } from "./notification-text.ts";
 
 export type NotificationResult = {
   id: string;
@@ -13,21 +14,9 @@ function notificationOptions(
   id: string,
   value: ShortcutNotice,
 ): Electron.NotificationConstructorOptions {
-  const items = value.items ?? [value];
   return {
     id,
-    title: items.length === 1 ? items[0].shortcut : "ショートカットのヒント",
-    body:
-      items.length === 1
-        ? items[0].label
-        : [
-            ...items
-              .slice(0, 2)
-              .map((item) => `${item.label}: ${item.shortcut}`),
-            ...(items.length > 2
-              ? [`ほか${items.length - 2}件のショートカット`]
-              : []),
-          ].join("\n"),
+    ...notificationText(value),
     silent: true,
     timeoutType: "default",
   };

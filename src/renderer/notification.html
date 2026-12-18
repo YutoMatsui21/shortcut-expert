@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="stylesheet" href="./notification.css" />
+    <title>Shortcut Expert</title>
+  </head>
+  <body>
+    <button type="button" id="notice-open">
+      <span class="sender">
+        <img src="../../build/icon.png" alt="" width="20" height="20" />
+        Shortcut Expert
+      </span>
+      <strong id="notice-title"></strong>
+      <span id="notice-body"></span>
+    </button>
+    <button type="button" id="notice-dismiss" aria-label="通知を閉じる">
+      ×
+    </button>
+  </body>
+</html>

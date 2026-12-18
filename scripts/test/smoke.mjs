@@ -19,6 +19,7 @@ const migration = process.argv.includes("--migration");
 const comparison = process.argv.includes("--comparison");
 const settings = process.argv.includes("--settings");
 const activation = process.argv.includes("--activation");
+const customNotification = process.argv.includes("--custom-notification");
 if (activation && (settings || migration || comparison))
   throw new Error("--activation uses its own SQLite restart fixture");
 if (migration && comparison)
@@ -35,6 +36,7 @@ const options = [
 if (activation) options.push("--activation-smoke");
 if (settings) options.push("--settings-smoke");
 if (comparison) options.push("--comparison-smoke");
+if (customNotification) options.push("--custom-notification-smoke");
 const args = packaged ? options : [resolve("."), ...options];
 mkdirSync(resolve(".tools/tests"), { recursive: true });
 environment.COACH_TEST_DATA_DIR = mkdtempSync(
@@ -100,7 +102,7 @@ for (let boot = 0; boot < (activation ? 5 : migration ? 2 : 1); boot++) {
     // STARTUPINFO's hidden show state overrides the first ShowWindow on Windows.
     // Activation checks must observe the app's actual initial display request.
     encoding: "utf8",
-    windowsHide: !activation,
+    windowsHide: !activation && !customNotification,
     timeout: 30_000,
     maxBuffer: 65_536,
     env: environment,

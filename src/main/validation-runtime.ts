@@ -3,7 +3,9 @@ import { app, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import { DurableCoach, type Capability } from "../core/durable-coach";
 import type { SerialQueue } from "../core/serial-queue";
+import type { ShortcutNotice } from "../shared/coach";
 import { runActivationSmoke } from "./activation-smoke";
+import type { runCustomNotificationSmoke } from "./custom-notification-smoke";
 import { FinalInputTrials } from "./final-input-trials";
 import { loginItemName } from "./login-startup";
 import { runMigrationSmoke } from "./migration-smoke";
@@ -19,10 +21,7 @@ import {
 } from "./records-comparison-smoke";
 import { runSettingsSmoke } from "./settings-smoke";
 import { SqliteRepository } from "./sqlite-repository";
-import type {
-  StandardNotifications,
-  NotificationResult,
-} from "./standard-notification";
+import type { NotificationResult } from "./standard-notification";
 import type { StartupMode } from "./startup-mode.ts";
 import { runStorageSmoke } from "./storage-smoke";
 import { runUiAcceptance } from "./ui-acceptance";
@@ -33,7 +32,7 @@ type ValidationContext = {
   window: BrowserWindow;
   repository: SqliteRepository;
   workerPath: string;
-  standardNotices: StandardNotifications;
+  notices: { show(value: ShortcutNotice): Promise<boolean>; dispose(): void };
   command(value: string): Promise<import("../shared/coach").Snapshot>;
   startObservation(): Promise<void>;
   stopObservation(): Promise<void>;
@@ -51,6 +50,7 @@ type FixtureReport =
   | Awaited<ReturnType<typeof runRecordsComparisonSmoke>>
   | Awaited<ReturnType<typeof runSettingsSmoke>>
   | Awaited<ReturnType<typeof runActivationSmoke>>
+  | Awaited<ReturnType<typeof runCustomNotificationSmoke>>
   | undefined;
 
 // Loaded only for an explicit validation entry. It uses production commands and shutdown.
@@ -112,7 +112,10 @@ export class ValidationRuntime {
   get createNotification() {
     // Both OS acceptance modes exercise the real notification constructor.
     // The probe's unique sender identity is configured at startup.
-    const capture = this.mode.fixture && !this.mode.osAcceptance;
+    const capture =
+      this.mode.fixture &&
+      !this.mode.osAcceptance &&
+      !this.mode.customNotificationSmoke;
     return capture || this.mode.isolatedAutomation
       ? () => {
           const events = new EventEmitter();
@@ -277,8 +280,12 @@ export class ValidationRuntime {
   }
 
   private runFixtureSmoke(context: ValidationContext) {
-    const { coach, window, repository, command } = context;
+    const { coach, window, repository, command, notices } = context;
     const mode = this.mode;
+    if (mode.customNotificationSmoke)
+      return import("./custom-notification-smoke.ts").then((smoke) =>
+        smoke.runCustomNotificationSmoke(window, notices),
+      );
     if (mode.activation) return this.runActivation(context);
     if (mode.settings)
       return runSettingsSmoke(
@@ -294,7 +301,7 @@ export class ValidationRuntime {
   }
 
   private runActivation(context: ValidationContext) {
-    const { coach, window, command, showCoach, standardNotices } = context;
+    const { coach, window, command, showCoach, notices } = context;
     const mode = this.mode;
     return runActivationSmoke({
       window,
@@ -304,7 +311,7 @@ export class ValidationRuntime {
       failed: mode.activationFailure,
       stopped: mode.activationStopped,
       background: mode.background,
-      notifications: standardNotices,
+      notifications: notices,
       notificationEvents: this.noticeEvents,
     });
   }

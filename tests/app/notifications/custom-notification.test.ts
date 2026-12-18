@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mock, test, type TestContext } from "node:test";
+import type { NotificationResult } from "../../../src/main/standard-notification.ts";
+import { deferred } from "../../support/fixtures.ts";
+
+class FakeWindow extends EventEmitter {
+  readonly webContents = Object.assign(new EventEmitter(), {
+    ipc: new EventEmitter(),
+    mainFrame: {},
+    setWindowOpenHandler() {},
+  });
+  readonly loaded = deferred<void>();
+  query: Record<string, string> | undefined;
+  visible = false;
+  destroyed = false;
+  readonly options: Electron.BrowserWindowConstructorOptions;
+  static windows: FakeWindow[] = [];
+
+  constructor(options: Electron.BrowserWindowConstructorOptions) {
+    super();
+    this.options = options;
+    FakeWindow.windows.push(this);
+  }
+  loadFile(_path: string, options: { query: Record<string, string> }) {
+    this.query = options.query;
+    return this.loaded.promise;
+  }
+  showInactive() {
+    assert.equal(this.destroyed, false);
+    this.visible = true;
+    this.emit("show");
+  }
+  isDestroyed() {
+    return this.destroyed;
+  }
+  destroy() {
+    assert.equal(this.destroyed, false);
+    this.destroyed = true;
+    this.visible = false;
+    this.emit("closed");
+  }
+  action(action: unknown, senderFrame = this.webContents.mainFrame) {
+    this.webContents.ipc.emit("coach-notice:action", { senderFrame }, action);
+  }
+}
+
+const area = { x: -1000, y: 42, width: 1000, height: 740 };
+mock.module("electron", {
+  namedExports: {
+    app: { isPackaged: true },
+    BrowserWindow: FakeWindow,
+    screen: { getPrimaryDisplay: () => ({ workArea: area }) },
+  },
+});
+Object.assign(globalThis, { __dirname: "out/main" });
+const { CustomNotifications } =
+  await import("../../../src/main/custom-notification.ts");
+
+const notice = {
+  operation: "W03" as const,
+  shortcut: "Win + ↑",
+  label: "ウィンドウを最大化する",
+};
+
+function createAdapter(t: TestContext) {
+  let activations = 0;
+  const results: NotificationResult[] = [];
+  const adapter = new CustomNotifications(
+    () => activations++,
+    (result) => results.push(result),
+  );
+  t.after(() => adapter.dispose());
+  return {
+    results,
+    show(
+      value: import("../../../src/shared/coach.ts").ShortcutNotice = notice,
+    ) {
+      const shown = adapter.show(value);
+      return { shown, window: FakeWindow.windows.at(-1)! };
+    },
+    activations: () => activations,
+    dispose: () => adapter.dispose(),
+  };
+}
+
+test("positions a nonactivating window and expires it four seconds after show", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const adapter = createAdapter(t);
+  const { shown, window } = adapter.show();
+  const { x, y, width, height, show, focusable, skipTaskbar, alwaysOnTop } =
+    window.options;
+  assert.equal(x! + width!, area.x + area.width - 16);
+  assert.equal(y! + height!, area.y + area.height - 16);
+  assert.deepEqual(
+    [show, focusable, skipTaskbar, alwaysOnTop],
+    [false, false, true, true],
+  );
+  assert.equal(window.query?.title, notice.shortcut);
+  assert.equal(window.query?.body, notice.label);
+  t.mock.timers.tick(4000);
+  assert.equal(window.destroyed, false);
+  window.loaded.resolve();
+  assert.equal(await shown, true);
+  t.mock.timers.tick(3999);
+  assert.equal(window.visible, true);
+  t.mock.timers.tick(1);
+  assert.equal(window.destroyed, true);
+});
+
+test("replaces older loads and only handles actions from the current window's main frame", async (t) => {
+  const adapter = createAdapter(t);
+  const older = adapter.show();
+  const latest = adapter.show();
+  older.window.loaded.resolve();
+  assert.equal(await older.shown, false);
+  latest.window.loaded.resolve();
+  assert.equal(await latest.shown, true);
+  older.window.action("open");
+  latest.window.action("open", {});
+  latest.window.action("unexpected");
+  assert.equal(adapter.activations(), 0);
+  assert.equal(latest.window.visible, true);
+  latest.window.action("dismiss");
+  assert.equal(latest.window.destroyed, true);
+  assert.equal(adapter.activations(), 0);
+
+  const next = adapter.show();
+  next.window.loaded.resolve();
+  assert.equal(await next.shown, true);
+  next.window.action("open");
+  next.window.action("open");
+  assert.equal(adapter.activations(), 1);
+  assert.equal(next.window.destroyed, true);
+});
+
+test("keeps compound text and recovers from load failure and renderer exit", async (t) => {
+  const adapter = createAdapter(t);
+  const items = [notice, { ...notice, label: "別の操作" }, notice];
+  const failed = adapter.show({ ...notice, items });
+  assert.equal(
+    failed.window.query?.body,
+    `${notice.label}: Win + ↑\n別の操作: Win + ↑\nほか1件のショートカット`,
+  );
+  failed.window.loaded.reject(new Error("load failed"));
+  assert.equal(await failed.shown, false);
+  assert.equal(failed.window.destroyed, true);
+  assert.equal(adapter.results.at(-1)?.status, "failed");
+
+  const crashed = adapter.show();
+  crashed.window.loaded.resolve();
+  assert.equal(await crashed.shown, true);
+  crashed.window.webContents.emit("render-process-gone");
+  assert.equal(crashed.window.destroyed, true);
+  assert.equal(adapter.results.at(-1)?.status, "failed");
+
+  const pending = adapter.show();
+  adapter.dispose();
+  pending.window.loaded.resolve();
+  assert.equal(await pending.shown, false);
+  assert.equal(pending.window.destroyed, true);
+});

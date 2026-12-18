@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import type { EventEmitter } from "node:events";
 import { setTimeout } from "node:timers/promises";
 import { app, BrowserWindow } from "electron";
-import type { Snapshot } from "../shared/coach";
+import type { ShortcutNotice, Snapshot } from "../shared/coach";
 import { selectPage, waitForLearning } from "./learning-smoke";
-import type { StandardNotifications } from "./standard-notification";
 
 type ActivationSmokeOptions = {
   window: BrowserWindow;
@@ -14,7 +13,7 @@ type ActivationSmokeOptions = {
   failed: boolean;
   stopped: boolean;
   background: boolean;
-  notifications: StandardNotifications;
+  notifications: { show(value: ShortcutNotice): Promise<boolean> };
   notificationEvents: EventEmitter[];
 };
 

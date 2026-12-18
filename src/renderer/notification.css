@@ -1,0 +1,88 @@
+:root {
+  color-scheme: light dark;
+  font:
+    14px "Segoe UI",
+    "Yu Gothic UI",
+    sans-serif;
+  --surface: linear-gradient(145deg, #fff 0%, #f0f4fa 100%);
+  --border: #26365730;
+  --text: #1b2231;
+  --secondary: #414d62;
+  --hover: #26365717;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: linear-gradient(145deg, #33394a 0%, #242936 100%);
+    --border: #ffffff32;
+    --text: #f5f7fb;
+    --secondary: #d7ddea;
+    --hover: #ffffff19;
+  }
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+#notice-open {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  width: 100vw;
+  height: 100vh;
+  padding: 14px 48px 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  text-align: start;
+}
+
+.sender {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+#notice-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#notice-body {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  color: var(--secondary);
+}
+
+#notice-dismiss {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+}
+
+#notice-dismiss:hover {
+  background: var(--hover);
+}

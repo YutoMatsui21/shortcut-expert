@@ -108,6 +108,8 @@ export function startupMode(argv: readonly string[]) {
     migration,
     ...activation,
     comparison: fixture && argv.includes("--comparison-smoke"),
+    customNotificationSmoke:
+      fixture && !osAcceptance && argv.includes("--custom-notification-smoke"),
     settings: argv.includes("--settings-smoke"),
     uiExit: argv.includes("--ui-acceptance-exit"),
     ...display,

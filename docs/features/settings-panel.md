@@ -34,4 +34,4 @@
 - `tests/app/lifecycle/login-startup-registration.test.ts`・`tests/storage/durable-write-recovery.test.ts`と`--activation` smoke：登録拒否／OS無効化、停止保存失敗・再試行、再起動後の停止、非表示起動・手動復元を確認。ログイン項目APIはfixtureへ差し替え、実Windows登録には触れない。
 - `tests/app/lifecycle/application-startup.test.ts`、`application-sleep-deletion.test.ts`、`--storage` smoke：疑似スリープ通知と隔離データで、自動再開、設定維持、旧世代候補の排除、保留保存や異常時の停止、削除中にトレイから全停止できることを確認する。実際のスリープ・復帰による受入はWindows実機で行う。
 - **NSIS版で別途必要**：ON／OFF後の再サインイン、Windows側無効化、停止／再開の保持、既存インスタンスの手動表示、更新とアンインストール時の登録処理。[#138](https://github.com/YutoMatsui21/shortcut-expert/issues/138)で受入を追跡する。
-- **実機で別途必要**：OSトレイのクリック配送、DPI／文字拡大、実入力認識と標準通知。fixture結果はそれらの合格証拠ではない。
+- **実機で別途必要**：OSトレイのクリック配送、DPI／文字拡大、実入力認識と独自通知の表示・操作。fixture結果はそれらの合格証拠ではない。
