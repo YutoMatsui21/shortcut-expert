@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
-import type { ShortcutNotice } from "../shared/coach.ts";
+import type { ShortcutNotice, Snapshot } from "../shared/coach.ts";
 import { noticeActionChannel } from "../shared/notification-ipc.ts";
 import {
   createNotificationWindow,
@@ -73,6 +73,14 @@ export class CustomNotifications {
     this.active = undefined;
     clearTimeout(entry.timer);
     if (!entry.window.isDestroyed()) entry.window.destroy();
+  }
+
+  updateObservationState({
+    observing,
+    notificationsPaused,
+  }: Pick<Snapshot, "observing" | "notificationsPaused">): void {
+    if ((!observing || notificationsPaused) && this.active?.timer === undefined)
+      this.close(this.active);
   }
 
   dispose(): void {

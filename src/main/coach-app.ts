@@ -86,16 +86,20 @@ export async function runCoach(
       console.error("COACH_NOTIFICATION_" + result.status.toUpperCase());
   };
   const fixtureNotification = validation?.createNotification;
-  const notices =
+  const customNotices =
     mode.osAcceptance || fixtureNotification
-      ? new StandardNotifications(
-          activateNotice,
-          reportNotice,
-          fixtureNotification,
-        )
+      ? undefined
       : new CustomNotifications(activateNotice, reportNotice);
+  const notices =
+    customNotices ??
+    new StandardNotifications(
+      activateNotice,
+      reportNotice,
+      fixtureNotification,
+    );
   app.once("will-quit", () => notices.dispose());
   const publish = (snapshot: Snapshot) => {
+    customNotices?.updateObservationState(snapshot);
     if (snapshot.error) observation.cancelRestart();
     const view = withControls(snapshot);
     validation?.naturalControl?.observe(snapshot);

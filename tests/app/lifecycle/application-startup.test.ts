@@ -147,6 +147,11 @@ async function checkSleepWithPendingRecord(harness: Harness) {
 
 async function checkSleepWithNotificationsPaused(harness: Harness) {
   await harness.api.command("pause-notifications");
+  assert.deepEqual(harness.noticeStates.at(-1), {
+    observing: true,
+    notificationsPaused: true,
+  });
+  const previousStates = harness.noticeStates.length;
   const generation = harness.generation;
   const notices = harness.notices;
   let shutdowns = 0;
@@ -163,6 +168,12 @@ async function checkSleepWithNotificationsPaused(harness: Harness) {
     assert.equal(resumed.error, null);
     assert.equal(resumed.observing, true);
     assert.equal(resumed.notificationsPaused, true);
+    assert.ok(
+      harness.noticeStates
+        .slice(previousStates)
+        .some((state) => !state.observing),
+      "suspend invalidates an unfinished notification",
+    );
     assert.equal(
       shutdowns,
       2,

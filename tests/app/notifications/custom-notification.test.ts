@@ -90,6 +90,10 @@ function createAdapter(t: TestContext) {
       return { shown, window: FakeWindow.windows.at(-1)! };
     },
     activations: () => activations,
+    updateObservationState: (
+      observing: boolean,
+      notificationsPaused: boolean,
+    ) => adapter.updateObservationState({ observing, notificationsPaused }),
     dispose: () => adapter.dispose(),
   };
 }
@@ -223,4 +227,24 @@ void test("rejects an unavailable display and discards a replaced window's load 
     adapter.results.filter((result) => result.status === "failed").length,
     1,
   );
+});
+
+void test("stopping or pausing cancels an unfinished display without replay on resume", async (t) => {
+  const adapter = createAdapter(t);
+  for (const [observing, paused] of [
+    [false, false],
+    [true, true],
+  ]) {
+    const pending = adapter.show();
+    adapter.updateObservationState(observing, paused);
+    adapter.updateObservationState(true, false);
+    pending.window.loaded.resolve();
+    assert.equal(await pending.shown, false);
+    assert.equal(pending.window.destroyed, true);
+  }
+  const visible = adapter.show();
+  visible.window.loaded.resolve();
+  assert.equal(await visible.shown, true);
+  adapter.updateObservationState(true, true);
+  assert.equal(visible.window.visible, true);
 });

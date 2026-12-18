@@ -148,7 +148,7 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
   const customNotification = t.mock.fn(async () => ({
     customNotificationWindow: true,
   }));
-  t.mock.module("../../../src/main/custom-notification-smoke.ts", {
+  t.mock.module("../../support/custom-notification-smoke.ts", {
     namedExports: { runCustomNotificationSmoke: customNotification },
   });
   return { activation, customNotification };

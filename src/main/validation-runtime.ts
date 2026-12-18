@@ -1,11 +1,11 @@
 import { EventEmitter } from "node:events";
 import { app, type BrowserWindow } from "electron";
+import type { runCustomNotificationSmoke } from "../../tests/support/custom-notification-smoke.ts";
 import { localDate } from "../core/dates";
 import { DurableCoach, type Capability } from "../core/durable-coach";
 import type { SerialQueue } from "../core/serial-queue";
 import type { ShortcutNotice } from "../shared/coach";
 import { runActivationSmoke } from "./activation-smoke";
-import type { runCustomNotificationSmoke } from "./custom-notification-smoke";
 import { FinalInputTrials } from "./final-input-trials";
 import { loginItemName } from "./login-startup";
 import { runMigrationSmoke } from "./migration-smoke";
@@ -283,8 +283,8 @@ export class ValidationRuntime {
     const { coach, window, repository, command, notices } = context;
     const mode = this.mode;
     if (mode.customNotificationSmoke)
-      return import("./custom-notification-smoke.ts").then((smoke) =>
-        smoke.runCustomNotificationSmoke(window, notices),
+      return import("../../tests/support/custom-notification-smoke.ts").then(
+        (smoke) => smoke.runCustomNotificationSmoke(window, notices),
       );
     if (mode.activation) return this.runActivation(context);
     if (mode.settings)

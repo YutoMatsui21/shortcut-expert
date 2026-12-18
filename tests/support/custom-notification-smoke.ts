@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { BrowserWindow, nativeTheme, screen } from "electron";
-import type { ShortcutNotice } from "../shared/coach";
+import type { ShortcutNotice } from "../../src/shared/coach.ts";
 
 type Notices = {
   show(value: ShortcutNotice): Promise<boolean>;
@@ -31,15 +31,22 @@ async function showNotice(main: BrowserWindow, notices: Notices) {
 }
 
 async function checkContent(notice: BrowserWindow, dark: boolean) {
-  const page: unknown = await notice.webContents.executeJavaScript(`[
+  const page: unknown = await notice.webContents
+    .executeJavaScript(`(async () => {
+    const icon = new Image();
+    const background = getComputedStyle(document.querySelector(".sender-icon")).backgroundImage;
+    icon.src = background.slice(5, -2);
+    await icon.decode();
+    return [
     document.querySelector(".sender").textContent.trim(),
-    document.querySelector(".sender img").naturalWidth > 0,
+    icon.naturalWidth > 0,
     document.querySelector("#notice-title").textContent,
     document.querySelector("#notice-body").textContent,
     document.querySelector("#notice-dismiss").getAttribute("aria-label"),
     matchMedia("(prefers-color-scheme: dark)").matches,
     getComputedStyle(document.querySelector("#notice-open")).color
-  ]`);
+    ];
+  })()`);
   assert.deepEqual(page, [
     "Shortcut Expert",
     true,

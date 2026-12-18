@@ -67,6 +67,7 @@ function mockCoachRuntime(root: string) {
     generation: 0,
     quits: 0,
     notices: 0,
+    noticeStates: [] as Pick<Snapshot, "observing" | "notificationsPaused">[],
     start: async () => {},
     shutdown: async () => {},
     power: new EventEmitter(),
@@ -189,6 +190,9 @@ function mockExternalEffects(harness: Harness) {
         async show() {
           harness.notices++;
           return true;
+        }
+        updateObservationState({ observing, notificationsPaused }: Snapshot) {
+          harness.noticeStates.push({ observing, notificationsPaused });
         }
         dispose() {}
       },
