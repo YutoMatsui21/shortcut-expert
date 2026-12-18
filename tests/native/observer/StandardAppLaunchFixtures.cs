@@ -30,6 +30,8 @@ internal static partial class Program
             StartLaunchAfterPointerMove();
             StartViewInvalidation();
             StartViewDeadlineAndIdentity();
+            SearchViewLaunch();
+            SearchViewInvalidation();
             StaleAndCompetingInput();
             TaskbarLaunchObservation();
         }
@@ -247,6 +249,96 @@ internal static partial class Program
         );
         Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
         Equal(0, capture.Output.Count);
+    }
+
+    private static ShellSearchView SearchView(StandardApp? app = StandardApp.Settings) =>
+        new(SearchSurface, 715, [new(0, 0, 40, 40, app)]);
+
+    private static void SearchViewLaunch()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        int reads = 0;
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            now: () => clock,
+            readSearch: _ =>
+            {
+                reads++;
+                return Task.FromResult<ShellSearchView?>(SearchView());
+            }
+        );
+        detector.Start(1);
+        clock += 100;
+        detector.Poll();
+        clock += 6000;
+        var input = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+            Time = (uint)clock,
+        };
+        Equal(
+            false,
+            detector.Mouse(
+                0x200,
+                input with
+                {
+                    Point = new() { X = 65, Y = 20 },
+                }
+            )
+        );
+        Equal(false, detector.Mouse(0x200, input));
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, input with { Flags = LLMHF_INJECTED }));
+        clock += 100;
+        detector.Poll();
+        detector.Poll();
+        input.Time = (uint)clock;
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, input));
+        Equal(true, detector.Mouse(WM_LBUTTONUP, input));
+        FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
+        detector.WindowEvent(new(EVENT_SYSTEM_FOREGROUND, SettingsTarget, (0, 0), (0, input.Time)));
+        detector.ConfirmActive();
+        Equal(StandardAppLaunchRoute.SearchClick, LaunchProof(capture.Output).route);
+        Equal(1, capture.Output.Count);
+        // The injected input cancels the cached view, so exactly one replacement
+        // was read. Pointer movement and stationary time do not require a read.
+        Equal(2, reads);
+    }
+
+    private static void SearchViewInvalidation()
+    {
+        long clock = 100;
+        var first = new TaskCompletionSource<ShellSearchView?>();
+        var second = new TaskCompletionSource<ShellSearchView?>();
+        int reads = 0;
+        using var cache = new ShellSearchLaunchObserver(
+            () => clock,
+            _ => ++reads == 1 ? first.Task : second.Task
+        );
+        cache.Foreground(SearchSurface);
+        clock += 90;
+        cache.Poll();
+        cache.WindowEvent(new(EVENT_OBJECT_VALUECHANGE, SearchSurface, (-4, 1), (0, 0)));
+        first.SetResult(SearchView());
+        clock += 90;
+        cache.Poll();
+        var point = new Point { X = 10, Y = 10 };
+        Equal<ShellLaunchHit?>(null, cache.Hit(SearchSurface, point));
+        second.SetResult(SearchView(StandardApp.Explorer));
+        Equal(StandardApp.Explorer, cache.Hit(SearchSurface, point)?.Item?.App);
+        cache.WindowEvent(new(EVENT_OBJECT_CONTENTSCROLLED, SearchSurface, (-4, 1), (0, 0)));
+        Equal<ShellLaunchHit?>(null, cache.Hit(SearchSurface, point));
+        cache.Foreground(0);
+        cache.Foreground(SearchSurface);
+        Equal<ShellLaunchHit?>(null, cache.Hit(SearchSurface, point));
+        var overlapping = new ShellSearchView(
+            SearchSurface,
+            715,
+            [new(0, 0, 20, 20, StandardApp.Settings), new(0, 0, 30, 30, null)]
+        );
+        Equal<ShellLaunchItem?>(null, overlapping.At(point));
     }
 
     private static void StartLaunchAfterStationaryHover()

@@ -17,6 +17,7 @@ static ULONG STDMETHODCALLTYPE ReleaseAutomation(IUIAutomation *self) { return -
 static ULONG STDMETHODCALLTYPE ReleaseCache(IUIAutomationCacheRequest *self) { return --references; }
 static ULONG STDMETHODCALLTYPE ReleaseCondition(IUIAutomationCondition *self) { return --references; }
 static ULONG STDMETHODCALLTYPE ReleaseElement(IUIAutomationElement *self) { return --references; }
+static ULONG STDMETHODCALLTYPE AddRefElement(IUIAutomationElement *self) { return ++references; }
 static ULONG STDMETHODCALLTYPE ReleaseArray(IUIAutomationElementArray *self) { return --references; }
 
 static HRESULT STDMETHODCALLTYPE AddProperty(IUIAutomationCacheRequest *self, PROPERTYID id) {
@@ -164,14 +165,16 @@ HRESULT WINAPI FixtureVariantClear(VARIANT *value) { return VariantClear(value);
 // overlapping-action and traversal-failure cases.
 enum ShellTree {
     search_ready, search_no_window, search_wrong_owner, search_offscreen, search_outside,
-    search_wrong_caption, search_non_invokable, search_duplicate, search_blocked, search_broken,
+    search_wrong_caption, search_non_invokable, search_duplicate, search_blocked, search_mixed_text, search_broken,
     taskbar_start, taskbar_app, taskbar_background, taskbar_menu, taskbar_menu_without_settings,
     desktop_empty, quicklink_disabled
 };
 static enum ShellTree shell_tree;
 
-enum ShellNode { shell_window, shell_branch, shell_app, shell_other };
-static IUIAutomationElement shell_nodes[4];
+enum ShellNode { shell_window, shell_branch, shell_app, shell_other, search_box, search_results,
+    search_title, search_kind, search_other_title, search_other_kind, search_document,
+    search_title_group, search_kind_group, search_other_title_group, search_other_kind_group };
+static IUIAutomationElement shell_nodes[15];
 
 __declspec(dllexport) void FixtureShellTree(int tree) { shell_tree = (enum ShellTree)tree; }
 
@@ -195,6 +198,19 @@ static HRESULT STDMETHODCALLTYPE ShellParent(IUIAutomationTreeWalker *self, IUIA
 
 static HRESULT STDMETHODCALLTYPE ShellChild(IUIAutomationTreeWalker *self, IUIAutomationElement *node, IUIAutomationElement **element) {
     if (shell_tree == search_broken) return E_FAIL;
+    if (shell_tree <= search_broken) {
+        if (node == &shell_nodes[shell_window]) return ShellNodeResult(search_box, element);
+        if (node == &shell_nodes[shell_branch]) return ShellNodeResult(search_document, element);
+        if (node == &shell_nodes[search_document]) return ShellNodeResult(search_results, element);
+        if (node == &shell_nodes[search_results]) return ShellNodeResult(shell_app, element);
+        if (node == &shell_nodes[shell_app])
+            return ShellNodeResult(shell_tree == search_mixed_text ? search_title : search_title_group, element);
+        if (node == &shell_nodes[shell_other]) return ShellNodeResult(search_other_title_group, element);
+        if (node == &shell_nodes[search_title_group]) return ShellNodeResult(search_title, element);
+        if (node == &shell_nodes[search_kind_group]) return ShellNodeResult(search_kind, element);
+        if (node == &shell_nodes[search_other_title_group]) return ShellNodeResult(search_other_title, element);
+        if (node == &shell_nodes[search_other_kind_group]) return ShellNodeResult(search_other_kind, element);
+    }
     if (node == &shell_nodes[shell_window]) return ShellNodeResult(shell_branch, element);
     if (node == &shell_nodes[shell_branch]) return ShellNodeResult(shell_app, element);
     return ShellNodeResult(-1, element);
@@ -202,6 +218,10 @@ static HRESULT STDMETHODCALLTYPE ShellChild(IUIAutomationTreeWalker *self, IUIAu
 
 static HRESULT STDMETHODCALLTYPE ShellSibling(IUIAutomationTreeWalker *self, IUIAutomationElement *node, IUIAutomationElement **element) {
     BOOL has_other = shell_tree == search_duplicate || shell_tree == search_blocked || shell_tree == taskbar_menu;
+    if (node == &shell_nodes[search_title] && shell_tree == search_mixed_text)
+        return ShellNodeResult(search_kind, element);
+    if (node == &shell_nodes[search_title_group]) return ShellNodeResult(search_kind_group, element);
+    if (node == &shell_nodes[search_other_title_group]) return ShellNodeResult(search_other_kind_group, element);
     return ShellNodeResult(node == &shell_nodes[shell_app] && has_other ? shell_other : -1, element);
 }
 
@@ -224,6 +244,11 @@ static HRESULT STDMETHODCALLTYPE ShellOwner(IUIAutomationElement *self, int *val
 }
 
 static HRESULT STDMETHODCALLTYPE ShellType(IUIAutomationElement *self, CONTROLTYPEID *value) {
+    if (self == &shell_nodes[search_box]) { *value = UIA_EditControlTypeId; return S_OK; }
+    if (self == &shell_nodes[search_document]) { *value = UIA_DocumentControlTypeId; return S_OK; }
+    if (self == &shell_nodes[search_results]) { *value = UIA_ListControlTypeId; return S_OK; }
+    if (self >= &shell_nodes[search_title_group]) { *value = UIA_GroupControlTypeId; return S_OK; }
+    if (self >= &shell_nodes[search_title]) { *value = UIA_TextControlTypeId; return S_OK; }
     if (self == &shell_nodes[shell_window] || self == &shell_nodes[shell_branch]) {
         *value = UIA_GroupControlTypeId;
         return S_OK;
@@ -240,6 +265,7 @@ static HRESULT STDMETHODCALLTYPE ShellType(IUIAutomationElement *self, CONTROLTY
 
 static HRESULT STDMETHODCALLTYPE ShellId(IUIAutomationElement *self, BSTR *output) {
     const wchar_t *id = L"";
+    if (self == &shell_nodes[search_box]) id = L"SearchTextBox";
     if (shell_tree == taskbar_start) id = L"StartButton";
     if (shell_tree == taskbar_app) id = L"Appid: Microsoft.Windows.Explorer";
     if (shell_tree <= search_broken && (self == &shell_nodes[shell_app] ||
@@ -256,20 +282,27 @@ static HRESULT STDMETHODCALLTYPE ShellClass(IUIAutomationElement *self, BSTR *ou
 
 static HRESULT STDMETHODCALLTYPE ShellLabel(IUIAutomationElement *self, BSTR *output) {
     const wchar_t *label = L"";
+    if (self == &shell_nodes[search_results]) label = L"Results";
+    if (self == &shell_nodes[search_document]) label = L"Search";
+    if (self == &shell_nodes[search_title] || self == &shell_nodes[search_other_title]) label = L"Settings";
+    if (self == &shell_nodes[search_kind] || self == &shell_nodes[search_other_kind])
+        label = shell_tree == search_wrong_caption || (shell_tree == search_blocked && self == &shell_nodes[search_other_kind])
+            ? L"Web" : L"System";
     if (self == &shell_nodes[shell_app] || self == &shell_nodes[shell_other]) {
         if (shell_tree == taskbar_menu || shell_tree == taskbar_menu_without_settings)
             label = self == &shell_nodes[shell_other] ? L"Taskbar settings" : L"Task Manager";
         else if (shell_tree == search_wrong_caption || (shell_tree == search_blocked && self == &shell_nodes[shell_other]))
             label = L"Settings, Web";
         else if (shell_tree <= search_broken || shell_tree == quicklink_disabled)
-            label = L"Settings, App";
+            label = L"Settings, System, result";
     }
     *output = SysAllocString(label);
     return *output ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT STDMETHODCALLTYPE ShellOffscreen(IUIAutomationElement *self, BOOL *value) {
-    *value = shell_tree == search_offscreen && self == &shell_nodes[shell_app];
+    *value = (shell_tree <= search_broken && self == &shell_nodes[shell_branch])
+        || (shell_tree == search_offscreen && self == &shell_nodes[shell_app]);
     return S_OK;
 }
 
@@ -300,6 +333,33 @@ static HRESULT STDMETHODCALLTYPE EmptyShellArray(IUIAutomationElementArray *self
 static IUIAutomationElementArrayVtbl empty_shell_array_vtable = { .Release = ReleaseArray, .get_Length = EmptyShellArray };
 static IUIAutomationElementArray empty_shell_array = { &empty_shell_array_vtable };
 
+static HRESULT STDMETHODCALLTYPE ShellRelationCount(IUIAutomationElementArray *self, int *count) {
+    *count = 1;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE ShellRelationElement(IUIAutomationElementArray *self, int index, IUIAutomationElement **element) {
+    return ShellNodeResult(index == 0 ? shell_branch : -1, element);
+}
+static IUIAutomationElementArrayVtbl shell_relation_vtable = {
+    .Release = ReleaseArray, .get_Length = ShellRelationCount, .GetElement = ShellRelationElement
+};
+static IUIAutomationElementArray shell_relation = { &shell_relation_vtable };
+
+static HRESULT STDMETHODCALLTYPE ShellController(IUIAutomationElement *self, IUIAutomationElementArray **relation) {
+    *relation = self == &shell_nodes[search_box] ? &shell_relation : NULL;
+    if (*relation) references++;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ShellRole(IUIAutomationElement *self, BSTR *role) {
+    const wchar_t *label = L"";
+    if (self == &shell_nodes[search_results]) label = L"listbox";
+    if (self == &shell_nodes[search_document]) label = L"document";
+    if (self == &shell_nodes[shell_app] || self == &shell_nodes[shell_other]) label = L"option";
+    *role = SysAllocString(label);
+    return *role ? S_OK : E_OUTOFMEMORY;
+}
+
 static HRESULT STDMETHODCALLTYPE ShellFindItems(IUIAutomationElement *self, enum TreeScope scope,
     IUIAutomationCondition *filter, IUIAutomationCacheRequest *requested, IUIAutomationElementArray **items) {
     if (self != &shell_nodes[shell_window] || scope != TreeScope_Descendants ||
@@ -319,13 +379,17 @@ static HRESULT STDMETHODCALLTYPE ShellCondition(IUIAutomation *self, PROPERTYID 
 }
 
 static IUIAutomationElementVtbl shell_element_vtable = {
-    .Release = ReleaseElement, .FindAllBuildCache = ShellFindItems, .GetCurrentPattern = ShellPattern,
+    .AddRef = AddRefElement, .Release = ReleaseElement, .FindAllBuildCache = ShellFindItems, .GetCurrentPattern = ShellPattern,
     .get_CurrentProcessId = ShellOwner, .get_CurrentControlType = ShellType,
     .get_CurrentIsEnabled = Enabled, .get_CurrentIsOffscreen = ShellOffscreen,
     .get_CurrentAutomationId = ShellId, .get_CurrentClassName = ShellClass,
-    .get_CurrentName = ShellLabel, .get_CurrentBoundingRectangle = ShellRectangle
+    .get_CurrentName = ShellLabel, .get_CurrentBoundingRectangle = ShellRectangle,
+    .get_CurrentAriaRole = ShellRole, .get_CurrentControllerFor = ShellController
 };
-static IUIAutomationElement shell_nodes[4] = {
+static IUIAutomationElement shell_nodes[15] = {
+    { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
+    { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
+    { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable },
     { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }, { &shell_element_vtable }
 };
 static IUIAutomationVtbl shell_automation_vtable = {

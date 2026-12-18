@@ -37,6 +37,7 @@ internal static partial class ShellInspectionFixtures
         SearchNonInvokable,
         SearchDuplicate,
         SearchBlocked,
+        SearchMixedText,
         SearchBroken,
         TaskbarStart,
         TaskbarApp,
@@ -52,6 +53,7 @@ internal static partial class ShellInspectionFixtures
         Commands();
         Surfaces();
         Names();
+        SearchResultNames();
         ShortcutGroups();
         StartCandidates();
         SearchTree();
@@ -188,27 +190,6 @@ internal static partial class ShellInspectionFixtures
         Check(ShellLaunchNames.DeclaredApp("unregistered") is null);
         Check(ShellLaunchNames.Registered("Settings Page") is null);
 
-        var requests = new List<string>();
-        StandardApp? Catalog(string label)
-        {
-            requests.Add(label);
-            return label == "File Explorer" ? StandardApp.Explorer : null;
-        }
-        Check(
-            ShellLaunchNames.SearchApp(SettingsId, "設定,アプリ", Catalog) == StandardApp.Settings
-        );
-        Check(
-            ShellLaunchNames.SearchApp(
-                "Stable.File Explorer",
-                "File Explorer, App, Desktop",
-                Catalog
-            ) == StandardApp.Explorer
-        );
-        Check(requests.SequenceEqual(["File Explorer"]));
-        Check(ShellLaunchNames.SearchApp(ExplorerId, "File Explorer, Web", Catalog) is null);
-        Check(ShellLaunchNames.SearchApp("unrelated", "File Explorer, App", Catalog) is null);
-        Check(ShellLaunchNames.SearchApp("Task Manager", "Task Manager, App", Catalog) is null);
-        Check(requests.SequenceEqual(["File Explorer", "Task Manager"]));
         Check(ShellPointInspection.IsTaskManagerCaption("タスク マネージャー"));
         Check(ShellPointInspection.IsTaskManagerCaption("Task Manager"));
         Check(!ShellPointInspection.IsTaskManagerCaption("Task Manager options"));
@@ -327,9 +308,10 @@ internal static partial class ShellInspectionFixtures
                     (ShellTree.SearchOffscreen, ShellReadStage.Element),
                     (ShellTree.SearchOutside, ShellReadStage.Element),
                     (ShellTree.SearchWrongCaption, ShellReadStage.Element),
-                    (ShellTree.SearchNonInvokable, ShellReadStage.RecognizedCaption),
+                    (ShellTree.SearchNonInvokable, ShellReadStage.Element),
                     (ShellTree.SearchDuplicate, ShellReadStage.Element),
                     (ShellTree.SearchBlocked, ShellReadStage.Element),
+                    (ShellTree.SearchMixedText, ShellReadStage.Element),
                 }
             )
             {
@@ -355,6 +337,34 @@ internal static partial class ShellInspectionFixtures
             catch (COMException) { }
         }
         Check(FixtureTaskbarReferences() == 0);
+    }
+
+    private static void SearchResultNames()
+    {
+        Check(
+            ShellSearchApp.Identify("設定、システム、1/4", ["設定", "システム"])
+                == StandardApp.Settings
+        );
+        Check(
+            ShellSearchApp.Identify("File Explorer, System", ["File Explorer", "System"])
+                == StandardApp.Explorer
+        );
+        Check(
+            ShellSearchApp.Identify("Task Manager, App", ["Task Manager", "App"])
+                == StandardApp.TaskManager
+        );
+        Check(ShellSearchApp.Identify("Settings, App", ["Settings"]) is null);
+        Check(ShellSearchApp.Identify("Settings, App", ["Settings", "System setting"]) is null);
+        Check(ShellSearchApp.Identify("Settings, Web", ["Settings", "App"]) is null);
+        Check(ShellSearchApp.Identify("Settings, App", ["Settings for Windows", "App"]) is null);
+        Check(ShellSearchApp.Identify("Calculator, App", ["Calculator", "App"]) is null);
+        Check(
+            ShellSearchApp.Identify(
+                "ディスプレイの設定、システム設定",
+                ["ディスプレイの設定", "システム設定"]
+            )
+                is null
+        );
     }
 
     private static void PointSources()

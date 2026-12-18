@@ -129,7 +129,7 @@ internal static class ShellPointInspection
         )
             return new(null, context);
         var label = Label(element);
-        var (app, route) = Interpret(element, type, id, label, surface, target.Context, walker);
+        var (app, route) = Interpret(element, type, label, surface, target.Context, walker);
         return app is null
             ? ShellLaunchHit.Unresolved(
                 ShellLaunchNames.Known(label)
@@ -165,7 +165,6 @@ internal static class ShellPointInspection
     private static (StandardApp?, StandardAppLaunchRoute) Interpret(
         nint element,
         int type,
-        string id,
         string label,
         ShellLaunchSurface surface,
         ShellContextSource context,
@@ -184,11 +183,6 @@ internal static class ShellPointInspection
             ShellLaunchSurface.Taskbar or ShellLaunchSurface.TaskbarMenu => (
                 TaskbarMenuApp(element, walker, type, label, context),
                 StandardAppLaunchRoute.TaskbarContextClick
-            ),
-            ShellLaunchSurface.Search
-                when type is ButtonType or ListItemType && Invokable(element) => (
-                ShellLaunchNames.SearchApp(id, label, ShellLaunchNames.Registered),
-                StandardAppLaunchRoute.SearchClick
             ),
             _ => default,
         };

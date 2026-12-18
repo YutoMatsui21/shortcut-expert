@@ -8,7 +8,8 @@ internal sealed class ShellMouseLaunchObserver(
     CandidateSink sink,
     Func<string, Task<ShellLaunchHit?>>? readShell = null,
     Func<long>? now = null,
-    Func<nint, Task<StartMenuLaunchView?>>? readStart = null
+    Func<nint, Task<StartMenuLaunchView?>>? readStart = null,
+    Func<nint, Task<ShellSearchView?>>? readSearch = null
 ) : IDisposable
 {
     private readonly Func<long> clock = now ?? (() => Environment.TickCount64);
@@ -24,6 +25,8 @@ internal sealed class ShellMouseLaunchObserver(
     private readonly ShellLaunchClick click = new();
     private UiaWorker? worker;
     private StartMenuLaunchObserver? start;
+    private ShellSearchLaunchObserver? search;
+    private long searchPressRevision;
     private Task<ShellLaunchHit?>? reading;
     private long readAt,
         nextRead,
@@ -48,6 +51,8 @@ internal sealed class ShellMouseLaunchObserver(
         worker = new("--shell-launch-worker", 512);
         start = new(readStart, clock, Diagnostic);
         start.Start();
+        search = new(clock, readSearch, Diagnostic);
+        search.Foreground(GetForegroundWindow());
         if (GetPhysicalCursorPos(out Point point))
             start.Move(RootAt(point), point);
         timer.Tick += Tick;
@@ -62,6 +67,8 @@ internal sealed class ShellMouseLaunchObserver(
         worker = null;
         start?.Stop();
         start = null;
+        search?.Dispose();
+        search = null;
         reading = null;
         generation = 0;
         Reset();
@@ -74,6 +81,7 @@ internal sealed class ShellMouseLaunchObserver(
         readRoot = 0;
         nextRead = 0;
         start?.Invalidate();
+        search?.Invalidate();
     }
 
     internal void Key(bool down, uint flags)
@@ -102,6 +110,12 @@ internal sealed class ShellMouseLaunchObserver(
     private bool DispatchButton(nint message, MouseData data)
     {
         nint root = RootAt(data.Point);
+        if (
+            context == ShellContextSource.None
+            && search is { Root: not 0 } found
+            && root == found.Root
+        )
+            return SearchButton(message, data, found);
         if (StartAt(root, data.Point) is { } menu)
             return StartButton(message, data, menu);
         var sample = CurrentHit(root);
@@ -149,8 +163,41 @@ internal sealed class ShellMouseLaunchObserver(
         return false;
     }
 
+    private bool SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
+    {
+        var sample = menu.Hit(menu.Root, data.Point);
+        if (message == WM_LBUTTONDOWN)
+        {
+            if (sample is not null)
+            {
+                searchPressRevision = menu.Revision;
+                return PressLaunchItem(data, sample);
+            }
+            Diagnostic?.Invoke(WindowDiagnosticReason.SearchPressWithoutView);
+        }
+        if (message == WM_LBUTTONUP)
+        {
+            if (click.PressedItem?.Route == StandardAppLaunchRoute.SearchClick)
+                return ReleaseLaunchItem(
+                    data,
+                    menu.Revision == searchPressRevision ? sample : null,
+                    menu.Root
+                );
+            if (click.SearchResultPending)
+                return false;
+        }
+        // Filter clicks and wheel input may change a row before UIA publishes
+        // its new position or identity.
+        menu.Invalidate();
+        click.Reset();
+        return false;
+    }
+
     internal void WindowEvent(Observer.WindowEvent notification)
     {
+        search?.WindowEvent(notification);
+        if (notification.Kind == EVENT_SYSTEM_FOREGROUND && click.SearchResultPending)
+            ConfirmActive();
         if (start is not { } menu)
             return;
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND && click.StartResultPending)
@@ -237,7 +284,8 @@ internal sealed class ShellMouseLaunchObserver(
             sample is null
             && click.PressedItem is { } pressed
             && pressed.Root == (long)root
-            && pressed.Route != StandardAppLaunchRoute.StartClick
+            && pressed.Route
+                is not (StandardAppLaunchRoute.StartClick or StandardAppLaunchRoute.SearchClick)
         )
             item = pressed;
         click.Up(
@@ -315,6 +363,7 @@ internal sealed class ShellMouseLaunchObserver(
     {
         long now = clock();
         start?.Poll();
+        search?.Poll();
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
@@ -330,7 +379,11 @@ internal sealed class ShellMouseLaunchObserver(
         if (!GetPhysicalCursorPos(out Point point))
             return;
         readRoot = RootAt(point);
-        if (context == ShellContextSource.None && readRoot != 0 && readRoot == start?.Root)
+        if (
+            context == ShellContextSource.None
+            && readRoot != 0
+            && (readRoot == start?.Root || readRoot == search?.Root)
+        )
             return;
         readContext = context;
         readAt = now;
@@ -352,6 +405,8 @@ internal sealed class ShellMouseLaunchObserver(
             && elapsed is >= 0 and <= ReadDeadlineMs
                 ? sample.Result
                 : null;
+        if (result?.Item?.Route == StandardAppLaunchRoute.SearchClick)
+            result = null;
         if (result is null && hitRoot == readRoot && now - cacheAt <= VerifiedFreshMs)
             return;
         hit = result;

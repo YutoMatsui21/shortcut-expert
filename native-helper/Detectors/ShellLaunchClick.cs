@@ -38,6 +38,7 @@ internal sealed class ShellLaunchClick
 
     internal bool Waiting => released is not null;
     internal bool StartResultPending => released?.Item.Route == StandardAppLaunchRoute.StartClick;
+    internal bool SearchResultPending => released?.Item.Route == StandardAppLaunchRoute.SearchClick;
     internal bool Pressed => press is not null;
     internal ShellLaunchItem? PressedItem => press?.Item;
 
@@ -107,6 +108,8 @@ internal sealed class ShellLaunchClick
         {
             if (StartResultPending)
                 diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);
+            if (SearchResultPending)
+                diagnostic?.Invoke(WindowDiagnosticReason.SearchResultExpired);
             Reset();
             return null;
         }

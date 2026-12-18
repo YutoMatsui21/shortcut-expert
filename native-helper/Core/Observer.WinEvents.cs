@@ -10,6 +10,7 @@ internal sealed partial class Observer
         // One out-of-context subscription preserves the order of equal-tick system events.
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
         (EVENT_OBJECT_CREATE, EVENT_OBJECT_REORDER),
+        (EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE),
         (EVENT_OBJECT_CONTENTSCROLLED, EVENT_OBJECT_CONTENTSCROLLED),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     ];
@@ -32,7 +33,7 @@ internal sealed partial class Observer
         try
         {
             shellLaunch.WindowEvent(notification);
-            if (!OnlyStartUses(notification.Kind))
+            if (!OnlyShellLaunchUses(notification.Kind))
                 DispatchWindowEvent(notification);
         }
         catch
@@ -44,8 +45,12 @@ internal sealed partial class Observer
     private bool CanObserveWindowEvent(WindowEvent notification) =>
         ObservingLiveWindows && notification.Window != 0 && !IgnoreSystemEvent(notification.Kind);
 
-    private static bool OnlyStartUses(uint kind) =>
-        kind is EVENT_OBJECT_REORDER or EVENT_OBJECT_CONTENTSCROLLED or EVENT_OBJECT_CLOAKED;
+    private static bool OnlyShellLaunchUses(uint kind) =>
+        kind
+            is EVENT_OBJECT_REORDER
+                or EVENT_OBJECT_CONTENTSCROLLED
+                or EVENT_OBJECT_CLOAKED
+                or EVENT_OBJECT_VALUECHANGE;
 
     private void DispatchWindowEvent(WindowEvent notification)
     {

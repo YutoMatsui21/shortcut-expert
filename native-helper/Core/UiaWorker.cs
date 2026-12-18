@@ -10,6 +10,14 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
     private Process? worker;
     private bool disposed;
     internal int? ProcessId => worker?.Id;
+    internal bool IsRunning
+    {
+        get
+        {
+            lock (gate)
+                return worker is { HasExited: false };
+        }
+    }
 
     internal async Task<T?> Read<T>(string command, bool startIfMissing = true)
     {

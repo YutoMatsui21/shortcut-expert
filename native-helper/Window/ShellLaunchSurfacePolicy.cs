@@ -30,12 +30,7 @@ internal static class ShellLaunchSurfacePolicy
             return ClassifyShellWindow(windowClass, context);
         if (IsStartImage(image))
             return ShellLaunchSurface.Start;
-        if (
-            StandardAppWindow.Matches(
-                image,
-                @"SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"
-            )
-        )
+        if (IsSearchImage(image))
             return ShellLaunchSurface.Search;
         return context == ShellContextSource.TaskbarBackground && trustedPopup
             ? ShellLaunchSurface.TaskbarMenu
@@ -46,6 +41,12 @@ internal static class ShellLaunchSurfacePolicy
         StandardAppWindow.Matches(
             image,
             @"SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
+        );
+
+    internal static bool IsSearchImage(string? image) =>
+        StandardAppWindow.Matches(
+            image,
+            @"SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"
         );
 
     private static ShellLaunchSurface ClassifyShellWindow(

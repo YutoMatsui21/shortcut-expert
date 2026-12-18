@@ -16,19 +16,4 @@ internal static class ShellLaunchNames
 
     internal static StandardApp? DeclaredApp(string id) =>
         TaskbarAppClick.IdentifyButton(id) ?? TaskbarAppClick.IdentifyAppId(id);
-
-    internal static StandardApp? SearchApp(
-        string id,
-        string label,
-        Func<string, StandardApp?> findApp
-    )
-    {
-        if (
-            label.Split(',', StringSplitOptions.TrimEntries)
-            is not [var name, "アプリ" or "App", ..]
-        )
-            return null;
-        return DeclaredApp(id)
-            ?? (id.Contains(name, StringComparison.OrdinalIgnoreCase) ? findApp(name) : null);
-    }
 }
