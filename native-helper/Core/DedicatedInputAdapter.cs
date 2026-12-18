@@ -1,3 +1,5 @@
+using ShortcutExpert.Detection;
+
 // Preserve W12 -> W01 input ordering. Each OS adapter keeps its own target reads,
 // timers and UIA worker; independent detectors own admission and source exclusion. No arbitration lives in the router.
 internal sealed class DedicatedInputAdapter(
@@ -13,8 +15,13 @@ internal sealed class DedicatedInputAdapter(
                 switch (observed)
                 {
                     case RawMouseEvent e:
-                        taskbar.Mouse(e.Message, e.Point, e.Flags);
-                        switching.Mouse(e);
+                        if (e.ShellLaunch)
+                            switching.Cancel();
+                        else
+                        {
+                            taskbar.Mouse(e.Message, e.Point, e.Flags, e.InputTime);
+                            switching.Mouse(e);
+                        }
                         break;
                     case RawKeyEvent e:
                         taskbar.Key(e.Key, e.Down, e.Flags);

@@ -1,7 +1,9 @@
 import type { Counts, OperationId, Settings } from "./coach.ts";
+import { standardAppLaunches } from "./standard-app-launch.ts";
 export const recordOperations: OperationId[] = [
   "W12",
   "W01",
+  ...Object.values(standardAppLaunches).map(({ id }) => id),
   "W03",
   "W04",
   "W06",

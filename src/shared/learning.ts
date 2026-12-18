@@ -1,6 +1,7 @@
 import type { OperationId, Settings } from "./coach.ts";
 export type { LearningState } from "./coach.ts";
 import type { LearningState } from "./coach.ts";
+import { standardAppLaunches } from "./standard-app-launch.ts";
 
 export const learningGroups = [
   { label: "起動・切り替え", icon: "imgCategoryIcon" },
@@ -57,6 +58,13 @@ export const learningOperations: {
     keys: ["Alt", "Tab"],
     availability: "preparing",
   },
+  ...Object.values(standardAppLaunches).map(({ id, label, keys }) => ({
+    id,
+    group: 0,
+    label,
+    keys: [...keys],
+    availability: "preparing" as const,
+  })),
   {
     id: "W03",
     group: 1,

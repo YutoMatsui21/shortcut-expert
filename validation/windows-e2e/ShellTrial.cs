@@ -43,8 +43,15 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         catalogRemoved;
 
     private static bool Supported(string name) =>
-        name is "start" or "search" or "taskbar-cold" or NotificationCenter.Route
+        name
+            is "start"
+                or "search"
+                or "search-click"
+                or "search-settings-read"
+                or "taskbar-cold"
+                or NotificationCenter.Route
         || WindowsTool.Supports(name)
+        || SearchLaunchAcceptance.Tool(name) is not null
         || GuardTrial.Supports(name);
 
     internal static int Run(string route, string cli)
@@ -90,7 +97,70 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             return ExerciseWithCleanup(center.Open, center.Restore);
         if (GuardTrial.Supports(route))
             return ExerciseGuard();
+        if (route == "search-settings-read")
+            return ExerciseSearchRead();
+        if (SearchLaunchAcceptance.Tool(route) is { } searchTool)
+            return ExerciseSearchClick(searchTool);
         return WindowsTool.Supports(route) ? ExerciseTool() : ExerciseFixture();
+    }
+
+    private async Task<string?> ExerciseSearchRead()
+    {
+        var menu = new LaunchMenu(this, route);
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                StartWaitingGuard();
+                await Focus();
+                await menu.ReadSettings();
+            },
+            menu.Restore
+        );
+        launch = menu.Report ?? menu.Availability;
+        return failure;
+    }
+
+    private async Task<string?> ExerciseSearchClick(string app)
+    {
+        var menu = new LaunchMenu(this, route);
+        var tool = new WindowsTool(this, app);
+        using var acceptance = new SearchLaunchAcceptance();
+        System.Text.Json.JsonElement[] candidates = [];
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                StartWaitingGuard();
+                await Focus();
+                Stage = "search-standard-arm";
+                await acceptance.Start();
+                if (route.StartsWith("start-", StringComparison.Ordinal))
+                    await menu.ClickStandardStart(acceptance, tool);
+                else
+                    await menu.ClickStandardSearch(acceptance, tool);
+                await Task.Delay(650);
+                Stage = "search-standard-finish";
+                candidates = await acceptance.Finish();
+            },
+            async () =>
+            {
+                try
+                {
+                    await tool.Restore();
+                }
+                finally
+                {
+                    await menu.Restore();
+                }
+            }
+        );
+        systemTool = tool.Report;
+        launch = new
+        {
+            via = route,
+            candidates,
+            diagnostics = acceptance.DiagnosticCounts,
+        };
+        return failure;
     }
 
     private bool Restored(ForegroundSnapshot desktop) =>
@@ -225,12 +295,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
 
     private async Task<string?> ExerciseMenuLaunch(ShellShortcut shortcut)
     {
-        var menu = new LaunchMenu(this);
+        var menu = new LaunchMenu(this, route);
         var failure = await ExerciseWithCleanup(
             async () =>
             {
                 await Register(shortcut);
-                await menu.Launch(route == "search");
+                await menu.Launch();
             },
             menu.Restore
         );
@@ -428,7 +498,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             PauseWaiting();
             Guard(window);
             Require(command.Start(cli, window, gesture));
-            await PollInput(command, observations, recovery);
+            await PollInput(command, observations, recovery, gesture.WheelDelta.HasValue);
         }
         finally
         {
@@ -442,7 +512,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         Require(!interrupted);
     }
 
-    private async Task PollInput(WinAppInvocation command, Observations observations, bool recovery)
+    private async Task PollInput(
+        WinAppInvocation command,
+        Observations observations,
+        bool recovery,
+        bool wheel
+    )
     {
         while (true)
         {
@@ -454,10 +529,19 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 command.Cancel("interrupted");
             if (command.Poll() is { } status)
             {
-                Require(status.State == "injected");
+                CheckInputResult(status.State, wheel);
                 return;
             }
             await Task.Delay(15);
         }
+    }
+
+    private void CheckInputResult(string state, bool wheel)
+    {
+        if (state == "injected")
+            return;
+        if (wheel)
+            Stage = state;
+        throw new InvalidOperationException();
     }
 }

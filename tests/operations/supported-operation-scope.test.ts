@@ -11,8 +11,20 @@ import type { Candidate } from "../support/fixtures.ts";
 const classify = (value: Parameters<typeof v2Fixture>[0]) =>
   classifyV2(v2Fixture(value));
 
-const ids = ["W12", "W01", "W03", "W04", "W06", "W07", "W02", "W11"];
-test("初回8操作だけを表示・集計し、旧W05/W08/W10を合算しない", () => {
+const ids = [
+  "W12",
+  "W01",
+  "W15",
+  "W16",
+  "W17",
+  "W03",
+  "W04",
+  "W06",
+  "W07",
+  "W02",
+  "W11",
+];
+test("現行操作を表示・集計し、旧W05/W08/W10を合算しない", () => {
   assert.deepEqual(
     learningOperations.map((v) => v.id),
     ids,

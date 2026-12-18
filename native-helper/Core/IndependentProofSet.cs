@@ -1,3 +1,5 @@
+using ShortcutExpert.Detection;
+
 // Semantic categories supply stable ordering and conflict boundaries, never
 // product operation IDs, detector priority or an allowlist of combinations.
 internal static class IndependentProofSet
@@ -12,6 +14,7 @@ internal static class IndependentProofSet
         Quarter,
         Close,
         Taskbar,
+        StandardAppLaunch,
     }
 
     // These proof kinds each represent one category. State and placement have
@@ -25,6 +28,7 @@ internal static class IndependentProofSet
         [typeof(IndependentMonitorMoveProof)] = Category.MonitorMove,
         [typeof(IndependentCloseProof)] = Category.Close,
         [typeof(IndependentTaskbarProof)] = Category.Taskbar,
+        [typeof(StandardAppLaunchProof)] = Category.StandardAppLaunch,
     };
 
     internal static IndependentProof[] Select(IEnumerable<IndependentProof> proofs) =>

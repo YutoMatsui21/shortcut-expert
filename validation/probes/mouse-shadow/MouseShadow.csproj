@@ -48,6 +48,10 @@
       Link="TaskbarInputPolicy.cs"
     />
     <Compile
+      Include="../../../native-helper/Taskbar/TaskbarAppClick.cs"
+      Link="TaskbarAppClick.cs"
+    />
+    <Compile
       Include="../../../native-helper/Window/WindowSwitchPolicy.cs"
       Link="WindowSwitchPolicy.cs"
     />

@@ -8,11 +8,18 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
         fixture ? "--taskbar-worker-fixture" : "--taskbar-worker",
         262144
     );
+    private readonly UiaWorker pinnedLaunch = new("--taskbar-worker", 32);
 
     internal async Task<TaskbarSnapshot> Read(string command = "snapshot") =>
         await worker.Read<TaskbarSnapshot>(command) ?? TaskbarSnapshot.Unknown;
 
-    public void Dispose() => worker.Dispose();
+    internal Task<int> ReadLaunchPins() => pinnedLaunch.Read<int>("standard-launch-pins");
+
+    public void Dispose()
+    {
+        worker.Dispose();
+        pinnedLaunch.Dispose();
+    }
 
     internal static int RunWorker(int parentId, bool fixture = false)
     {
@@ -28,6 +35,7 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
                 command switch
                 {
                     "snapshot" => WorkerSnapshot(Read, fixture, delay: false),
+                    "standard-launch-pins" when !fixture => PinnedTaskbarLaunch.Verify(),
                     "delay" when fixture => WorkerSnapshot(Read, fixture, delay: true),
                     _ => null,
                 },

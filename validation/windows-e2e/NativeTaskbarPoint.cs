@@ -6,7 +6,7 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
 {
     private readonly Reference automation;
     private readonly Reference pointProperties;
-    private nint Client => automation.Value;
+    internal nint Client => automation.Value;
     private nint preparedButton;
 
     internal NativeTaskbarPoint()
@@ -134,10 +134,10 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ParentElement(nint walker, nint child, out nint parent);
 
-    private bool OwnsStartPoint(nint element, ShellFixture? fixture)
+    private bool OwnsPoint(nint element, Func<nint, bool> matches)
     {
         // The Windows 11 category view exposes Group/Text below the ListItem.
-        if (IsStartItem(element, fixture))
+        if (matches(element))
             return true;
         Marshal.ThrowExceptionForHR(Method<GetInterface>(Client, 16)(Client, out var raw));
         using var walker = new Reference(raw);
@@ -146,11 +146,11 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         using var group = new Reference(container);
         if (container == 0)
             return false;
-        if (IsStartItem(container, fixture))
+        if (matches(container))
             return true;
         Marshal.ThrowExceptionForHR(up(raw, container, out var parent));
         using var entry = new Reference(parent);
-        return parent != 0 && IsStartItem(parent, fixture);
+        return parent != 0 && matches(parent);
     }
 
     private static bool IsStartItem(nint item, ShellFixture? fixture)
@@ -179,6 +179,33 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         return same != 0;
     }
 
+    private bool ReceivesPoint(Point point, nint expected)
+    {
+        using var hit = ElementAt(point);
+        return hit.Value != 0
+            && Available(hit.Value, point)
+            && OwnsPoint(
+                hit.Value,
+                candidate =>
+                    Method<CompareElements>(Client, 3)(Client, expected, candidate, out int same)
+                        == 0
+                    && same != 0
+            );
+    }
+
+    internal bool PrepareStandardTile(Point point, nint tile)
+    {
+        if (!ReceivesPoint(point, tile))
+            return false;
+        RememberButton(tile);
+        return true;
+    }
+
+    internal bool RecheckStandardTile(Point point, Func<nint, bool> stillIdentifies) =>
+        preparedButton != 0
+        && stillIdentifies(preparedButton)
+        && ReceivesPoint(point, preparedButton);
+
     private static bool Available(nint element, Point point) =>
         Bounds(element, CachedBounds).Contains(point.X, point.Y)
         && Int(element, CachedEnabled) != 0
@@ -193,25 +220,50 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         if (!Available(element, hit.Position))
             return "start-point-unavailable";
         var fixture = target == ShellPoint.Start ? hit.App : null;
-        if (!OwnsStartPoint(element, fixture))
+        if (!OwnsPoint(element, candidate => IsStartItem(candidate, fixture)))
             return Int(element, 21) == 50026
                 ? "start-group-unconfirmed"
                 : "start-point-wrong-parent";
         return CheckStartIdentity(element, hit.Prepare);
     }
 
+    internal string? SearchProblem(ShellHit hit)
+    {
+        using var item = ElementAt(hit.Position);
+        nint element = item.Value;
+        if (element == 0 || !Available(element, hit.Position))
+            return "search-point-unavailable";
+        if (!OwnsPoint(element, candidate => IsSearchItem(candidate, hit.App.Label)))
+            return "search-point-wrong-parent";
+        return CheckStartIdentity(element, hit.Prepare) is null ? null : "search-point-changed";
+    }
+
+    private static bool IsSearchItem(nint item, string label) =>
+        Int(item, 21) == 50007
+        && Int(item, 28) != 0
+        && Int(item, 38) == 0
+        && Text(item, 29).Contains(label, StringComparison.OrdinalIgnoreCase)
+        && Text(item, 23).Split(',', StringSplitOptions.TrimEntries)
+            is [var name, "アプリ" or "App", ..]
+        && name == label;
+
     private string? CheckStartIdentity(nint element, bool prepare)
     {
         if (prepare)
         {
-            ReleasePreparedButton();
-            Marshal.AddRef(element);
-            preparedButton = element;
+            RememberButton(element);
             return null;
         }
         if (preparedButton == 0)
             return "start-point-not-ready";
         return SameButton(element) ? null : "start-point-changed";
+    }
+
+    private void RememberButton(nint element)
+    {
+        ReleasePreparedButton();
+        Marshal.AddRef(element);
+        preparedButton = element;
     }
 
     internal string? Problem(ShellHit hit)

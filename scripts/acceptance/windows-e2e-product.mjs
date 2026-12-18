@@ -15,6 +15,11 @@ import {
   compareTrial,
   persistedCountsMatch,
 } from "./windows-e2e-result.mjs";
+import {
+  checkSearchRecord,
+  searchLaunchCodes,
+  searchLaunchPassed,
+} from "./windows-e2e-search-launch.mjs";
 import { taskbarPointer, matchingTaskbarSlot } from "./windows-e2e-taskbar.mjs";
 
 async function readStatus(data, sequence) {
@@ -315,7 +320,10 @@ export async function runBuild(config, options) {
 }
 
 export async function runShell(config, shellRoute, report, measure) {
-  const driver = new DesktopDriver({ ...config, shellRoute }, process.env);
+  const env = config.searchHelper
+    ? { ...process.env, COACH_E2E_SEARCH_HELPER: config.searchHelper }
+    : process.env;
+  const driver = new DesktopDriver({ ...config, shellRoute }, env);
   let reason;
   let failure;
   try {
@@ -343,6 +351,11 @@ export async function runShell(config, shellRoute, report, measure) {
   if (failure) throw failure;
   if (!shellPassed(shellRoute, report.shell))
     throw new ValidationFailure("shell-evidence-mismatch");
+  if (
+    shellRoute in searchLaunchCodes &&
+    !(await checkSearchRecord(config, shellRoute, report))
+  )
+    throw new ValidationFailure("search-sqlite-counts-mismatch");
   return reason;
 }
 
@@ -401,7 +414,7 @@ function launchPassed(route, proof) {
       "restored",
     );
   return (
-    ["start", "search"].includes(route) &&
+    ["start", "search", "search-click"].includes(route) &&
     proof.launch?.via === route &&
     confirmed(proof.launch, "newProcess", "visible")
   );
@@ -410,6 +423,12 @@ function launchPassed(route, proof) {
 export function shellPassed(route, proof) {
   if (proof?.code !== 0 || !returnedSafely(proof)) return false;
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
+  if (route === "search-settings-read")
+    return (
+      proof.launch?.via === route &&
+      confirmed(proof.launch, "shellItem", "helperItem")
+    );
+  if (route in searchLaunchCodes) return searchLaunchPassed(route, proof);
   if (["settings", "explorer", "task-manager"].includes(route))
     return (
       proof.systemTool?.route === route &&

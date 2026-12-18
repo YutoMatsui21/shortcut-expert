@@ -26,6 +26,12 @@ internal static class Program
         {
             "--taskbar-worker" => TaskbarQuery.RunWorker(parent),
             "--taskbar-worker-fixture" => TaskbarQuery.RunWorker(parent, fixture: true),
+            "--shell-launch-worker" => ShellLaunchInspection.Run(parent),
+            "--start-launch-worker" => ShellStartMenuInspection.Run(parent),
+            "--search-launch-worker" => Task.Run(() => ShellSearchInspection.Run(parent))
+                .GetAwaiter()
+                .GetResult(),
+            "--start-catalog-worker" => ShellLaunchCatalog.RunStartWorker(parent),
             "--close-button-worker" => WindowCloseButtonInspection.RunWorker(parent),
             _ => 2,
         };

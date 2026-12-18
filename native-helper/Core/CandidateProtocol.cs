@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using ShortcutExpert.Detection;
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(WindowEvidence), "window")]
@@ -29,6 +30,7 @@ internal sealed record IndependentResultsEvidence(
 [JsonDerivedType(typeof(IndependentPlacementProof), "placement")]
 [JsonDerivedType(typeof(IndependentCloseProof), "close")]
 [JsonDerivedType(typeof(IndependentTaskbarProof), "taskbar")]
+[JsonDerivedType(typeof(StandardAppLaunchProof), "standard-app-launch")]
 internal abstract record IndependentProof;
 
 internal sealed record IndependentSwitchProof(
@@ -368,3 +370,67 @@ internal sealed record CandidateEnvelope(
 );
 
 internal sealed record CandidateState(string state, bool? arranged = null);
+
+namespace ShortcutExpert.Detection
+{
+    internal sealed record StandardAppLaunchProof(
+        StandardApp app,
+        StandardAppLaunchRoute route,
+        StandardAppLaunchResult result,
+        long inputAgeMs
+    ) : IndependentProof;
+
+    [JsonConverter(typeof(JsonStringEnumConverter<StandardApp>))]
+    internal enum StandardApp
+    {
+        [JsonStringEnumMemberName("explorer")]
+        Explorer,
+
+        [JsonStringEnumMemberName("settings")]
+        Settings,
+
+        [JsonStringEnumMemberName("task-manager")]
+        TaskManager,
+    }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<StandardAppLaunchRoute>))]
+    internal enum StandardAppLaunchRoute
+    {
+        [JsonStringEnumMemberName("start-click")]
+        StartClick,
+
+        [JsonStringEnumMemberName("search-click")]
+        SearchClick,
+
+        [JsonStringEnumMemberName("start-context-click")]
+        StartContextClick,
+
+        [JsonStringEnumMemberName("taskbar-context-click")]
+        TaskbarContextClick,
+
+        [JsonStringEnumMemberName("desktop-shortcut")]
+        DesktopShortcut,
+
+        [JsonStringEnumMemberName("taskbar-click")]
+        TaskbarClick,
+
+        [JsonStringEnumMemberName("win-e")]
+        WinE,
+
+        [JsonStringEnumMemberName("win-i")]
+        WinI,
+
+        [JsonStringEnumMemberName("ctrl-shift-esc")]
+        CtrlShiftEsc,
+    }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<StandardAppLaunchResult>))]
+    internal enum StandardAppLaunchResult
+    {
+        [JsonStringEnumMemberName("new-window")]
+        NewWindow,
+
+        [JsonStringEnumMemberName("foreground-confirmed")]
+        ForegroundConfirmed,
+    }
+}

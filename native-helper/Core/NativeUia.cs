@@ -12,12 +12,19 @@ internal static partial class NativeUia
     internal const int CachedBounds = 75;
 
     private static readonly Guid AutomationClass = new("FF48DBA4-60EF-4201-AA87-54103EEF594E");
+    private static readonly Guid Automation8Class = new("E22AD333-B25F-460C-83D0-0581107395C9");
     private static readonly Guid AutomationInterface = new("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE");
 
-    internal static Reference Connect()
+    internal static Reference Connect(bool useAutomation8 = false)
     {
         Marshal.ThrowExceptionForHR(
-            CoCreateInstance(AutomationClass, 0, 1, AutomationInterface, out nint client)
+            CoCreateInstance(
+                useAutomation8 ? Automation8Class : AutomationClass,
+                0,
+                1,
+                AutomationInterface,
+                out nint client
+            )
         );
         return new(client);
     }

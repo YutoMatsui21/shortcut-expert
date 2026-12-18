@@ -33,7 +33,6 @@ async function checkLearningModel(window: BrowserWindow): Promise<void> {
   const read = await window.webContents.executeJavaScript(
     "window.coach.getLearning()",
   );
-  assert.equal(read.rows.length, 8);
   assert.deepEqual(
     read.rows.map((row: { id: string }) => row.id),
     learningOperations.map((op) => op.id),
@@ -67,7 +66,7 @@ async function checkLearningStateChanges(window: BrowserWindow): Promise<void> {
     );
     await waitForLearning(
       window,
-      `document.querySelector('.learning-summary .${state} > span').textContent === '${state === "learning" ? 8 : 1}'`,
+      `document.querySelector('.learning-summary .${state} > span').textContent === '${state === "learning" ? learningOperations.length : 1}'`,
     );
     await selectPage(window, "記録");
     await selectPage(window, "ショートカット一覧");
@@ -174,7 +173,7 @@ async function checkLearningLayout(window: BrowserWindow, width: number) {
   })()`);
   assert.equal(geometry.title.height, 32);
   assert.equal(geometry.nav.width, 48);
-  assert.deepEqual(geometry.groups, [2, 2, 3, 1]);
+  assert.deepEqual(geometry.groups, [5, 2, 3, 1]);
   assert.equal(geometry.ready, 0);
   assert.deepEqual(geometry.assets, []);
   assert.ok(

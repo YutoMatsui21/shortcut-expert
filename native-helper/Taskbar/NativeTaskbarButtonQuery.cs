@@ -5,10 +5,10 @@ namespace ShortcutExpert.Detection;
 
 internal static partial class NativeTaskbarButtons
 {
-    internal static IEnumerable<nint> Find(nint client, nint root)
+    internal static IEnumerable<nint> Find(nint client, nint root, int controlType = 50000)
     {
         using var cache = ButtonCache(client);
-        using var condition = ButtonCondition(client);
+        using var condition = ControlTypeCondition(client, controlType);
         // IUIAutomationElement::FindAllBuildCache (TreeScope_Descendants).
         Marshal.ThrowExceptionForHR(
             Method<FindAll>(root, 8)(root, 4, condition.Value, cache.Value, out nint elements)
@@ -25,14 +25,14 @@ internal static partial class NativeTaskbarButtons
         }
     }
 
-    private static Reference ButtonCondition(nint client)
+    private static Reference ControlTypeCondition(nint client, int controlType)
     {
         // CreatePropertyCondition(ControlTypeProperty, UIA_ButtonControlTypeId).
         Marshal.ThrowExceptionForHR(
             Method<PropertyCondition>(client, 23)(
                 client,
                 30003,
-                new IntegerVariant(50000),
+                new IntegerVariant(controlType),
                 out nint condition
             )
         );

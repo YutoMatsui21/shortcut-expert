@@ -16,6 +16,7 @@ import {
   regressionBatches,
   selectWindowsE2ECases,
 } from "./windows-e2e-result.mjs";
+import { searchLaunchCodes } from "./windows-e2e-search-launch.mjs";
 import { winAppVersion } from "./windows-e2e-taskbar.mjs";
 
 const interruption = new AbortController();
@@ -31,6 +32,9 @@ const runModes = new Set([
 const menuRoutes = ["start", "search"];
 const shellRoutes = [
   ...menuRoutes,
+  "search-click",
+  "search-settings-read",
+  ...Object.keys(searchLaunchCodes),
   "settings",
   "explorer",
   "task-manager",
@@ -237,7 +241,12 @@ async function runShellTrials(desk, config, report) {
 
 async function runDesktop(driverPath, config, work, report) {
   const { mode, winapp } = config;
-  const desk = { driverPath, signal, winapp };
+  const searchHelper = config.routes?.some(
+    (route) => route in searchLaunchCodes,
+  )
+    ? join(await buildTestHelper(work, signal), "WindowObserver.exe")
+    : undefined;
+  const desk = { driverPath, signal, winapp, searchHelper, work };
   await withStandby(desk, report, async (handoff) => {
     await preflight(driverPath, signal, true);
     if (mode === "--run-consented")

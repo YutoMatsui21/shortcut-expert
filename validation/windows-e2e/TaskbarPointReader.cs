@@ -7,7 +7,10 @@ internal enum ShellPoint
 {
     Taskbar,
     Start,
+    Search,
     OtherCategory,
+    StandardStartPinned,
+    StandardStartAll,
 }
 
 internal readonly record struct TaskbarNumber(int Slot, bool Empty)
@@ -77,7 +80,10 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         var prefix = target switch
         {
             ShellPoint.Start => "start-",
+            ShellPoint.Search => "search-",
             ShellPoint.OtherCategory => "category-",
+            ShellPoint.StandardStartPinned => "standard-pinned-",
+            ShellPoint.StandardStartAll => "standard-all-",
             _ => "",
         };
         string mode = phase == Phase.Prepare ? "prepare" : "press";
@@ -93,13 +99,18 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return "taskbar-point-worker-unconfirmed";
         // No startup, pipe continuation or worker retirement runs on the hook thread.
         var query = Task.Run(() => worker.Read<string>(command, startIfMissing: preflight));
-        if (!query.Wait(preflight ? 1500 : 110))
+        if (!query.Wait(preflight ? 1500 : PressDeadline))
         {
             abandoned = true;
             return preflight ? "taskbar-point-preflight-timeout" : "taskbar-point-press-timeout";
         }
         return QueryFailure(query.Result);
     }
+
+    // Standard Start clicks recheck the prepared tile and its live hit element.
+    // Keep this provider query bounded separately from the cached taskbar hit test.
+    private int PressDeadline =>
+        target is ShellPoint.StandardStartPinned or ShellPoint.StandardStartAll ? 200 : 110;
 
     private static string? QueryFailure(string? reply) =>
         reply == "matched" ? null : reply ?? "taskbar-point-worker-unconfirmed";
@@ -133,6 +144,14 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return Invalid;
         if (!nint.TryParse(handle, out nint window))
             return Invalid;
+        if (
+            mode
+            is "standard-pinned-prepare"
+                or "standard-pinned-press"
+                or "standard-all-prepare"
+                or "standard-all-press"
+        )
+            return CheckStandardStart(native, window, first, second, id, mode);
         if (ParseFixture(id) is not { } app)
             return Invalid;
         if (mode is "number" or "press-number")
@@ -146,6 +165,27 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             mode.EndsWith("prepare", StringComparison.Ordinal)
         );
         return InspectPoint(native, mode, hit);
+    }
+
+    private static string CheckStandardStart(
+        NativeTaskbarPoint native,
+        nint window,
+        string x,
+        string y,
+        string app,
+        string mode
+    )
+    {
+        if (!int.TryParse(x, out int left) || !int.TryParse(y, out int top))
+            return Invalid;
+        var point = new Point(left, top);
+        if (ShellSurface.Owner(window) != ShellSurface.Start || NativeHitRoot(point) != window)
+            return "start-surface-changed";
+        bool pinned = mode.StartsWith("standard-pinned-", StringComparison.Ordinal);
+        bool matched = mode.EndsWith("-prepare", StringComparison.Ordinal)
+            ? StandardStartItems.Prepare(native, window, app, pinned, point)
+            : StandardStartItems.Recheck(native, window, app, pinned, point);
+        return matched ? "matched" : "start-standard-target-changed";
     }
 
     private static ShellFixture? ParseFixture(string appId)
@@ -179,6 +219,7 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
         mode switch
         {
             "start-prepare" or "start-press" => CheckStart(native, hit, ShellPoint.Start),
+            "search-prepare" or "search-press" => CheckSearch(native, hit),
             "category-prepare" or "category-press" => CheckStart(
                 native,
                 hit,
@@ -197,6 +238,17 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return "start-surface-changed";
         return native.StartProblem(hit, target)
             ?? (SameSurface() ? "matched" : "start-surface-changed");
+    }
+
+    private static string CheckSearch(NativeTaskbarPoint native, ShellHit hit)
+    {
+        bool SameSurface() =>
+            hit.Window == GetForegroundWindow()
+            && ShellSurface.Owner(hit.Window) == ShellSurface.Search
+            && NativeHitRoot(hit.Position) == hit.Window;
+        if (!SameSurface())
+            return "search-surface-changed";
+        return native.SearchProblem(hit) ?? (SameSurface() ? "matched" : "search-surface-changed");
     }
 
     private static string CheckButton(NativeTaskbarPoint native, ShellHit hit)

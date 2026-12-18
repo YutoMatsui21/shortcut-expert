@@ -59,7 +59,7 @@
       "oxlint --type-aware"
     ],
     "*.{json,css,md,mdx,yml,yaml}": "oxfmt --no-error-on-unmatched-pattern",
-    "*.cs": "dotnet csharpier format"
+    "*.{cs,csproj}": "dotnet csharpier format"
   },
   "engines": {
     "node": ">=24.11.1 <25",

@@ -20,7 +20,12 @@ internal static class NativeMethods
         EVENT_SYSTEM_MINIMIZEEND = 0x17;
     internal const uint EVENT_OBJECT_CREATE = 0x8000,
         EVENT_OBJECT_SHOW = 0x8002,
-        EVENT_OBJECT_HIDE = 0x8003;
+        EVENT_OBJECT_HIDE = 0x8003,
+        EVENT_OBJECT_REORDER = 0x8004,
+        EVENT_OBJECT_VALUECHANGE = 0x800E,
+        EVENT_OBJECT_CONTENTSCROLLED = 0x8015,
+        EVENT_OBJECT_CLOAKED = 0x8017,
+        EVENT_OBJECT_UNCLOAKED = 0x8018;
     internal const int OBJID_WINDOW = 0,
         CHILDID_SELF = 0;
     internal const int WM_LBUTTONDOWN = 0x201,
@@ -28,6 +33,7 @@ internal static class NativeMethods
         WM_RBUTTONDOWN = 0x204,
         WM_MBUTTONDOWN = 0x207,
         WM_MOUSEWHEEL = 0x20A,
+        WM_MOUSEHWHEEL = 0x20E,
         WM_KEYDOWN = 0x100,
         WM_SYSKEYDOWN = 0x104;
     internal const uint WM_NCHITTEST = 0x84,

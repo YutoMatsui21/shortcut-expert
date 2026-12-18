@@ -255,6 +255,9 @@ internal static partial class E2EWin32
         [FieldOffset(12)]
         internal int Y;
 
+        [FieldOffset(16)]
+        internal int Data;
+
         [FieldOffset(20)]
         internal uint Flags;
 
@@ -271,9 +274,9 @@ internal static partial class E2EWin32
         return SendInput(1, ref input, Marshal.SizeOf<MouseReleaseInput>()) == 1;
     }
 
-    internal static bool SendPointer(Point? point, uint flags)
+    internal static bool SendPointer(Point? point, uint flags, int data = 0)
     {
-        var packet = new MouseReleaseInput { Flags = flags };
+        var packet = new MouseReleaseInput { Flags = flags, Data = data };
         if (point is { } target)
         {
             var area = System.Windows.Forms.SystemInformation.VirtualScreen;
@@ -334,7 +337,7 @@ internal static partial class E2EWin32
     internal static extern nint GetShellWindow();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int GetClassNameW(
+    internal static extern int GetClassNameW(
         nint window,
         System.Text.StringBuilder name,
         int capacity

@@ -89,19 +89,24 @@ async function verifyLegacy(root, repo) {
     );
   }
   const state = await repo.load(today);
-  const ids = Array.from(
+  const legacyIds = Array.from(
     { length: 14 },
     (_, i) => "W" + String(i + 1).padStart(2, "0"),
   );
   assert.deepEqual(state.settings, {
     muted: ["W03", "W09"],
     opened: true,
-    states: Object.fromEntries(
-      ids.map((id) => [
-        id,
-        ["W03", "W09"].includes(id) ? "excluded" : "learning",
-      ]),
-    ),
+    states: {
+      ...Object.fromEntries(
+        legacyIds.map((id) => [
+          id,
+          ["W03", "W09"].includes(id) ? "excluded" : "learning",
+        ]),
+      ),
+      W15: "learning",
+      W16: "learning",
+      W17: "learning",
+    },
   });
 }
 async function child(root, action) {

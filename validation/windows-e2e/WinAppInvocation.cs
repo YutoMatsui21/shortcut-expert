@@ -25,12 +25,42 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         scope?.Set();
         if (heldKeys != null)
             return true;
+        if (gesture.WheelDelta is { } delta)
+        {
+            var token = dragCancellation.Token;
+            drag = Task.Run(() => SendWheel(gesture, window, delta, token));
+            return true;
+        }
         if (gesture.MultiStageDrag is { } sequence)
         {
             drag = Task.Run(() => sequence.Send(dragCancellation.Token));
             return true;
         }
         return child.Start(executable, $"ui {gesture.Arguments} -w {window} --json", hide: true);
+    }
+
+    private static uint SendWheel(
+        FixtureGesture gesture,
+        nint window,
+        int delta,
+        CancellationToken token
+    )
+    {
+        bool Current() =>
+            !token.IsCancellationRequested && E2EWin32.GetForegroundWindow() == window;
+        if (
+            !Current()
+            || gesture.Start is not { } point
+            || !E2EWin32.SetCursorPos(point.X, point.Y)
+        )
+            return 1;
+        return
+            Current()
+            && E2EWin32.GetCursorPos(out var cursor)
+            && cursor == point
+            && E2EWin32.SendPointer(null, 0x800, delta)
+            ? 0u
+            : 1u;
     }
 
     private bool Prepare(nint window, FixtureGesture gesture)

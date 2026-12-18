@@ -1,0 +1,254 @@
+using System.Text.Json;
+using static NativeMethods;
+using Point = NativeMethods.Point;
+
+namespace ShortcutExpert.Detection;
+
+internal sealed record StartMenuLaunchRequest(long Root, Dictionary<string, StandardApp> Apps);
+
+internal readonly record struct StartMenuOverlap(int Left, int Top, int Right, int Bottom)
+{
+    internal bool Contains(Point point) =>
+        point.X >= Left && point.X < Right && point.Y >= Top && point.Y < Bottom;
+}
+
+internal sealed record StartMenuLaunchView(
+    long Root,
+    ShellLaunchItem[] Items,
+    StartMenuOverlap[]? Overlaps = null
+)
+{
+    internal ShellLaunchItem? At(Point point) =>
+        Overlaps?.Any(overlap => overlap.Contains(point)) == true
+            ? null
+            : Array.Find(Items, item => item.Contains(point));
+}
+
+internal enum StartMenuChange
+{
+    None,
+    Opened,
+    Closed,
+    Layout,
+}
+
+// This cache belongs to a visible Start view. A query can finish after the view
+// changes, including when Windows reuses the same HWND for the next view.
+internal sealed class StartMenuLaunchObserver(
+    Func<nint, Task<StartMenuLaunchView?>>? read,
+    Func<long> clock,
+    Action<WindowDiagnosticReason>? diagnostic
+)
+{
+    private const int ReadDeadlineMs = 1000;
+    private const int LayoutSettleMs = 75;
+    private StartMenuLaunchView? view;
+    private ShellLaunchItem? hovered;
+    private nint pointerRoot;
+    private nint lastPointerRoot;
+    private Point pointer;
+    private Rect rootBounds;
+    private long requestedAt;
+    private long revision;
+    private bool requested;
+    private bool retry;
+    private (Task<StartMenuLaunchView?> Task, nint Root, long Revision, long At)? pending;
+    private UiaWorker? worker;
+    private Task<StartMenuLaunchView?>? warming;
+    private UiaWorker? catalogWorker;
+    private Task<Dictionary<string, StandardApp>?>? readingCatalog;
+    private Dictionary<string, StandardApp> apps = new();
+
+    internal nint Root { get; private set; }
+
+    internal void Start()
+    {
+        if (read is not null)
+            return;
+        worker = new("--start-launch-worker", 32768);
+        warming = worker.Read<StartMenuLaunchView>("ready");
+        RequestCatalog();
+    }
+
+    internal StartMenuChange Change(Observer.WindowEvent notification)
+    {
+        var (kind, window, _, _) = notification;
+        if (notification.IsWindow && window == Root && Root != 0)
+            return RootChange(kind);
+        if (MayOpen(notification) && VisibleStart(window))
+            return StartMenuChange.Opened;
+        return IsDescendantLayout(kind, window) ? StartMenuChange.Layout : StartMenuChange.None;
+    }
+
+    private static bool MayOpen(Observer.WindowEvent notification) =>
+        notification.IsWindow
+        && notification.Kind
+            is EVENT_OBJECT_SHOW
+                or EVENT_OBJECT_UNCLOAKED
+                or EVENT_SYSTEM_FOREGROUND;
+
+    private bool IsDescendantLayout(uint kind, nint window) =>
+        Root != 0
+        && kind
+            is EVENT_OBJECT_REORDER
+                or EVENT_OBJECT_CONTENTSCROLLED
+                or EVENT_OBJECT_SHOW
+                or EVENT_OBJECT_HIDE
+                or EVENT_OBJECT_DESTROY
+        && GetAncestor(window, GA_ROOT) == Root;
+
+    private StartMenuChange RootChange(uint kind) =>
+        kind switch
+        {
+            EVENT_OBJECT_HIDE or EVENT_OBJECT_DESTROY or EVENT_OBJECT_CLOAKED =>
+                StartMenuChange.Closed,
+            EVENT_OBJECT_LOCATIONCHANGE when BoundsChanged() => StartMenuChange.Layout,
+            EVENT_OBJECT_REORDER or EVENT_OBJECT_CONTENTSCROLLED => StartMenuChange.Layout,
+            _ => StartMenuChange.None,
+        };
+
+    private bool BoundsChanged()
+    {
+        var before = rootBounds;
+        return !GetWindowRect(Root, out rootBounds) || !rootBounds.Equals(before);
+    }
+
+    internal static bool VisibleStart(nint root) =>
+        root != 0
+        && StandardAppWindow.WindowClass(root)
+            is "Windows.UI.Core.CoreWindow"
+                or "ApplicationFrameWindow"
+        && IsWindowVisible(root)
+        && DwmGetWindowAttribute(root, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0
+        && cloaked == 0
+        && ShellLaunchSurfacePolicy.IsStartImage(StandardAppWindow.Image(root));
+
+    internal void Move(nint root, Point point)
+    {
+        pointerRoot = root;
+        pointer = point;
+        if (lastPointerRoot != root && root != Root && VisibleStart(root))
+            Open(root);
+        lastPointerRoot = root;
+        var item = root == Root ? view?.At(point) : null;
+        if (hovered is not null && item != hovered)
+            Schedule(delay: 0);
+        hovered = item;
+    }
+
+    internal ShellLaunchHit? Hit(nint root, Point point) =>
+        root != 0 && root == Root && view?.At(point) is { } item
+            ? ShellLaunchHit.Verified(item)
+            : null;
+
+    internal void Open(nint root)
+    {
+        Root = root;
+        GetWindowRect(root, out rootBounds);
+        Invalidate(LayoutSettleMs);
+    }
+
+    internal void Close()
+    {
+        Root = lastPointerRoot = pointerRoot = 0;
+        Invalidate(LayoutSettleMs);
+        RequestCatalog();
+    }
+
+    internal void Stop()
+    {
+        worker?.Dispose();
+        worker = null;
+        warming = null;
+        catalogWorker?.Dispose();
+        catalogWorker = null;
+        readingCatalog = null;
+        Close();
+        pending = null;
+    }
+
+    internal void Invalidate(int delay = LayoutSettleMs)
+    {
+        if (view is not null)
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewInvalidated);
+        view = null;
+        hovered = null;
+        Schedule(delay);
+    }
+
+    private void Schedule(int delay)
+    {
+        revision++;
+        requested = Root != 0;
+        retry = requested;
+        requestedAt = clock() + delay;
+    }
+
+    internal void Poll()
+    {
+        TakeCatalog();
+        if (warming is { IsCompleted: false })
+            return;
+        warming = null;
+        if (pending is { Task.IsCompleted: true } completed)
+        {
+            pending = null;
+            Accept(completed);
+        }
+        if (pending is null && requested && clock() >= requestedAt)
+        {
+            requested = false;
+            pending = (ReadView(), Root, revision, clock());
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewRequested);
+        }
+    }
+
+    private Task<StartMenuLaunchView?> ReadView() =>
+        read?.Invoke(Root)
+        ?? worker!.Read<StartMenuLaunchView>(
+            JsonSerializer.Serialize(new StartMenuLaunchRequest(Root.ToInt64(), apps))
+        );
+
+    private void RequestCatalog()
+    {
+        if (worker is null || readingCatalog is not null || apps.Count != 0)
+            return;
+        catalogWorker = new("--start-catalog-worker", 2048);
+        readingCatalog = catalogWorker.Read<Dictionary<string, StandardApp>>("catalog");
+    }
+
+    private void TakeCatalog()
+    {
+        if (readingCatalog is not { IsCompleted: true } sample)
+            return;
+        readingCatalog = null;
+        catalogWorker?.Dispose();
+        catalogWorker = null;
+        if (!sample.IsCompletedSuccessfully || sample.Result is not { Count: > 0 } result)
+            return;
+        apps = result;
+        Schedule(0);
+    }
+
+    private void Accept((Task<StartMenuLaunchView?> Task, nint Root, long Revision, long At) read)
+    {
+        if (read.Revision != revision || read.Root != Root)
+        {
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuReplySuperseded);
+            return;
+        }
+        var sample = read.Task.IsCompletedSuccessfully ? read.Task.Result : null;
+        if (sample is null || sample.Root != Root.ToInt64() || clock() - read.At > ReadDeadlineMs)
+        {
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewUnavailable);
+            requested = retry;
+            retry = false;
+            requestedAt = clock() + LayoutSettleMs;
+            return;
+        }
+        view = sample;
+        diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewAccepted);
+        if (pointerRoot == Root)
+            hovered = sample.At(pointer);
+    }
+}

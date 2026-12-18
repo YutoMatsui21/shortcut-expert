@@ -61,6 +61,222 @@ internal static partial class Program
         );
         TaskbarDisplayTests();
         TaskbarDiagnosticTests();
+        Check(
+            "a standard-app button requires a window result for mouse but not for Win+digit",
+            () =>
+            {
+                foreach (string origin in new[] { "mouse", "key" })
+                {
+                    var replay = new TaskbarReplay(
+                        origin,
+                        "valid",
+                        "Appid: Microsoft.Windows.Explorer"
+                    );
+                    replay.Add();
+                    replay.At = 200;
+                    replay.Detector.Complete(
+                        replay.Detector.BeginQuery(150),
+                        replay.Layout,
+                        7,
+                        null
+                    );
+                    Equal(origin == "key" ? 1 : 0, replay.Output.Count);
+                }
+            }
+        );
+        foreach (
+            string result in new[]
+            {
+                "new",
+                "window-first",
+                "existing",
+                "early-foreground",
+                "unknown",
+                "different-app",
+                "cancelled",
+                "timeout",
+                "reused",
+                "unverified-pin",
+                "visibility-only",
+                "other-button-changed",
+                "pin-changed",
+                "hidden-to-visible",
+                "hidden-without-pin",
+                "transient-snapshot",
+            }
+        )
+            Check(
+                $"a standard-app taskbar click routes only its confirmed {result} outcome",
+                () => StandardTaskbarResult(result)
+            );
+        foreach (bool conflicting in new[] { false, true })
+            Check(
+                $"a Settings taskbar click checks the destination without requiring a pin, conflict={conflicting}",
+                () => SettingsTaskbarResult(conflicting)
+            );
+    }
+
+    private static void SettingsTaskbarResult(bool conflicting)
+    {
+        var target = new TaskbarWindow(14, 8, 3);
+        var replay = new TaskbarReplay(
+            "mouse",
+            "valid",
+            "Appid: windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+            () => new(12, []) { Hidden = [target] }
+        );
+        var detector = replay.Detector;
+        var layout = replay.Layout with
+        {
+            VerifiedLaunchPins = conflicting
+                ? TaskbarSnapshot.ConflictingPinFlag(StandardApp.Settings)
+                : 0,
+        };
+        detector.Complete(detector.BeginQuery(50), layout, 7, null);
+        detector.DedicatedKeyLaunch(StandardApp.Settings);
+        detector.DedicatedKeyConfirmed(StandardApp.Settings);
+        var point = new Point { X = 20, Y = 20 };
+        detector.Mouse(new(WM_LBUTTONDOWN, point, 11, false, false) { Time = 100 });
+        replay.At = 110;
+        detector.Mouse(new(WM_LBUTTONUP, point, 11, false, false) { Time = 110 });
+        replay.Active = target.Handle;
+        replay.At = 130;
+        detector.Complete(detector.BeginQuery(120), layout, 7, null);
+        detector.AppForeground(target, StandardApp.Settings, 130);
+        Equal(conflicting ? 0 : 1, replay.Output.Count);
+        if (!conflicting)
+        {
+            var envelope = (CandidateEnvelope)replay.Output.Single();
+            var results = ((IndependentResultsEvidence)envelope.evidence).results;
+            Equal(
+                true,
+                results.Single()
+                    is StandardAppLaunchProof
+                    {
+                        app: StandardApp.Settings,
+                        result: StandardAppLaunchResult.NewWindow,
+                    }
+            );
+        }
+    }
+
+    private static void StandardTaskbarResult(string outcome)
+    {
+        var existing = new TaskbarWindow(13, 7, 3);
+        var fresh = new TaskbarWindow(14, 7, 3);
+        var result = outcome
+            is "existing"
+                or "early-foreground"
+                or "other-button-changed"
+                or "reused"
+            ? existing
+            : fresh;
+        var replay = new TaskbarReplay(
+            "mouse",
+            "valid",
+            "Appid: Microsoft.Windows.Explorer",
+            () =>
+                new(12, [existing])
+                {
+                    Hidden = outcome is "hidden-to-visible" or "hidden-without-pin" ? [fresh] : [],
+                },
+            defaultLaunch: outcome is not ("unverified-pin" or "hidden-without-pin")
+        );
+        var detector = replay.Detector;
+        detector.Complete(detector.BeginQuery(50), replay.Layout, 7, null);
+        var point = new Point { X = 20, Y = 20 };
+        detector.Mouse(new(WM_LBUTTONDOWN, point, 11, false, false) { Time = 100 });
+        if (outcome == "early-foreground")
+            detector.AppForeground(result, StandardApp.Explorer, 105);
+        replay.At = 110;
+        detector.Mouse(new(WM_LBUTTONUP, point, 11, false, false) { Time = 110 });
+        Equal(0, replay.Output.Count);
+        if (outcome == "cancelled")
+            detector.Key(new(0x41, true, false, false));
+        if (outcome == "reused")
+            detector.AppDestroyed(result.Handle, 112);
+        if (
+            outcome
+            is not (
+                "existing"
+                or "early-foreground"
+                or "other-button-changed"
+                or "unknown"
+                or "hidden-to-visible"
+                or "hidden-without-pin"
+            )
+        )
+            detector.AppCreated(result, 115);
+        replay.Active = result.Handle;
+        replay.At = 120;
+        var after = outcome switch
+        {
+            "other-button-changed" => replay.Layout with
+            {
+                Items = [.. replay.Layout.Items, new("fixture extra", 50, 0, 40, 40)],
+            },
+            "pin-changed" => replay.Layout with { VerifiedLaunchPins = 0 },
+            _ => replay.Layout with { LaunchPinsAt = 120 },
+        };
+        if (outcome != "window-first")
+            detector.Complete(
+                detector.BeginQuery(120),
+                outcome == "transient-snapshot" ? TaskbarSnapshot.Unknown : after,
+                7,
+                null
+            );
+        replay.At = outcome == "timeout" ? 5111 : 130;
+        detector.AppForeground(
+            result,
+            outcome == "different-app" ? StandardApp.Settings : StandardApp.Explorer,
+            (uint)replay.At,
+            visibleOnly: outcome is "visibility-only" or "early-foreground"
+        );
+        if (outcome is "window-first" or "transient-snapshot")
+        {
+            replay.At = 150;
+            detector.Complete(
+                detector.BeginQuery(140),
+                replay.Layout with
+                {
+                    LaunchPinsAt = 140,
+                },
+                7,
+                null
+            );
+        }
+        if (
+            outcome
+            is "new"
+                or "window-first"
+                or "existing"
+                or "early-foreground"
+                or "other-button-changed"
+                or "hidden-to-visible"
+                or "transient-snapshot"
+        )
+        {
+            detector.AppForeground(result, StandardApp.Explorer, 151);
+            var envelope = (CandidateEnvelope)replay.Output.Single();
+            var proof = ((IndependentResultsEvidence)envelope.evidence).results.Single();
+            if (outcome is "existing" or "early-foreground" or "other-button-changed")
+                Equal(
+                    true,
+                    proof is IndependentTaskbarProof { route: IndependentTaskbarRoute.TaskbarClick }
+                );
+            else
+                Equal(
+                    true,
+                    proof
+                        is StandardAppLaunchProof
+                        {
+                            app: StandardApp.Explorer,
+                            result: StandardAppLaunchResult.NewWindow
+                        }
+                );
+        }
+        else
+            Equal(0, replay.Output.Count);
     }
 
     private static void TaskbarDiagnosticTests()
@@ -421,6 +637,7 @@ internal static partial class Program
         internal Func<long>? ReadClock;
         internal string? DisplayTopology = "initial";
         internal Action? AfterOutput;
+        internal nint Active = 12;
         internal readonly TaskbarSnapshot Layout = new(
             null,
             11,
@@ -432,10 +649,24 @@ internal static partial class Program
         );
         private bool Key => origin == "key";
 
-        internal TaskbarReplay(string origin, string mode)
+        internal TaskbarReplay(
+            string origin,
+            string mode,
+            string? itemId = null,
+            Func<TaskbarWindowBaseline?>? capture = null,
+            bool defaultLaunch = false
+        )
         {
             this.origin = origin;
             this.mode = mode;
+            if (itemId is not null)
+                Layout = Layout with
+                {
+                    Items = [Layout.Items[0] with { Id = itemId }],
+                    VerifiedLaunchPins = defaultLaunch
+                        ? TaskbarSnapshot.PinFlag(StandardApp.Explorer)
+                        : 0,
+                };
             session.Start(1);
             var sink = new CandidateSink(candidate =>
             {
@@ -450,7 +681,9 @@ internal static partial class Program
                 sink,
                 () => ReadClock?.Invoke() ?? At,
                 Topology.Capture,
-                () => "2026-11-15"
+                () => "2026-11-15",
+                capture,
+                () => Active
             ).Register(Router);
             Detector.Start(1);
             Detector.Neutral(true);

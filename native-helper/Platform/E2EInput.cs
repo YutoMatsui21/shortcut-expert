@@ -78,6 +78,7 @@ internal static class E2EInput
             {
                 Extra = input.Extra,
                 Token = button,
+                Point = input.Point,
                 Injected = LLMHF_INJECTED,
                 Release = message is 0x202 or 0x205,
             }
@@ -142,6 +143,13 @@ internal static class E2EInput
     {
         if (process == 0)
             return false;
+        if (
+            input.Injected == LLMHF_INJECTED
+            && input.Token == 1
+            && pressed.Count == 0
+            && PermittedShellClick(input, window)
+        )
+            return true;
         GetWindowThreadProcessId(GetShellWindow(), out uint shell);
         if (shell != process)
             return false;
@@ -149,6 +157,21 @@ internal static class E2EInput
         GetClassNameW(window, name, name.Capacity);
         var host = new ShellHost(window, name.ToString());
         return IsSwitcherContinuation(input, host) || IsOverlayContinuation(input, host);
+    }
+
+    private static bool PermittedShellClick(Input input, nint foreground)
+    {
+        nint target = GetAncestor(WindowFromPhysicalPoint(input.Point), GA_ROOT);
+        bool search = ShortcutExpert.Detection.ShellSearchLaunchObserver.IsSearch(foreground);
+        if (
+            !(search && target == foreground)
+            && !(
+                (search || target == foreground)
+                && ShortcutExpert.Detection.StartMenuLaunchObserver.VisibleStart(target)
+            )
+        )
+            return false;
+        return SearchClickPermit.Consume(scopeName, target, input.Point.X, input.Point.Y);
     }
 
     private static bool IsOverlayContinuation(Input input, ShellHost host)
@@ -177,6 +200,7 @@ internal static class E2EInput
         && TestAdmission(LLKHF_INJECTED)
         && TestModifierIdentities()
         && OverlayPermit.SelfTest()
+        && SearchClickPermit.SelfTest()
             ? 0
             : 1;
 
@@ -211,6 +235,7 @@ internal static class E2EInput
         internal uint Token { get; init; }
         internal uint Injected { get; init; }
         internal bool Release { get; init; }
+        internal NativeMethods.Point Point { get; init; }
 
         internal bool IsUnmarked(uint flags) => Extra == 0 && (flags & (Injected | 2)) == Injected;
     }

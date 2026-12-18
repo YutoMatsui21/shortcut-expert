@@ -51,8 +51,17 @@ node $runner @product '--case=minimize-repeat' --repeat=2
 node $runner @product '--case=chrome-tab,chrome-tab-close,chrome-max,chrome-min,chrome-min-max' --repeat=2
 node $runner @shell '--case=guard-focus,guard-recipient,guard-release,guard-key,guard-idle,guard-start,guard-switch' --repeat=2
 node $runner @shell '--case=start,search' --repeat=2
+node $runner @shell '--case=search-click' --repeat=2
 node $runner @shell '--case=settings' --repeat=2
 ```
+
+検索の `search` は、空の検索欄に試験アプリ名を設定し、検索結果の UI Automation の Invoke からアプリが開くところまで確認する。`search-click` は、検索結果のクリック可能位置と押下時の受取先を照合してから、WinApp CLI でクリックする。
+
+`search-settings-read` は Windows の「設定」の検索項目を検証する読み取りケース。現在のソースからビルドした通常ヘルパーの絶対パスを `COACH_TEST_SHELL_READER` に指定して実行する。WinApp CLI が特定した項目の位置で、製品ヘルパーも「設定」を識別できるかを確かめる。
+
+`search-settings-click`、`search-explorer-click`、`search-task-manager-click` は標準アプリの検索クリックを試す。ランナーが隔離試験用ヘルパーをビルドし、検索結果の座標と前面アプリを確認する。指定した検索ウィンドウと座標への1回の押下を試験用スコープで許可し、検出結果を実際の記録処理に渡して隔離SQLiteの1件と通知要求を照合する。既存のシステムウィンドウや権限差で復元できない場合は未実行として扱う。
+
+経路を変える場合は `search-recent-`（新着順）、`search-top-`（トップ アプリ）、`start-pinned-`（ピン留め済み）、`start-all-`（すべて）のいずれかに `settings-click`、`explorer-click`、`task-manager-click` を続けて指定する。検索の2領域に同じアプリがある場合は指定した領域で座標を解決する。Windowsが対象を表示していない試行は読み取り段階で止まる。
 
 [ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。複数の代表経路は `--regression`、必要な操作だけ試す場合は `--case` を使う。E2E経路は入力回数や WinEvent などの観測条件を定義し、記録する操作と入力種別は既存の受入ケースを参照する。
 

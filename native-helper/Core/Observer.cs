@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
-internal sealed class Observer : IDisposable
+namespace ShortcutExpert.Detection;
+
+internal sealed partial class Observer : IDisposable
 {
     private readonly CaptionHitTest captionHit;
     private readonly CandidateSink protocol;
@@ -36,19 +37,14 @@ internal sealed class Observer : IDisposable
     private readonly TaskbarInputObserver taskbar;
     private readonly WindowSwitchObserver switching;
     private readonly WindowCloseObserver closing;
+    private readonly StandardAppLaunchObserver standardApps;
+    private readonly ShellMouseLaunchObserver shellLaunch;
 
     // Native側がcallbackを呼ぶ間、解除までdelegateをGCから保護する。
     private readonly InputHook mouseCallback,
         keyCallback;
     private readonly EventHook eventCallback;
     private readonly List<nint> eventHooks = new();
-    private static readonly (uint Min, uint Max)[] winEventRanges =
-    [
-        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
-        // One out-of-context subscription preserves the order of equal-tick system events.
-        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
-        (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
-    ];
     private nint mouseHook,
         keyHook;
     private int epoch;
@@ -64,6 +60,7 @@ internal sealed class Observer : IDisposable
     )
     {
         protocol = new CandidateSink(emit);
+        shellLaunch = new(session, protocol) { Diagnostic = windowDiagnostic };
         tracker = new(session);
         independentCaption = new WindowResultPipeline(session, protocol).Register(
             router,
@@ -79,12 +76,15 @@ internal sealed class Observer : IDisposable
             session,
             protocol,
             () => clock.ElapsedMilliseconds,
-            displayTopology.Capture
+            displayTopology.Capture,
+            captureLaunch: TaskbarLaunchWindows.Capture,
+            foreground: GetForegroundWindow
         )
         {
             Diagnostic = windowDiagnostic,
         };
         taskbar = new(taskbarDetector.Register(router), () => clock.ElapsedMilliseconds);
+        standardApps = new(session, protocol, taskbarDetector.DedicatedKeyConfirmed);
         closing = new(
             new WindowCloseDetector(
                 session,
@@ -131,6 +131,8 @@ internal sealed class Observer : IDisposable
     internal void InvalidateDisplay()
     {
         CancelCaption();
+        standardApps.Reset();
+        shellLaunch.Reset();
         tracker.ClearInput();
         maximizeTimer.Stop();
         closing.Cancel();
@@ -188,6 +190,7 @@ internal sealed class Observer : IDisposable
         if (!fixture)
         {
             taskbar.Start(newGeneration);
+            shellLaunch.Start(newGeneration);
             switching.Start(newGeneration);
             closing.Start(newGeneration);
         }
@@ -210,6 +213,8 @@ internal sealed class Observer : IDisposable
     {
         router.Stop();
         CancelCaption();
+        standardApps.Reset();
+        shellLaunch.Stop();
         maximizeTimer.Stop();
         session.Stop();
         epoch = 0;
@@ -447,6 +452,8 @@ internal sealed class Observer : IDisposable
     private void CancelInput(WindowDiagnosticReason dragReason)
     {
         CancelCaption();
+        standardApps.Reset();
+        shellLaunch.Reset();
         tracker.ClearInput(dragReason);
         switching.Cancel();
         closing.Cancel();
@@ -491,6 +498,8 @@ internal sealed class Observer : IDisposable
 
     private bool ProcessMouse(nint message, MouseData mouse)
     {
+        bool explicitLaunch = shellLaunch.Mouse(message, mouse);
+        standardApps.Mouse(message, mouse, explicitLaunch && shellLaunch.Waiting);
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
         {
@@ -501,7 +510,7 @@ internal sealed class Observer : IDisposable
         bool probeRelease = ShouldProbeMouseRelease(message);
         Point? physicalBefore =
             probeRelease && GetPhysicalCursorPos(out Point entry) ? entry : null;
-        DispatchRawMouse(message, mouse);
+        DispatchRawMouse(message, mouse, explicitLaunch);
         if (message == WM_LBUTTONDOWN)
             return ObserveMousePress(mouse, pressForeground);
         CompleteMouseMessage(message, mouse, probeRelease, physicalBefore);
@@ -537,7 +546,7 @@ internal sealed class Observer : IDisposable
     private bool ShouldProbeMouseRelease(nint message) =>
         windowDiagnostic is not null && message == WM_LBUTTONUP && tracker.HasDrag;
 
-    private void DispatchRawMouse(nint message, MouseData mouse)
+    private void DispatchRawMouse(nint message, MouseData mouse, bool explicitLaunch)
     {
         router.Dispatch(
             new RawMouseEvent(
@@ -546,7 +555,8 @@ internal sealed class Observer : IDisposable
                 message,
                 mouse.Point,
                 mouse.Flags,
-                mouse.Time
+                mouse.Time,
+                explicitLaunch
             )
         );
         if (message == 0x200)
@@ -740,6 +750,9 @@ internal sealed class Observer : IDisposable
         CancelCaption();
         tracker.CancelMouseState();
         bool down = message is WM_KEYDOWN or WM_SYSKEYDOWN;
+        shellLaunch.Key(down, key.Flags);
+        if (standardApps.Key(epoch, key, down) is { } appLaunch)
+            taskbar.DedicatedKeyLaunch(appLaunch);
         router.Dispatch(
             new RawKeyEvent(epoch, clock.ElapsedMilliseconds, key.Key, down, key.Flags, key.Time)
         );
@@ -899,44 +912,6 @@ internal sealed class Observer : IDisposable
             )
         );
     }
-
-    internal readonly record struct WindowEvent(
-        uint Kind,
-        nint Window,
-        (int Id, int Child) Object,
-        (uint Thread, uint Time) Source
-    )
-    {
-        internal bool IsWindow => Object is (OBJID_WINDOW, CHILDID_SELF);
-        internal uint Time => Source.Time;
-    }
-
-    private void OnEvent(WindowEvent notification)
-    {
-        if (!CanObserveWindowEvent(notification))
-            return;
-        try
-        {
-            var (_, window, _, source) = notification;
-            var time = source.Time;
-            var foreground = ObserveForeground(notification);
-            UpdateCaptionFromEvent(notification);
-            closing.Event(notification);
-            if (foreground is not null)
-            {
-                router.Dispatch(foreground);
-                switching.Foreground(window, time);
-            }
-            ObserveWindowEvent(notification);
-        }
-        catch
-        {
-            CancelInput(WindowDiagnosticReason.DragCancelledByWindowEventError);
-        }
-    }
-
-    private bool CanObserveWindowEvent(WindowEvent notification) =>
-        ObservingLiveWindows && notification.Window != 0 && !IgnoreSystemEvent(notification.Kind);
 
     private void UpdateCaptionFromEvent(WindowEvent notification)
     {
@@ -1108,6 +1083,7 @@ internal sealed class Observer : IDisposable
         Stop();
         maximizeTimer.Dispose();
         taskbar.Dispose();
+        shellLaunch.Dispose();
         switching.Dispose();
         closing.Dispose();
         GC.KeepAlive(mouseCallback);

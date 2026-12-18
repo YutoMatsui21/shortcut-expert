@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
 import type { DurableCoach } from "../core/durable-coach";
+import { learningOperations } from "../shared/learning";
 import { selectPage } from "./learning-smoke";
 import { SqliteRepository } from "./sqlite-repository";
 import { waitFor } from "./storage-smoke";
@@ -25,7 +26,7 @@ async function checkMigratedLearning(
   const learning = await window.webContents.executeJavaScript(
     "window.coach.getLearning()",
   );
-  assert.equal(learning.rows.length, 8);
+  assert.equal(learning.rows.length, learningOperations.length);
   assert.equal(
     learning.rows.find((row: { id: string }) => row.id === "W03").state,
     "excluded",
@@ -58,7 +59,7 @@ async function checkMigratedRecords(window: BrowserWindow): Promise<void> {
     "window.coach.getRecordSummary()",
   );
   assert.equal(summary.summary.total, null);
-  assert.equal(summary.rows.length, 7);
+  assert.equal(summary.rows.length, learningOperations.length - 1);
   assert.equal(
     summary.rows.some((row: { id: string }) => row.id === "W03"),
     false,

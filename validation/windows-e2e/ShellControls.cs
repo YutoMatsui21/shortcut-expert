@@ -44,6 +44,7 @@ internal sealed class ShellNode
     private bool SelectableItem => Type == "ListItem" && IsEnabled && IsInvokable && Visible;
 
     internal bool VisibleText => Type == "Text" && Visible;
+    internal bool ShapeIsButton => Type == "Button" && Visible && IsEnabled && IsInvokable;
 
     internal bool IsStartItem(string label) =>
         SelectableItem
@@ -101,9 +102,9 @@ internal sealed class ShellControls(string cli)
         }
     }
 
-    internal async Task<ShellNode[]> Read(nint window)
+    internal async Task<ShellNode[]> Read(nint window, int depth = 12)
     {
-        var elements = await Inspect(window, null, 12);
+        var elements = await Inspect(window, null, depth);
         return elements.SelectMany(n => n.Tree()).ToArray();
     }
 
@@ -144,6 +145,19 @@ internal sealed class ShellControls(string cli)
 
     internal Task<string> Invoke(nint window, ShellNode item) =>
         Run(window, ["invoke", item.Name!, "--action", "invoke", "--type", item.Type!]);
+
+    internal async Task<bool> ScrollIntoView(nint window, ShellNode item)
+    {
+        try
+        {
+            await Run(window, ["scroll-into-view", item.Name!, "--type", "ListItem"]);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     private async Task<string> Run(
         nint window,

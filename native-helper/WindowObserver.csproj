@@ -18,5 +18,9 @@
       Include="../validation/windows-e2e/OverlayPermit.cs"
       Link="Platform/OverlayPermit.cs"
     />
+    <Compile
+      Include="../validation/windows-e2e/SearchClickPermit.cs"
+      Link="Platform/SearchClickPermit.cs"
+    />
   </ItemGroup>
 </Project>

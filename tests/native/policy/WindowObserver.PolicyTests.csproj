@@ -7,6 +7,18 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile
+      Include="../../../native-helper/Detectors/StandardAppLaunchPolicy.cs"
+      Link="StandardAppLaunchPolicy.cs"
+    />
+    <Compile
+      Include="../../../native-helper/Taskbar/TaskbarAppClick.cs"
+      Link="TaskbarAppClick.cs"
+    />
+    <Compile
+      Include="../../../native-helper/Detectors/ShellLaunchClick.cs"
+      Link="ShellLaunchClick.cs"
+    />
+    <Compile
       Include="../../../native-helper/Core/OperationObservation.cs"
       Link="OperationObservation.cs"
     />

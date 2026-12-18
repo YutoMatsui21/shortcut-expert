@@ -1,3 +1,4 @@
+using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
 
@@ -14,6 +15,18 @@ internal sealed record TaskbarSnapshot(
     TaskbarItem[] Items
 )
 {
+    internal int VerifiedLaunchPins { get; init; }
+    internal long LaunchPinsAt { get; init; }
+
+    internal bool VerifiesLaunch(StandardApp app) => (VerifiedLaunchPins & PinFlag(app)) != 0;
+
+    internal bool HasConflictingPin(StandardApp app) =>
+        (VerifiedLaunchPins & ConflictingPinFlag(app)) != 0;
+
+    internal static int PinFlag(StandardApp app) => 1 << (int)app;
+
+    internal static int ConflictingPinFlag(StandardApp app) => PinFlag(app) << 8;
+
     internal static TaskbarSnapshot Unknown => new("unknown", 0, 0, 0, 0, 0, []);
 
     internal bool Same(TaskbarSnapshot other) =>
@@ -21,6 +34,20 @@ internal sealed record TaskbarSnapshot(
         && other.Error is null
         && Geometry == other.Geometry
         && Items.SequenceEqual(other.Items);
+
+    internal bool SameItem(TaskbarSnapshot other, int slot) =>
+        Error is null
+        && other.Error is null
+        && Geometry == other.Geometry
+        && slot > 0
+        && slot <= Items.Length
+        && slot <= other.Items.Length
+        && Items[slot - 1] == other.Items[slot - 1];
+
+    internal bool SameApp(long root, StandardApp app) =>
+        Error is null
+        && Root == root
+        && Items.Count(item => TaskbarAppClick.IdentifyButton(item.Id) == app) == 1;
 
     private (long Root, double X, double Y, double Width, double Height) Geometry =>
         (Root, X, Y, W, H);

@@ -9,6 +9,7 @@ internal enum MouseMessage
     LeftUp = 0x202,
     RightDown = 0x204,
     RightUp = 0x205,
+    Wheel = 0x20A,
 }
 
 internal sealed partial class FixtureInput(nint target, FixtureGesture gesture)
@@ -78,9 +79,19 @@ internal sealed partial class FixtureInput(nint target, FixtureGesture gesture)
             return ObserveMotion(input);
         if (!input.UnmarkedInjection)
             return ObserveOtherMouse(message);
+        if (message == MouseMessage.Wheel && gesture.WheelDelta is { } delta)
+            return ObserveWheel(input, delta);
         if (!injecting)
             Interruption ??= "idle-injected-button";
         return ObserveButton(message, input);
+    }
+
+    private bool ObserveWheel(MouseData input, int expected)
+    {
+        bool matches =
+            Next((int)MouseMessage.Wheel) && unchecked((short)(input.Data >> 16)) == expected;
+        string? location = matches ? PointerProblem(input.Point) : "fixture-wheel-packet-mismatch";
+        return Observe(new(location is null, false), location);
     }
 
     private bool ConsumeRejectedRelease(MouseMessage message, MouseData input)
@@ -211,6 +222,13 @@ internal sealed partial class FixtureInput(nint target, FixtureGesture gesture)
             return "fixture-caption-button-changed";
         if (gesture.Browser?.Matches(position) == false)
             return "browser-hit-changed";
+        if (gesture.SearchPointCurrent is { } search)
+        {
+            if (gesture.Start != position)
+                return "search-result-position-changed";
+            if (!search())
+                return "search-result-hit-changed";
+        }
         return gesture.TaskbarPoint?.Problem(PointerWindow, position);
     }
 
