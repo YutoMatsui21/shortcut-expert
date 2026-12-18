@@ -12,11 +12,12 @@ internal enum ShellSearchSection
     TopApps,
 }
 
+internal sealed record ShellSearchCardHit(Rectangle Bounds, ShellSearchSection Section);
+
 internal sealed record ShellSearchRow(
     Rectangle Bounds,
     StandardApp? App,
-    Rectangle? LaunchBounds = null,
-    ShellSearchSection Section = ShellSearchSection.Results
+    ShellSearchCardHit? Card = null
 )
 {
     internal bool Contains(Point point) => Bounds.Contains(point.X, point.Y);
@@ -29,7 +30,7 @@ internal sealed record ShellSearchView(long Root, uint Process, ShellSearchRow[]
         var matches = Rows.Where(row => row.Contains(point)).Take(2).ToArray();
         if (matches is not [var row] || row.App is not { } app)
             return null;
-        var rect = row.LaunchBounds ?? row.Bounds;
+        var rect = row.Card?.Bounds ?? row.Bounds;
         return rect.Contains(point.X, point.Y)
             ? new(
                 Root,
@@ -115,7 +116,9 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
             Rows.Add(new(bounds, null));
         else
         {
-            Rows.Add(new(bounds, ShellSearchApp.CardApp(caption, section), card.Bounds, section));
+            Rows.Add(
+                new(bounds, ShellSearchApp.CardApp(caption, section), new(card.Bounds, section))
+            );
             System.Runtime.InteropServices.Marshal.AddRef(button.Value);
             CardButtons.Add(button);
         }

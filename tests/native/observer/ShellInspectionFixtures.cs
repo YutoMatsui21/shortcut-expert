@@ -330,7 +330,7 @@ internal static partial class ShellInspectionFixtures
                 ),
                 new("tile-P~" + SettingsId, "設定、システム", new Rect(280, 0, 40, 40)),
             ],
-            new() { ["設定"] = StandardApp.Settings }
+            new()
         );
         Check(view.At(new() { X = 5, Y = 5 })?.App == StandardApp.Settings);
         Check(view.At(new() { X = 45, Y = 5 })?.App == StandardApp.Explorer);
@@ -482,14 +482,12 @@ internal static partial class ShellInspectionFixtures
                 new(
                     new(0, 0, 40, 40),
                     StandardApp.Settings,
-                    new Rectangle(2, 2, 36, 36),
-                    ShellSearchSection.Recent
+                    new(new Rectangle(2, 2, 36, 36), ShellSearchSection.Recent)
                 ),
                 new(
                     new(50, 0, 40, 40),
                     StandardApp.Settings,
-                    new Rectangle(52, 2, 36, 36),
-                    ShellSearchSection.TopApps
+                    new(new Rectangle(52, 2, 36, 36), ShellSearchSection.TopApps)
                 ),
             ]
         );

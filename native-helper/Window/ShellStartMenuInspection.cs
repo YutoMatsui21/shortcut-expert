@@ -89,10 +89,10 @@ internal sealed class ShellStartMenuInspection
 
     private static StandardApp? Identify(Entry entry, Dictionary<string, StandardApp> apps) =>
         ShellLaunchNames.DeclaredApp(entry.Id)
-        ?? SystemTile(entry)
+        ?? RegisteredTile(entry)
         ?? (apps.TryGetValue(entry.Caption, out var app) ? app : null);
 
-    private static StandardApp? SystemTile(Entry entry)
+    private static StandardApp? RegisteredTile(Entry entry)
     {
         if (!entry.IsListItem || entry.Id.Length <= 7)
             return null;
@@ -110,8 +110,8 @@ internal sealed class ShellStartMenuInspection
             StringSplitOptions.TrimEntries
         );
         return
-            caption is [var title, "System" or "システム"]
-            && ShellLaunchNames.ExactTitle(title) == registered
+            caption is [_] or [_, "System" or "システム"]
+            && ShellLaunchNames.ExactTitle(caption[0]) == registered
             ? registered
             : null;
     }
@@ -213,7 +213,7 @@ internal sealed class ShellStartMenuInspection
             resolution.EnterElement();
             var app =
                 ShellLaunchNames.DeclaredApp(entry.Id)
-                ?? SystemTile(entry)
+                ?? RegisteredTile(entry)
                 ?? findApp(entry.Caption);
             if (app is null)
                 return ShellLaunchHit.Unresolved(

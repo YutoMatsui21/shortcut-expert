@@ -17,34 +17,42 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
     {
         if (ShellSearchApp.CardApp(caption, section) is not { } app || !Enabled(row))
             return default;
-        nint match = 0;
+        using var buttons = MatchingButtons(row, app, bounds).GetEnumerator();
+        if (!buttons.MoveNext())
+            return default;
+        var (match, area) = buttons.Current;
+        Marshal.AddRef(match);
+        bool accepted = false;
         try
         {
-            foreach (var button in Children(walker, row))
-            {
-                if (!budget.Take(0))
-                    return default;
-                if (!IsLaunchButton(button, app))
-                    continue;
-                var area = RectangleIntersection(bounds, button);
-                if (area.IsEmpty || !HasTitle(button, app, area, 1))
-                    continue;
-                if (match != 0)
-                    return default;
-                Marshal.AddRef(button);
-                match = button;
-                Bounds = area;
-            }
-            if (!budget.Active)
+            if (buttons.MoveNext() || !budget.Active)
                 return default;
-            var result = new Reference(match);
-            match = 0;
-            return result;
+            Bounds = area;
+            accepted = true;
+            return new(match);
         }
         finally
         {
-            if (match != 0)
+            if (!accepted)
                 Marshal.Release(match);
+        }
+    }
+
+    private IEnumerable<(nint Button, Rectangle Area)> MatchingButtons(
+        nint row,
+        StandardApp app,
+        Rectangle bounds
+    )
+    {
+        foreach (var button in Children(walker, row))
+        {
+            if (!budget.Take(0))
+                yield break;
+            if (!IsLaunchButton(button, app))
+                continue;
+            var area = RectangleIntersection(bounds, button);
+            if (!area.IsEmpty && HasTitle(button, app, area, 1))
+                yield return (button, area);
         }
     }
 
@@ -70,16 +78,18 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
                 return false;
             if (Offscreen(child))
                 continue;
-            var type = Type(child);
-            if (
-                type == 50020
-                && ShellSearchApp.TitleApp(Label(child)) == app
-                && bounds.IntersectsWith(Rectangle(child))
-            )
-                return true;
-            if (type == 50026 && HasTitle(child, app, bounds, depth + 1))
+            if (TitleNode(child, app, bounds, depth))
                 return true;
         }
         return false;
     }
+
+    private bool TitleNode(nint child, StandardApp app, Rectangle bounds, int depth) =>
+        Type(child) switch
+        {
+            50020 => ShellSearchApp.TitleApp(Label(child)) == app
+                && bounds.IntersectsWith(Rectangle(child)),
+            50026 => HasTitle(child, app, bounds, depth + 1),
+            _ => false,
+        };
 }
