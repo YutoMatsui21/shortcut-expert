@@ -51,7 +51,7 @@
     "oxlint": "1.91.0",
     "oxlint-tsgolint": "7.0.2005",
     "typescript": "7.0.2",
-    "vite": "7.3.7"
+    "vite": "7.3.8"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx,mjs,cjs}": [
