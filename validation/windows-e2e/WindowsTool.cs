@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using static E2EWin32;
 using static ShellTrial;
 
@@ -11,6 +12,8 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
     private bool opened,
         closed;
     private long foregroundDelayMs;
+    private Dictionary<nint, uint>? hiddenExplorer;
+    private bool reusedHiddenWindow;
 
     private static readonly string[] Tools = ["settings", "explorer", "task-manager"];
 
@@ -47,6 +50,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
             opened,
             closed,
             foregroundDelayMs,
+            reusedHiddenWindow,
         };
 
     internal async Task Run()
@@ -69,7 +73,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
 
     internal async Task ClickSearch(nint source, FixtureGesture click)
     {
-        if (Blocker(route) is { } reason)
+        if (ClickBlocker() is { } reason)
         {
             trial.Stage = reason;
             throw new InvalidOperationException();
@@ -79,6 +83,34 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         await trial.Input(source, click);
         await VerifyOpened();
         foregroundDelayMs = Environment.TickCount64 - before;
+    }
+
+    private string? ClickBlocker()
+    {
+        if (route != "explorer")
+            return Blocker(route);
+        hiddenExplorer = new();
+        bool safe = EnumWindows(
+            (window, _) =>
+            {
+                if (!ExplorerClass(window))
+                    return true;
+                if (
+                    !HasBinary(window, "explorer.exe")
+                    || IsWindowVisible(window)
+                    || IsIconic(window)
+                    || CloakReason(window) != 0
+                )
+                    return false;
+                GetWindowThreadProcessId(window, out uint owner);
+                if (owner == 0)
+                    return false;
+                hiddenExplorer.Add(window, owner);
+                return true;
+            },
+            0
+        );
+        return safe ? null : "existing-system-window";
     }
 
     private async Task VerifyOpened()
@@ -116,11 +148,31 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         trial.Stage = "system-close";
         trial.Guard(launched);
         Require(IsLaunchedWindow());
-        await trial.Input(launched, FixtureGesture.Shortcut("alt+f4", [0x12, 0x73]), true);
+        if (hiddenExplorer?.TryGetValue(launched, out uint previous) == true)
+        {
+            Require(process == previous);
+            reusedHiddenWindow = true;
+            await RehideExplorer();
+        }
+        else
+            await trial.Input(launched, FixtureGesture.Shortcut("alt+f4", [0x12, 0x73]), true);
         trial.Stage = "system-restore";
         await Until(() => !IsWindowVisible(launched) || Cloaked(launched));
         await Until(() => GetForegroundWindow() == trial.Anchor.Handle);
         closed = true;
+    }
+
+    private async Task RehideExplorer()
+    {
+        try
+        {
+            await trial.Focus(launched);
+        }
+        finally
+        {
+            Require(IsLaunchedWindow());
+            Require(ShowWindowAsync(launched, 0)); // SW_HIDE, returning this same HWND to its prior state.
+        }
     }
 
     private static bool HasExisting(string tool)
@@ -182,10 +234,19 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         route switch
         {
             "settings" => IsSettings(window),
-            "explorer" => window == FindWindowW("CabinetWClass", null)
-                && HasBinary(window, "explorer.exe"),
+            "explorer" => ExplorerClass(window) && HasBinary(window, "explorer.exe"),
             _ => HasBinary(window, @"System32\Taskmgr.exe"),
         };
+
+    private static bool ExplorerClass(nint window)
+    {
+        var name = new StringBuilder(80);
+        return GetClassNameW(window, name, name.Capacity) != 0
+            && name.ToString() == "CabinetWClass";
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindowAsync(nint window, int command);
 
     [DllImport("advapi32.dll")]
     private static extern bool GetTokenInformation(

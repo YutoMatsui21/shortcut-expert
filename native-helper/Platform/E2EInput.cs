@@ -147,10 +147,9 @@ internal static class E2EInput
             input.Injected == LLMHF_INJECTED
             && input.Token == 1
             && pressed.Count == 0
-            && ShortcutExpert.Detection.ShellSearchLaunchObserver.IsSearch(window)
-            && GetAncestor(WindowFromPhysicalPoint(input.Point), GA_ROOT) == window
+            && PermittedShellClick(input, window)
         )
-            return SearchClickPermit.Consume(scopeName, window, input.Point.X, input.Point.Y);
+            return true;
         GetWindowThreadProcessId(GetShellWindow(), out uint shell);
         if (shell != process)
             return false;
@@ -158,6 +157,21 @@ internal static class E2EInput
         GetClassNameW(window, name, name.Capacity);
         var host = new ShellHost(window, name.ToString());
         return IsSwitcherContinuation(input, host) || IsOverlayContinuation(input, host);
+    }
+
+    private static bool PermittedShellClick(Input input, nint foreground)
+    {
+        nint target = GetAncestor(WindowFromPhysicalPoint(input.Point), GA_ROOT);
+        bool search = ShortcutExpert.Detection.ShellSearchLaunchObserver.IsSearch(foreground);
+        if (
+            !(search && target == foreground)
+            && !(
+                (search || target == foreground)
+                && ShortcutExpert.Detection.StartMenuLaunchObserver.VisibleStart(target)
+            )
+        )
+            return false;
+        return SearchClickPermit.Consume(scopeName, target, input.Point.X, input.Point.Y);
     }
 
     private static bool IsOverlayContinuation(Input input, ShellHost host)

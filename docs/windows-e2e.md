@@ -61,6 +61,8 @@ node $runner @shell '--case=settings' --repeat=2
 
 `search-settings-click`、`search-explorer-click`、`search-task-manager-click` は標準アプリの検索クリックを試す。ランナーが隔離試験用ヘルパーをビルドし、検索結果の座標と前面アプリを確認する。指定した検索ウィンドウと座標への1回の押下を試験用スコープで許可し、検出結果を実際の記録処理に渡して隔離SQLiteの1件と通知要求を照合する。既存のシステムウィンドウや権限差で復元できない場合は未実行として扱う。
 
+経路を変える場合は `search-recent-`（新着順）、`search-top-`（トップ アプリ）、`start-pinned-`（ピン留め済み）、`start-all-`（すべて）のいずれかに `settings-click`、`explorer-click`、`task-manager-click` を続けて指定する。検索の2領域に同じアプリがある場合は指定した領域で座標を解決する。Windowsが対象を表示していない試行は読み取り段階で止まる。
+
 [ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。複数の代表経路は `--regression`、必要な操作だけ試す場合は `--case` を使う。E2E経路は入力回数や WinEvent などの観測条件を定義し、記録する操作と入力種別は既存の受入ケースを参照する。
 
 | 区分           | 経路と成立条件                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

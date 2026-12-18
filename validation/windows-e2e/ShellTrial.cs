@@ -133,7 +133,10 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 await Focus();
                 Stage = "search-standard-arm";
                 await acceptance.Start();
-                await menu.ClickStandardSearch(acceptance, tool);
+                if (route.StartsWith("start-", StringComparison.Ordinal))
+                    await menu.ClickStandardStart(acceptance, tool);
+                else
+                    await menu.ClickStandardSearch(acceptance, tool);
                 await Task.Delay(650);
                 Stage = "search-standard-finish";
                 candidates = await acceptance.Finish();

@@ -334,7 +334,7 @@ internal static partial class E2EWin32
     internal static extern nint GetShellWindow();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int GetClassNameW(
+    internal static extern int GetClassNameW(
         nint window,
         System.Text.StringBuilder name,
         int capacity

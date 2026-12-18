@@ -4,11 +4,26 @@ import { DurableCoach } from "../../src/core/durable-coach.ts";
 import { independentCandidate } from "../../src/core/independent-results.ts";
 import { SqliteRepository } from "../../src/main/sqlite-repository.ts";
 
-export const searchLaunchCodes = {
-  "search-explorer-click": "W15",
-  "search-settings-click": "W16",
-  "search-task-manager-click": "W17",
+const standardApps = {
+  explorer: "W15",
+  settings: "W16",
+  "task-manager": "W17",
 };
+const surfaces = [
+  "search",
+  "search-recent",
+  "search-top",
+  "start-pinned",
+  "start-all",
+];
+export const searchLaunchCodes = Object.fromEntries(
+  surfaces.flatMap((surface) =>
+    Object.entries(standardApps).map(([app, code]) => [
+      `${surface}-${app}-click`,
+      code,
+    ]),
+  ),
+);
 
 export function searchLaunchPassed(route, proof) {
   if (proof.launch?.via !== route) return false;
@@ -17,10 +32,13 @@ export function searchLaunchPassed(route, proof) {
   const candidates = proof.launch.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1) return false;
   const [candidate] = candidates;
+  const expectedRoute = route.startsWith("start-")
+    ? "start-click"
+    : "search-click";
   return (
     candidate.evidence?.results?.some(
       (item) =>
-        item.route === "search-click" && item.kind === "standard-app-launch",
+        item.route === expectedRoute && item.kind === "standard-app-launch",
     ) === true
   );
 }

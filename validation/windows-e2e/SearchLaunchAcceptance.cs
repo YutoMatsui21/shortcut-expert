@@ -19,12 +19,35 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     internal Dictionary<string, int> DiagnosticCounts { get; } = new();
 
     internal static string? Tool(string route) =>
-        route switch
+        route.Split('-') switch
         {
-            "search-explorer-click" => "explorer",
-            "search-settings-click" => "settings",
-            "search-task-manager-click" => "task-manager",
+            ["search", .. var app, "click"] when KnownTool(app) is { } known => known,
+            ["start", "all" or "pinned", .. var app, "click"] => KnownTool(app),
             _ => null,
+        };
+
+    private static string? KnownTool(string[] app) =>
+        app switch
+        {
+            ["recent" or "top", .. var tool] => StandardTool(tool),
+            _ => StandardTool(app),
+        };
+
+    private static string? StandardTool(string[] app) =>
+        app switch
+        {
+            ["explorer"] => "explorer",
+            ["settings"] => "settings",
+            ["task", "manager"] => "task-manager",
+            _ => null,
+        };
+
+    internal static int Section(string route) =>
+        route.Split('-') switch
+        {
+            ["search", "recent", ..] => 1,
+            ["search", "top", ..] => 2,
+            _ => 0,
         };
 
     internal SearchLaunchAcceptance()
@@ -61,7 +84,7 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     internal EventWaitHandle? Permit(nint host, Point point) =>
         SearchClickPermit.Issue(scope, host, point.X, point.Y);
 
-    internal async Task<Point?> Locate(nint host, string app)
+    internal async Task<Point?> Locate(nint host, string app, int section)
     {
         changed ??= new EventWaitHandle(
             false,
@@ -83,7 +106,7 @@ internal sealed class SearchLaunchAcceptance : IDisposable
                 if (line is null || line.Length > 32768)
                     return null;
                 using var response = JsonDocument.Parse(line);
-                if (Target(response.RootElement, app) is { } match && Current())
+                if (Target(response.RootElement, app, section) is { } match && Current())
                     return match;
                 await Task.Delay(100, deadline.Token);
             }
@@ -111,35 +134,41 @@ internal sealed class SearchLaunchAcceptance : IDisposable
         scanner = null;
     }
 
-    private static Point? Target(JsonElement response, string app)
+    private static Point? Target(JsonElement response, string app, int section)
     {
         var view = response.GetProperty("View");
         if (view.ValueKind != JsonValueKind.Object)
             return null;
         var rows = view.GetProperty("Rows").EnumerateArray().Select(ReadRow).ToArray();
-        var wanted = rows.Where(row => row.App == app).Take(2).ToArray();
+        var wanted = rows.Where(row => row.App == app && row.Section == section).Take(2).ToArray();
         if (wanted is not [var item])
             return null;
-        var point = new Point(
-            item.Bounds.Left + item.Bounds.Width / 2,
-            item.Bounds.Top + item.Bounds.Height / 2
-        );
+        var bounds = item.LaunchBounds ?? item.Bounds;
+        var point = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
         return rows.Count(row => row.Bounds.Contains(point.X, point.Y)) == 1 ? point : null;
     }
 
-    private static (Rectangle Bounds, string? App) ReadRow(JsonElement row)
+    private static (Rectangle Bounds, string? App, Rectangle? LaunchBounds, int Section) ReadRow(
+        JsonElement row
+    )
     {
-        var bounds = row.GetProperty("Bounds");
+        var card = row.GetProperty("Card");
+        bool hasCard = card.ValueKind == JsonValueKind.Object;
         return (
-            Rectangle.FromLTRB(
-                bounds.GetProperty("Left").GetInt32(),
-                bounds.GetProperty("Top").GetInt32(),
-                bounds.GetProperty("Right").GetInt32(),
-                bounds.GetProperty("Bottom").GetInt32()
-            ),
-            row.GetProperty("App").GetString()
+            ReadBounds(row.GetProperty("Bounds")),
+            row.GetProperty("App").GetString(),
+            hasCard ? ReadBounds(card.GetProperty("Bounds")) : null,
+            hasCard ? card.GetProperty("Section").GetInt32() : 0
         );
     }
+
+    private static Rectangle ReadBounds(JsonElement bounds) =>
+        Rectangle.FromLTRB(
+            bounds.GetProperty("Left").GetInt32(),
+            bounds.GetProperty("Top").GetInt32(),
+            bounds.GetProperty("Right").GetInt32(),
+            bounds.GetProperty("Bottom").GetInt32()
+        );
 
     private async Task ReadUntil(string marker)
     {
@@ -172,6 +201,7 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     private static bool SearchDiagnostic(string key) =>
         key.StartsWith("Search", StringComparison.Ordinal)
         || key.StartsWith("ShellLaunch", StringComparison.Ordinal)
+        || key.StartsWith("StartMenu", StringComparison.Ordinal)
         || key is "E2EMouseProcessed" or "InjectedButtonObserved";
 
     private ProcessStartInfo StartInfo(string arguments) =>
