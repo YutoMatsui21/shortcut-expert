@@ -1,5 +1,6 @@
-using ShortcutExpert.Detection;
 using static NativeMethods;
+
+namespace ShortcutExpert.Detection;
 
 internal sealed partial class Observer
 {

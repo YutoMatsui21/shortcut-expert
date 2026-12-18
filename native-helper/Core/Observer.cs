@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using ShortcutExpert.Detection;
 using static NativeMethods;
 using Point = NativeMethods.Point;
+
+namespace ShortcutExpert.Detection;
 
 internal sealed partial class Observer : IDisposable
 {

@@ -16,7 +16,6 @@ internal sealed class ShellStartMenuInspection
 
     internal static int Run(int parent)
     {
-        var reader = new ShellStartMenuInspection();
         return UiaWorker.Run(
             parent,
             command =>
@@ -25,7 +24,7 @@ internal sealed class ShellStartMenuInspection
                 try
                 {
                     var request = JsonSerializer.Deserialize<StartMenuLaunchRequest>(command);
-                    if (request is not null && reader.ReadView(request) is { } view)
+                    if (request is not null && ReadView(request) is { } view)
                         return view;
                 }
                 catch (ElementNotAvailableException) { }
@@ -36,7 +35,7 @@ internal sealed class ShellStartMenuInspection
         );
     }
 
-    internal StartMenuLaunchView? ReadView(StartMenuLaunchRequest request)
+    internal static StartMenuLaunchView? ReadView(StartMenuLaunchRequest request)
     {
         nint root = (nint)request.Root;
         if (!StartMenuLaunchObserver.VisibleStart(root))
