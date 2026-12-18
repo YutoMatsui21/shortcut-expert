@@ -498,7 +498,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             PauseWaiting();
             Guard(window);
             Require(command.Start(cli, window, gesture));
-            await PollInput(command, observations, recovery);
+            await PollInput(command, observations, recovery, gesture.WheelDelta.HasValue);
         }
         finally
         {
@@ -512,7 +512,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         Require(!interrupted);
     }
 
-    private async Task PollInput(WinAppInvocation command, Observations observations, bool recovery)
+    private async Task PollInput(
+        WinAppInvocation command,
+        Observations observations,
+        bool recovery,
+        bool wheel
+    )
     {
         while (true)
         {
@@ -524,6 +529,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 command.Cancel("interrupted");
             if (command.Poll() is { } status)
             {
+                if (wheel && status.State != "injected")
+                    Stage = status.State;
                 Require(status.State == "injected");
                 return;
             }

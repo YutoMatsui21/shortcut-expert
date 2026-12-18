@@ -44,12 +44,24 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         nint window,
         int delta,
         CancellationToken token
-    ) =>
-        !token.IsCancellationRequested
-        && E2EWin32.GetForegroundWindow() == window
-        && E2EWin32.SendPointer(gesture.Start, 0x800, delta)
+    )
+    {
+        bool Current() =>
+            !token.IsCancellationRequested && E2EWin32.GetForegroundWindow() == window;
+        if (
+            !Current()
+            || gesture.Start is not { } point
+            || !E2EWin32.SetCursorPos(point.X, point.Y)
+        )
+            return 1;
+        return
+            Current()
+            && E2EWin32.GetCursorPos(out var cursor)
+            && cursor == point
+            && E2EWin32.SendPointer(null, 0x800, delta)
             ? 0u
             : 1u;
+    }
 
     private bool Prepare(nint window, FixtureGesture gesture)
     {

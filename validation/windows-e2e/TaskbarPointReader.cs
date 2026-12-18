@@ -99,13 +99,18 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             return "taskbar-point-worker-unconfirmed";
         // No startup, pipe continuation or worker retirement runs on the hook thread.
         var query = Task.Run(() => worker.Read<string>(command, startIfMissing: preflight));
-        if (!query.Wait(preflight ? 1500 : 110))
+        if (!query.Wait(preflight ? 1500 : PressDeadline))
         {
             abandoned = true;
             return preflight ? "taskbar-point-preflight-timeout" : "taskbar-point-press-timeout";
         }
         return QueryFailure(query.Result);
     }
+
+    // Standard Start clicks re-read the visible list by registered tile ID.
+    // Keep this provider query bounded separately from the cached taskbar hit test.
+    private int PressDeadline =>
+        target is ShellPoint.StandardStartPinned or ShellPoint.StandardStartAll ? 350 : 110;
 
     private static string? QueryFailure(string? reply) =>
         reply == "matched" ? null : reply ?? "taskbar-point-worker-unconfirmed";
