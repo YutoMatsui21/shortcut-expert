@@ -79,8 +79,9 @@ export class CustomNotifications {
     observing,
     notificationsPaused,
   }: Pick<Snapshot, "observing" | "notificationsPaused">): void {
-    if ((!observing || notificationsPaused) && this.active?.timer === undefined)
-      this.close(this.active);
+    if (observing && !notificationsPaused) return;
+    const active = this.active;
+    if (active?.timer === undefined) this.close(active);
   }
 
   dispose(): void {

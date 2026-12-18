@@ -99,7 +99,6 @@ export async function runCoach(
     );
   app.once("will-quit", () => notices.dispose());
   const publish = (snapshot: Snapshot) => {
-    customNotices?.updateObservationState(snapshot);
     if (snapshot.error) observation.cancelRestart();
     const view = withControls(snapshot);
     validation?.naturalControl?.observe(snapshot);
@@ -122,7 +121,10 @@ export async function runCoach(
   const common = {
     date: localDate,
     now: () => performance.now(),
-    changed: publish,
+    changed: (snapshot: Snapshot) => {
+      customNotices?.updateObservationState(snapshot);
+      publish(snapshot);
+    },
   };
   const createDurableRuntime = async () => {
     const repository = await selectRepositoryWithRetry(
