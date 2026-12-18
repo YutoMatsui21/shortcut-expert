@@ -122,12 +122,25 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
     private static bool IndependentAction(nint node) =>
         Type(node) is (ButtonType or MenuItemType or 50005) && Invokable(node);
 
-    internal bool ReadObstacles(nint node, nint list, int depth)
+    internal bool ReadObstacles(nint document, nint list)
+    {
+        var area = Rows.Where(row => row.App is not null)
+            .Select(row => row.Bounds)
+            .Aggregate(System.Drawing.Rectangle.Empty, IncludeBounds);
+        return area.IsEmpty || ReadObstacles(document, list, area, 0);
+    }
+
+    private static Rectangle IncludeBounds(Rectangle area, Rectangle bounds) =>
+        area.IsEmpty ? bounds : System.Drawing.Rectangle.Union(area, bounds);
+
+    private bool ReadObstacles(nint node, nint list, Rectangle area, int depth)
     {
         if (node == list)
             return true;
         if (!budget.Take(depth))
             return false;
+        if (!CanOverlap(node, area))
+            return true;
         int type = Type(node);
         // The results list has already been scanned. Its cached bounds need
         // to compete with any separate actions in the same Search document.
@@ -135,7 +148,16 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
             return true;
         if (IndependentAction(node) || type == ListItemType && Invokable(node))
             AddBlocker(node);
-        return Children(walker, node).All(child => ReadObstacles(child, list, depth + 1));
+        return Children(walker, node).All(child => ReadObstacles(child, list, area, depth + 1));
+    }
+
+    private static bool CanOverlap(nint node, Rectangle area)
+    {
+        var bounds = Rectangle(node);
+        // Providers can omit the rectangle of an intermediary group.
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+            return true;
+        return area.IntersectsWith(bounds);
     }
 
     private Rectangle VisibleBounds(nint node)

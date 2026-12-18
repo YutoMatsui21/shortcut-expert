@@ -38,6 +38,7 @@ internal static partial class ShellInspectionFixtures
         SearchDuplicate,
         SearchBlocked,
         SearchMixedText,
+        SearchExternalOverlap,
         SearchBroken,
         TaskbarStart,
         TaskbarApp,
@@ -312,6 +313,7 @@ internal static partial class ShellInspectionFixtures
                     (ShellTree.SearchDuplicate, ShellReadStage.Element),
                     (ShellTree.SearchBlocked, ShellReadStage.Element),
                     (ShellTree.SearchMixedText, ShellReadStage.Element),
+                    (ShellTree.SearchExternalOverlap, ShellReadStage.Element),
                 }
             )
             {

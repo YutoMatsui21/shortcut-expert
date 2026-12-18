@@ -32,6 +32,7 @@ internal static partial class Program
             StartViewDeadlineAndIdentity();
             SearchViewLaunch();
             SearchViewInvalidation();
+            SearchViewRetriesAreBounded();
             StaleAndCompetingInput();
             TaskbarLaunchObservation();
         }
@@ -339,6 +340,33 @@ internal static partial class Program
             [new(new(0, 0, 20, 20), StandardApp.Settings), new(new(0, 0, 30, 30), null)]
         );
         Equal<ShellLaunchItem?>(null, overlapping.At(point));
+    }
+
+    private static void SearchViewRetriesAreBounded()
+    {
+        long clock = 100;
+        int reads = 0;
+        using var cache = new ShellSearchLaunchObserver(
+            () => clock,
+            _ => Task.FromResult(++reads > 4 ? SearchView() : null)
+        );
+        cache.Foreground(SearchSurface);
+        for (var n = 0; n < 12; n++)
+        {
+            clock += 1000;
+            cache.Poll();
+        }
+        var point = new Point { X = 10, Y = 10 };
+        Equal(4, reads);
+        Equal<ShellLaunchHit?>(null, cache.Hit(SearchSurface, point));
+
+        cache.WindowEvent(new(EVENT_OBJECT_VALUECHANGE, SearchSurface, (-4, 1), (0, 0)));
+        clock += 100;
+        cache.Poll();
+        Equal(StandardApp.Settings, cache.Hit(SearchSurface, point)?.Item?.App);
+        clock += 6000;
+        cache.Poll();
+        Equal(5, reads);
     }
 
     private static void StartLaunchAfterStationaryHover()

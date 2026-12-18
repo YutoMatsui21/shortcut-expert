@@ -7,6 +7,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
 {
     private const int LayoutSettleMs = 75;
     private const int ReadDeadlineMs = 1000;
+    private static readonly int[] RetryDelaysMs = [75, 250, 500];
     private readonly Guid signalId = Guid.NewGuid();
     private readonly Func<long> clock;
     private readonly Func<nint, Task<ShellSearchView?>>? read;
@@ -17,7 +18,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     private long readyAt;
     private long revision;
     private bool requested;
-    private bool retry;
+    private int retry;
     private bool detach;
     private bool started;
     private int? lastWorkerExit;
@@ -102,7 +103,8 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         if (view is not null)
             diagnostic?.Invoke(WindowDiagnosticReason.SearchViewInvalidated);
         view = null;
-        requested = retry = Root != 0;
+        requested = Root != 0;
+        retry = 0;
         readyAt = clock() + LayoutSettleMs;
     }
 
@@ -163,10 +165,12 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
             return;
         if (Accept(reply))
             return;
-        requested = retry;
         diagnostic?.Invoke(WindowDiagnosticReason.SearchViewUnavailable);
-        retry = false;
-        readyAt = clock() + LayoutSettleMs;
+        // An update can arrive before Search's provider is ready to answer.
+        // Bound retries to this revision; a quiet cached view never polls UIA.
+        requested = retry < RetryDelaysMs.Length;
+        if (requested)
+            readyAt = clock() + RetryDelaysMs[retry++];
     }
 
     private bool MatchesRequest(Pending reply) =>

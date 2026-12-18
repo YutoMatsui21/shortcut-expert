@@ -165,7 +165,8 @@ HRESULT WINAPI FixtureVariantClear(VARIANT *value) { return VariantClear(value);
 // overlapping-action and traversal-failure cases.
 enum ShellTree {
     search_ready, search_no_window, search_wrong_owner, search_offscreen, search_outside,
-    search_wrong_caption, search_non_invokable, search_duplicate, search_blocked, search_mixed_text, search_broken,
+    search_wrong_caption, search_non_invokable, search_duplicate, search_blocked, search_mixed_text,
+    search_external_overlap, search_broken,
     taskbar_start, taskbar_app, taskbar_background, taskbar_menu, taskbar_menu_without_settings,
     desktop_empty, quicklink_disabled
 };
@@ -215,6 +216,7 @@ static HRESULT STDMETHODCALLTYPE ShellChild(IUIAutomationTreeWalker *self, IUIAu
 }
 
 static int SearchSibling(enum ShellNode node) {
+    if (node == search_results && shell_tree == search_external_overlap) return shell_other;
     if (node == search_title_group) return search_kind_group;
     if (node == search_other_title_group) return search_other_kind_group;
     if (node == search_title && shell_tree == search_mixed_text) return search_kind;
