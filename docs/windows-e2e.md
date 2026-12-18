@@ -59,6 +59,8 @@ node $runner @shell '--case=settings' --repeat=2
 
 `search-settings-read` は Windows の「設定」の検索項目を検証する読み取りケース。現在のソースからビルドした通常ヘルパーの絶対パスを `COACH_TEST_SHELL_READER` に指定して実行する。WinApp CLI が特定した項目の位置で、製品ヘルパーも「設定」を識別できるかを確かめる。
 
+`search-settings-click`、`search-explorer-click`、`search-task-manager-click` は標準アプリの検索クリックを試す。ランナーが隔離試験用ヘルパーをビルドし、検索結果の座標と前面アプリを確認する。指定した検索ウィンドウと座標への1回の押下を試験用スコープで許可し、検出結果を実際の記録処理に渡して隔離SQLiteの1件と通知要求を照合する。既存のシステムウィンドウや権限差で復元できない場合は未実行として扱う。
+
 [ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。複数の代表経路は `--regression`、必要な操作だけ試す場合は `--case` を使う。E2E経路は入力回数や WinEvent などの観測条件を定義し、記録する操作と入力種別は既存の受入ケースを参照する。
 
 | 区分           | 経路と成立条件                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

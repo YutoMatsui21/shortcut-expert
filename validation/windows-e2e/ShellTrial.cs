@@ -51,6 +51,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 or "taskbar-cold"
                 or NotificationCenter.Route
         || WindowsTool.Supports(name)
+        || SearchLaunchAcceptance.Tool(name) is not null
         || GuardTrial.Supports(name);
 
     internal static int Run(string route, string cli)
@@ -98,6 +99,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             return ExerciseGuard();
         if (route == "search-settings-read")
             return ExerciseSearchRead();
+        if (SearchLaunchAcceptance.Tool(route) is { } searchTool)
+            return ExerciseSearchClick(searchTool);
         return WindowsTool.Supports(route) ? ExerciseTool() : ExerciseFixture();
     }
 
@@ -114,6 +117,46 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             menu.Restore
         );
         launch = menu.Report ?? menu.Availability;
+        return failure;
+    }
+
+    private async Task<string?> ExerciseSearchClick(string app)
+    {
+        var menu = new LaunchMenu(this, route);
+        var tool = new WindowsTool(this, app);
+        using var acceptance = new SearchLaunchAcceptance();
+        System.Text.Json.JsonElement[] candidates = [];
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                StartWaitingGuard();
+                await Focus();
+                Stage = "search-standard-arm";
+                await acceptance.Start();
+                await menu.ClickStandardSearch(acceptance, tool);
+                await Task.Delay(650);
+                Stage = "search-standard-finish";
+                candidates = await acceptance.Finish();
+            },
+            async () =>
+            {
+                try
+                {
+                    await tool.Restore();
+                }
+                finally
+                {
+                    await menu.Restore();
+                }
+            }
+        );
+        systemTool = tool.Report;
+        launch = new
+        {
+            via = route,
+            candidates,
+            diagnostics = acceptance.DiagnosticCounts,
+        };
         return failure;
     }
 

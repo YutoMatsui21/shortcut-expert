@@ -38,9 +38,49 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
     private nint host;
     private nint foreground;
     private string Label =>
-        route != "search-settings-read" ? trial.App.Label
-        : CultureInfo.InstalledUICulture.TwoLetterISOLanguageName == "ja" ? "設定"
-        : "Settings";
+        SearchLabel(
+            route == "search-settings-read" ? "settings" : SearchLaunchAcceptance.Tool(route)
+        );
+
+    private string SearchLabel(string? tool)
+    {
+        bool japanese = CultureInfo.InstalledUICulture.TwoLetterISOLanguageName == "ja";
+        return tool switch
+        {
+            "settings" => japanese ? "設定" : "Settings",
+            "explorer" => japanese ? "エクスプローラー" : "File Explorer",
+            "task-manager" => japanese ? "タスク マネージャー" : "Task Manager",
+            _ => trial.App.Label,
+        };
+    }
+
+    internal async Task ClickStandardSearch(SearchLaunchAcceptance acceptance, WindowsTool tool)
+    {
+        await OpenMenu(search: true);
+        trial.Stage = "search-standard-result";
+        string target = SearchLaunchAcceptance.Tool(route)!;
+        var point = await acceptance.Locate(host, target);
+        if (
+            point is null
+            && await SearchResult.ReadBox(host, Label) is { Focused: true, Matches: true }
+        )
+        {
+            // Some Search providers update ValuePattern before the results
+            // provider refreshes. Exercise the focused input control once.
+            trial.Stage = "search-standard-refresh";
+            await trial.Input(foreground, FixtureGesture.Shortcut("space", [0x20]));
+            await trial.Input(foreground, FixtureGesture.Shortcut("backspace", [0x08]));
+            Require(await SearchResult.ReadBox(host, Label) is { Focused: true, Matches: true });
+            trial.Stage = "search-standard-result";
+            point = await acceptance.Locate(host, target);
+        }
+        trial.Guard(foreground);
+        if (point is not { } match || GetAncestor(WindowFromPhysicalPoint(match), 2) != host)
+            throw new InvalidOperationException();
+        using var permit = acceptance.Permit(host, match);
+        Require(permit is not null);
+        await tool.ClickSearch(foreground, host, match);
+    }
 
     internal async Task ReadSettings()
     {

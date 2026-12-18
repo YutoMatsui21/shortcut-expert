@@ -10,6 +10,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
     private uint process;
     private bool opened,
         closed;
+    private long foregroundDelayMs;
 
     private static readonly string[] Tools = ["settings", "explorer", "task-manager"];
 
@@ -45,6 +46,7 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
             route,
             opened,
             closed,
+            foregroundDelayMs,
         };
 
     internal async Task Run()
@@ -62,6 +64,25 @@ internal sealed class WindowsTool(ShellTrial trial, string route)
         };
         trial.Stage = "system-input";
         await trial.Input(trial.Anchor.Handle, key);
+        await VerifyOpened();
+    }
+
+    internal async Task ClickSearch(nint source, nint host, E2EWin32.Point point)
+    {
+        if (Blocker(route) is { } reason)
+        {
+            trial.Stage = reason;
+            throw new InvalidOperationException();
+        }
+        trial.Stage = "search-standard-click";
+        long before = Environment.TickCount64;
+        await trial.Input(source, FixtureGesture.ClickOther(point, host));
+        await VerifyOpened();
+        foregroundDelayMs = Environment.TickCount64 - before;
+    }
+
+    private async Task VerifyOpened()
+    {
         trial.Stage = "system-window-missing";
         await Until(IsNewForeground, 10_000);
         await Task.Delay(350);

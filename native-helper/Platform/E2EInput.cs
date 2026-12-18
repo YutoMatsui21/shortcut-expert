@@ -78,6 +78,7 @@ internal static class E2EInput
             {
                 Extra = input.Extra,
                 Token = button,
+                Point = input.Point,
                 Injected = LLMHF_INJECTED,
                 Release = message is 0x202 or 0x205,
             }
@@ -142,6 +143,14 @@ internal static class E2EInput
     {
         if (process == 0)
             return false;
+        if (
+            input.Injected == LLMHF_INJECTED
+            && input.Token == 1
+            && pressed.Count == 0
+            && ShortcutExpert.Detection.ShellSearchLaunchObserver.IsSearch(window)
+            && GetAncestor(WindowFromPhysicalPoint(input.Point), GA_ROOT) == window
+        )
+            return SearchClickPermit.Consume(scopeName, window, input.Point.X, input.Point.Y);
         GetWindowThreadProcessId(GetShellWindow(), out uint shell);
         if (shell != process)
             return false;
@@ -177,6 +186,7 @@ internal static class E2EInput
         && TestAdmission(LLKHF_INJECTED)
         && TestModifierIdentities()
         && OverlayPermit.SelfTest()
+        && SearchClickPermit.SelfTest()
             ? 0
             : 1;
 
@@ -211,6 +221,7 @@ internal static class E2EInput
         internal uint Token { get; init; }
         internal uint Injected { get; init; }
         internal bool Release { get; init; }
+        internal NativeMethods.Point Point { get; init; }
 
         internal bool IsUnmarked(uint flags) => Extra == 0 && (flags & (Injected | 2)) == Injected;
     }

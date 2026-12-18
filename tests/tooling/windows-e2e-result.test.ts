@@ -457,6 +457,26 @@ void test("launching through a menu requires the right route, a new window, and 
   }
   const systemTool = { route: "settings", opened: true, closed: true };
   assert.equal(shellPassed("settings", { ...result, systemTool }), true);
+  const searchRoute = "search-settings-click";
+  const observed = {
+    evidence: {
+      results: [{ kind: "standard-app-launch", route: "search-click" }],
+    },
+  };
+  for (const [candidates, expected] of [
+    [[observed], true],
+    [[], false],
+    [[observed, observed], false],
+  ] as const) {
+    assert.equal(
+      shellPassed(searchRoute, {
+        ...result,
+        systemTool,
+        launch: { via: searchRoute, candidates },
+      }),
+      expected,
+    );
+  }
   assert.equal(shellPassed("explorer", { ...result, systemTool }), false);
   assert.equal(
     shellPassed("settings", {

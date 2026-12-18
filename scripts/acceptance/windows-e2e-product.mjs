@@ -15,6 +15,10 @@ import {
   compareTrial,
   persistedCountsMatch,
 } from "./windows-e2e-result.mjs";
+import {
+  recordSearchLaunch,
+  searchLaunchCodes,
+} from "./windows-e2e-search-launch.mjs";
 import { taskbarPointer, matchingTaskbarSlot } from "./windows-e2e-taskbar.mjs";
 
 async function readStatus(data, sequence) {
@@ -315,7 +319,10 @@ export async function runBuild(config, options) {
 }
 
 export async function runShell(config, shellRoute, report, measure) {
-  const driver = new DesktopDriver({ ...config, shellRoute }, process.env);
+  const env = config.searchHelper
+    ? { ...process.env, COACH_E2E_SEARCH_HELPER: config.searchHelper }
+    : process.env;
+  const driver = new DesktopDriver({ ...config, shellRoute }, env);
   let reason;
   let failure;
   try {
@@ -343,6 +350,18 @@ export async function runShell(config, shellRoute, report, measure) {
   if (failure) throw failure;
   if (!shellPassed(shellRoute, report.shell))
     throw new ValidationFailure("shell-evidence-mismatch");
+  const expected = searchLaunchCodes[shellRoute];
+  if (expected) {
+    const candidates = report.shell.launch.candidates;
+    delete report.shell.launch.candidates;
+    report.records = await recordSearchLaunch(
+      join(config.work, `${shellRoute}-${report.iteration}`),
+      candidates,
+      expected,
+    );
+    if (!report.records.passed)
+      throw new ValidationFailure("search-sqlite-counts-mismatch");
+  }
   return reason;
 }
 
@@ -414,6 +433,17 @@ export function shellPassed(route, proof) {
     return (
       proof.launch?.via === route &&
       confirmed(proof.launch, "shellItem", "helperItem")
+    );
+  if (route in searchLaunchCodes)
+    return (
+      proof.launch?.via === route &&
+      confirmed(proof.systemTool, "opened", "closed") &&
+      Array.isArray(proof.launch.candidates) &&
+      proof.launch.candidates.length === 1 &&
+      proof.launch.candidates[0]?.evidence?.results?.some(
+        (item) =>
+          item.route === "search-click" && item.kind === "standard-app-launch",
+      ) === true
     );
   if (["settings", "explorer", "task-manager"].includes(route))
     return (
