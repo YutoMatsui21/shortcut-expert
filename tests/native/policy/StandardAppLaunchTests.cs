@@ -201,6 +201,19 @@ internal static partial class Program
                 var fromStart = item with { Route = StandardAppLaunchRoute.StartClick };
                 click.Down(new(fromStart, 10, 200, "2026-12-17"));
                 click.Up(fromStart, 210, 500);
+                Equal(
+                    StandardApp.Explorer,
+                    click.Foreground(15, StandardApp.Explorer, 5200)?.Proof.app
+                );
+                click.Down(new(fromStart, 10, 200, "2026-12-17"));
+                click.Up(fromStart, 210, 500);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(15, StandardApp.Explorer, 5201)
+                );
+                var fromContext = item with { Route = StandardAppLaunchRoute.StartContextClick };
+                click.Down(new(fromContext, 10, 200, "2026-12-17"));
+                click.Up(fromContext, 210, 500);
                 Equal<ShellLaunchClick.Match?>(
                     null,
                     click.Foreground(15, StandardApp.Explorer, 2701)

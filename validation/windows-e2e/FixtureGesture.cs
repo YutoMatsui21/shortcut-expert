@@ -95,6 +95,7 @@ internal sealed class FixtureGesture(
     internal bool Overlay { get; set; }
     internal TaskbarPointReader? TaskbarPoint { get; set; }
     internal Func<bool>? SearchPointCurrent { get; init; }
+    internal int? WheelDelta { get; init; }
     internal StartRecovery? StartRecovery { get; set; }
     internal SwitchPreview? SwitchSelection { get; set; }
     internal Point? Destination { get; init; }
@@ -202,6 +203,9 @@ internal sealed class FixtureGesture(
             $"send-keys {chord} --via send-input --allow-system-keys",
             [.. keys, .. keys.Reverse().Select(key => -key)]
         );
+
+    internal static FixtureGesture ScrollStart(Point point, nint window) =>
+        new("", [(int)MouseMessage.Wheel], point) { WheelDelta = -480, PointerWindow = window };
 
     internal static FixtureGesture Click(FixtureAction action, Point point)
     {

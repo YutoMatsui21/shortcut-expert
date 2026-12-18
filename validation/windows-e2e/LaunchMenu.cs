@@ -131,20 +131,23 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             var nodes = await ReadItems(search: false);
             if (StandardStartItem(nodes, pinned) is { } item)
                 return item.InWindow(host) ? item : null;
-            if (pinned || !nodes.Any(node => node.AutomationId == "AppsList" && node.Visible))
+            if (pinned || StartList(nodes) is not { } list)
                 return null;
             trial.Stage = "start-standard-scroll";
-            trial.BeforeInvoke(foreground);
-            if (!await StartListScroll.Page(host, foreground, trial.CanSubmitSearch))
-                return null;
             trial.Guard(foreground);
-            // A page update may change virtualized rows without changing the root HWND.
-            // Let the product invalidate and sample the now-visible layout.
-            trial.Stage = "start-standard-layout-refresh";
-            await trial.Input(foreground, FixtureGesture.Shortcut("vk=0x10", [0x10]));
-            await Task.Delay(350);
+            await trial.Input(foreground, FixtureGesture.ScrollStart(list.Center, host));
+            await Task.Delay(250);
         }
         return null;
+    }
+
+    private ShellNode? StartList(ShellNode[] nodes)
+    {
+        var lists = nodes
+            .Where(node => node.AutomationId == "AppsList" && node.InWindow(host))
+            .Take(2)
+            .ToArray();
+        return lists is [var list] ? list : null;
     }
 
     private ShellNode? StandardStartItem(ShellNode[] nodes, bool pinned)

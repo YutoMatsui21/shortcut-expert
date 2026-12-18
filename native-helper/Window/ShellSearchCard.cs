@@ -7,6 +7,7 @@ namespace ShortcutExpert.Detection;
 internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
 {
     internal Rectangle Bounds { get; private set; }
+    internal Rectangle ElementBounds { get; private set; }
 
     internal Reference FindButton(
         nint row,
@@ -20,7 +21,7 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
         using var buttons = MatchingButtons(row, app, bounds).GetEnumerator();
         if (!buttons.MoveNext())
             return default;
-        var (match, area) = buttons.Current;
+        var (match, area, elementBounds) = buttons.Current;
         Marshal.AddRef(match);
         bool accepted = false;
         try
@@ -28,6 +29,7 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
             if (buttons.MoveNext() || !budget.Active)
                 return default;
             Bounds = area;
+            ElementBounds = elementBounds;
             accepted = true;
             return new(match);
         }
@@ -38,7 +40,7 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
         }
     }
 
-    private IEnumerable<(nint Button, Rectangle Area)> MatchingButtons(
+    private IEnumerable<(nint Button, Rectangle Area, Rectangle ElementBounds)> MatchingButtons(
         nint row,
         StandardApp app,
         Rectangle bounds
@@ -50,16 +52,11 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
                 yield break;
             if (!IsLaunchButton(button, app))
                 continue;
-            var area = RectangleIntersection(bounds, button);
-            if (!area.IsEmpty && HasTitle(button, app, area, 1))
-                yield return (button, area);
+            var elementBounds = Rectangle(button);
+            var area = System.Drawing.Rectangle.Intersect(bounds, elementBounds);
+            if (area.Width > 0 && area.Height > 0 && HasTitle(button, app, area, 1))
+                yield return (button, area, elementBounds);
         }
-    }
-
-    private static Rectangle RectangleIntersection(Rectangle outer, nint element)
-    {
-        var result = System.Drawing.Rectangle.Intersect(outer, Rectangle(element));
-        return result.Width > 0 && result.Height > 0 ? result : default;
     }
 
     private static bool IsLaunchButton(nint node, StandardApp app) =>

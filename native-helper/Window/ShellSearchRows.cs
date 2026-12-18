@@ -72,7 +72,7 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
 
     private int group;
     internal List<ShellSearchRow> Rows { get; } = [];
-    internal List<Reference> CardButtons { get; } = [];
+    internal List<(Reference Element, Rectangle Bounds)> CardButtons { get; } = [];
 
     internal bool Read(nint node, int depth, nint parent = 0)
     {
@@ -92,19 +92,25 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
 
         // Keep unrelated rows so their rectangles can rule out an overlapping hit.
         string caption = Label(row);
+        bool knownName = ShellSearchApp.HasTargetName(caption);
+        if (!knownName && ShellSearchApp.CardApp(caption, ShellSearchSection.Recent) is null)
+            return Unidentified(bounds);
         var section = ShellSearchApp.Section(parent);
         if (section != ShellSearchSection.Results)
             return ReadCard(row, caption, bounds, section);
-        if (!TargetAction(row, caption))
-        {
-            Rows.Add(new(bounds, null));
-            return true;
-        }
+        if (!knownName || !Enabled(row) || !Invokable(row))
+            return Unidentified(bounds);
         var text = new List<RowText>(2);
         if (!ReadText(row, bounds, text, new(0, 0, -1)))
             return false;
         var app = AppFromText(caption, text);
         Rows.Add(new(bounds, app));
+        return true;
+    }
+
+    private bool Unidentified(Rectangle bounds)
+    {
+        Rows.Add(new(bounds, null));
         return true;
     }
 
@@ -120,7 +126,7 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
                 new(bounds, ShellSearchApp.CardApp(caption, section), new(card.Bounds, section))
             );
             System.Runtime.InteropServices.Marshal.AddRef(button.Value);
-            CardButtons.Add(button);
+            CardButtons.Add((button, card.ElementBounds));
         }
         return budget.Active;
     }
@@ -128,11 +134,8 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
     public void Dispose()
     {
         foreach (var button in CardButtons)
-            button.Dispose();
+            button.Element.Dispose();
     }
-
-    private static bool TargetAction(nint row, string caption) =>
-        ShellSearchApp.HasTargetName(caption) && Enabled(row) && Invokable(row);
 
     private static StandardApp? AppFromText(string caption, List<RowText> text)
     {

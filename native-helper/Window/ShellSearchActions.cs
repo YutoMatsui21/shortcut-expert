@@ -11,14 +11,9 @@ internal sealed class ShellSearchActions(nint client, nint walker)
     private const int HyperlinkType = 50005;
     private const int ActionLimit = 512;
 
-    internal bool Read(
-        Reference document,
-        Reference results,
-        Rectangle area,
-        List<ShellSearchRow> rows,
-        IReadOnlyList<Reference> cardButtons
-    )
+    internal bool Read(Reference document, Reference results, ShellSearchRows scan)
     {
+        var area = scan.AppArea();
         if (area.IsEmpty)
             return true;
         using var condition = ActionTypes();
@@ -34,8 +29,8 @@ internal sealed class ShellSearchActions(nint client, nint walker)
             using var element = ArrayElement(actions, index);
             if (element.Value == 0)
                 return false;
-            if (Blocker(element.Value, results.Value, area, cardButtons) is { } blocker)
-                rows.Add(blocker);
+            if (Blocker(element.Value, results.Value, area, scan.CardButtons) is { } blocker)
+                scan.Rows.Add(blocker);
         }
         return true;
     }
@@ -44,7 +39,7 @@ internal sealed class ShellSearchActions(nint client, nint walker)
         nint element,
         nint results,
         Rectangle area,
-        IReadOnlyList<Reference> cardButtons
+        IReadOnlyList<(Reference Element, Rectangle Bounds)> cardButtons
     )
     {
         var bounds = Bounds(element, CachedBounds);
@@ -53,7 +48,9 @@ internal sealed class ShellSearchActions(nint client, nint walker)
         if (
             !Invokable(element)
             || IsScannedResult(element, results)
-            || cardButtons.Any(button => SameElement(client, element, button.Value))
+            || cardButtons.Any(button =>
+                bounds == button.Bounds && SameElement(client, element, button.Element.Value)
+            )
         )
             return null;
         return new(bounds, null);
