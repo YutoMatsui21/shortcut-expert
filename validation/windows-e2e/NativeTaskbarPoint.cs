@@ -203,8 +203,8 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
 
     internal bool RecheckStandardTile(Point point, Func<nint, bool> stillIdentifies) =>
         preparedButton != 0
-        && ReceivesPoint(point, preparedButton)
-        && stillIdentifies(preparedButton);
+        && stillIdentifies(preparedButton)
+        && ReceivesPoint(point, preparedButton);
 
     private static bool Available(nint element, Point point) =>
         Bounds(element, CachedBounds).Contains(point.X, point.Y)
