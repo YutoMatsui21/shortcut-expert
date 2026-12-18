@@ -187,14 +187,15 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         {
             if (list.Value == 0)
                 return null;
-            var scan = new ShellSearchRows(walker, surface.Bounds, budget);
+            using var scan = new ShellSearchRows(walker, surface.Bounds, budget);
             return
                 scan.Read(list.Value, 0)
                 && new ShellSearchActions(api, walker).Read(
                     document,
                     list,
                     scan.AppArea(),
-                    scan.Rows
+                    scan.Rows,
+                    scan.CardButtons
                 )
                 ? new(surface.Root.ToInt64(), surface.Process, scan.Rows.ToArray())
                 : null;

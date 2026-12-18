@@ -16,4 +16,13 @@ internal static class ShellLaunchNames
 
     internal static StandardApp? DeclaredApp(string id) =>
         TaskbarAppClick.IdentifyButton(id) ?? TaskbarAppClick.IdentifyAppId(id);
+
+    internal static StandardApp? ExactTitle(string title) =>
+        title switch
+        {
+            "File Explorer" or "エクスプローラー" => StandardApp.Explorer,
+            "Settings" or "設定" => StandardApp.Settings,
+            "Task Manager" or "タスク マネージャー" => StandardApp.TaskManager,
+            _ => null,
+        };
 }

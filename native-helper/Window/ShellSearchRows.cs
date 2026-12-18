@@ -5,7 +5,19 @@ using Point = NativeMethods.Point;
 
 namespace ShortcutExpert.Detection;
 
-internal sealed record ShellSearchRow(Rectangle Bounds, StandardApp? App)
+internal enum ShellSearchSection
+{
+    Results,
+    Recent,
+    TopApps,
+}
+
+internal sealed record ShellSearchRow(
+    Rectangle Bounds,
+    StandardApp? App,
+    Rectangle? LaunchBounds = null,
+    ShellSearchSection Section = ShellSearchSection.Results
+)
 {
     internal bool Contains(Point point) => Bounds.Contains(point.X, point.Y);
 }
@@ -15,7 +27,10 @@ internal sealed record ShellSearchView(long Root, uint Process, ShellSearchRow[]
     internal ShellLaunchItem? At(Point point)
     {
         var matches = Rows.Where(row => row.Contains(point)).Take(2).ToArray();
-        return matches is [{ App: { } app, Bounds: var rect }]
+        if (matches is not [var row] || row.App is not { } app)
+            return null;
+        var rect = row.LaunchBounds ?? row.Bounds;
+        return rect.Contains(point.X, point.Y)
             ? new(
                 Root,
                 Process,
@@ -48,6 +63,7 @@ internal sealed class ShellSearchBudget
 }
 
 internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSearchBudget budget)
+    : IDisposable
 {
     private readonly record struct Branch(int Depth, int Group, int Parent);
 
@@ -55,18 +71,19 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
 
     private int group;
     internal List<ShellSearchRow> Rows { get; } = [];
+    internal List<Reference> CardButtons { get; } = [];
 
-    internal bool Read(nint node, int depth)
+    internal bool Read(nint node, int depth, nint parent = 0)
     {
         if (!budget.Take(depth))
             return false;
         int type = Type(node);
         if (type == ListItemType && Text(node, 45) == "option")
-            return ReadOption(node);
-        return Children(walker, node).All(child => Read(child, depth + 1));
+            return ReadOption(node, parent);
+        return Children(walker, node).All(child => Read(child, depth + 1, node));
     }
 
-    private bool ReadOption(nint row)
+    private bool ReadOption(nint row, nint parent)
     {
         var bounds = VisibleBounds(row);
         if (bounds.IsEmpty)
@@ -74,6 +91,9 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
 
         // Keep unrelated rows so their rectangles can rule out an overlapping hit.
         string caption = Label(row);
+        var section = ShellSearchApp.Section(parent);
+        if (section != ShellSearchSection.Results)
+            return ReadCard(row, caption, bounds, section);
         if (!TargetAction(row, caption))
         {
             Rows.Add(new(bounds, null));
@@ -85,6 +105,27 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
         var app = AppFromText(caption, text);
         Rows.Add(new(bounds, app));
         return true;
+    }
+
+    private bool ReadCard(nint row, string caption, Rectangle bounds, ShellSearchSection section)
+    {
+        var card = new ShellSearchCard(walker, budget);
+        using var button = card.FindButton(row, caption, section, bounds);
+        if (button.Value == 0)
+            Rows.Add(new(bounds, null));
+        else
+        {
+            Rows.Add(new(bounds, ShellSearchApp.CardApp(caption, section), card.Bounds, section));
+            System.Runtime.InteropServices.Marshal.AddRef(button.Value);
+            CardButtons.Add(button);
+        }
+        return budget.Active;
+    }
+
+    public void Dispose()
+    {
+        foreach (var button in CardButtons)
+            button.Dispose();
     }
 
     private static bool TargetAction(nint row, string caption) =>

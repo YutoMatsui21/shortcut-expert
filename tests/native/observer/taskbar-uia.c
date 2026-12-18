@@ -177,7 +177,8 @@ HRESULT WINAPI FixtureVariantClear(VARIANT *value) { return VariantClear(value);
 enum ShellTree {
     search_ready, search_no_window, search_wrong_owner, search_offscreen, search_outside,
     search_wrong_caption, search_non_invokable, search_duplicate, search_blocked, search_mixed_text,
-    search_external_overlap, search_unrelated_branch, search_broken,
+    search_external_overlap, search_unrelated_branch, search_recent, search_top,
+    search_recent_settings_page, search_top_blocked, search_broken,
     taskbar_start, taskbar_app, taskbar_background, taskbar_menu, taskbar_menu_without_settings,
     desktop_empty, quicklink_disabled
 };
@@ -189,6 +190,8 @@ enum ShellNode { shell_window, shell_branch, shell_app, shell_other, search_box,
 enum { FIRST_UNRELATED_NODE = 16, SHELL_NODE_COUNT = 456 };
 static IUIAutomationElement shell_nodes[SHELL_NODE_COUNT];
 static void InitializeUnrelatedNodes(void);
+
+static BOOL SearchCards(void) { return shell_tree >= search_recent && shell_tree <= search_top_blocked; }
 
 __declspec(dllexport) void FixtureShellTree(int tree) {
     shell_tree = (enum ShellTree)tree;
@@ -210,6 +213,8 @@ static HRESULT STDMETHODCALLTYPE ShellPoint(IUIAutomation *self, POINT point, IU
 }
 
 static HRESULT STDMETHODCALLTYPE ShellParent(IUIAutomationTreeWalker *self, IUIAutomationElement *node, IUIAutomationElement **element) {
+    if (SearchCards() && node == &shell_nodes[shell_app]) return ShellNodeResult(search_external_group, element);
+    if (SearchCards() && node == &shell_nodes[search_external_group]) return ShellNodeResult(search_results, element);
     if (shell_tree <= search_broken && node == &shell_nodes[shell_app])
         return ShellNodeResult(search_results, element);
     if (shell_tree <= search_broken && node == &shell_nodes[shell_other])
@@ -224,6 +229,10 @@ static int SearchChild(enum ShellNode node) {
         search_title, search_kind, search_other_title, search_other_kind, shell_other
     };
     if (node >= FIRST_UNRELATED_NODE) return -1;
+    if (SearchCards() && node == search_results) return search_external_group;
+    if (SearchCards() && node == search_external_group) return shell_app;
+    if (SearchCards() && node == search_title_group) return search_other_title_group;
+    if (SearchCards() && node == search_other_title_group) return search_title;
     if (node == search_external_group && shell_tree == search_unrelated_branch) return FIRST_UNRELATED_NODE;
     if (node == shell_app && shell_tree == search_mixed_text) return search_title;
     return children[node];
@@ -241,6 +250,7 @@ static int SearchSibling(enum ShellNode node) {
     if (node >= FIRST_UNRELATED_NODE) return node + 1 < SHELL_NODE_COUNT ? node + 1 : -1;
     if (node == search_results && (shell_tree == search_external_overlap || shell_tree == search_unrelated_branch))
         return search_external_group;
+    if (SearchCards() && node == search_title_group) return shell_tree == search_top_blocked ? search_kind_group : -1;
     if (node == search_title_group) return search_kind_group;
     if (node == search_other_title_group) return search_other_kind_group;
     if (node == search_title && shell_tree == search_mixed_text) return search_kind;
@@ -281,6 +291,10 @@ static HRESULT STDMETHODCALLTYPE ShellType(IUIAutomationElement *self, CONTROLTY
     };
     if (shell_tree <= search_broken) {
         int index = (int)(self - shell_nodes);
+        if (SearchCards() && (index == search_title_group || index == search_kind_group)) {
+            *value = UIA_ButtonControlTypeId;
+            return S_OK;
+        }
         *value = index < FIRST_UNRELATED_NODE ? search_types[index] : UIA_GroupControlTypeId;
         return S_OK;
     }
@@ -318,6 +332,14 @@ static BOOL IsNonAppSearchType(enum ShellNode node) {
 }
 
 static const wchar_t *SearchLabel(enum ShellNode node) {
+    if (SearchCards()) {
+        if (node == search_external_group) return shell_tree == search_top || shell_tree == search_top_blocked ? L"Top apps" : L"Recent";
+        if (node == search_title_group) return L"Settings";
+        if (node == shell_app) {
+            if (shell_tree == search_recent_settings_page) return L"Recent, Settings, System settings";
+            return shell_tree == search_recent ? L"Recent, Settings, System" : L"Settings, System";
+        }
+    }
     switch (node) {
         case search_results: return L"Results";
         case search_document: return L"Search";
@@ -352,6 +374,8 @@ static HRESULT STDMETHODCALLTYPE ShellRectangle(IUIAutomationElement *self, RECT
     if (self == &shell_nodes[search_external_group]) *rect = (RECT){ 100, 100, 120, 120 };
     if (self == &shell_nodes[shell_branch]) *rect = (RECT){ 0, 0, 0, 0 };
     if (shell_tree == search_outside && self == &shell_nodes[shell_app]) *rect = (RECT){ 100, 100, 120, 120 };
+    if (SearchCards() && (self == &shell_nodes[search_title_group] || self == &shell_nodes[search_kind_group]))
+        *rect = (RECT){ 5, 5, 60, 60 };
     return S_OK;
 }
 
@@ -400,6 +424,8 @@ static HRESULT STDMETHODCALLTYPE ShellRole(IUIAutomationElement *self, BSTR *rol
     if (self == &shell_nodes[search_results]) label = L"listbox";
     if (self == &shell_nodes[search_document]) label = L"document";
     if (self == &shell_nodes[shell_app] || self == &shell_nodes[shell_other]) label = L"option";
+    if (SearchCards() && self == &shell_nodes[search_external_group]) label = L"group";
+    if (SearchCards() && (self == &shell_nodes[search_title_group] || self == &shell_nodes[search_kind_group])) label = L"button";
     *role = SysAllocString(label);
     return *role ? S_OK : E_OUTOFMEMORY;
 }
@@ -435,6 +461,10 @@ static HRESULT STDMETHODCALLTYPE ShellOr(IUIAutomation *self, IUIAutomationCondi
 }
 
 static HRESULT STDMETHODCALLTYPE ShellActionCount(IUIAutomationElementArray *self, int *count) {
+    if (SearchCards()) {
+        *count = shell_tree == search_top_blocked ? 3 : 2;
+        return S_OK;
+    }
     *count = (shell_tree == search_external_overlap && raw_filter) || shell_tree == search_duplicate ||
         shell_tree == search_blocked ? 2 : 1;
     return S_OK;
@@ -442,6 +472,7 @@ static HRESULT STDMETHODCALLTYPE ShellActionCount(IUIAutomationElementArray *sel
 
 static HRESULT STDMETHODCALLTYPE ShellActionAt(IUIAutomationElementArray *self, int index,
     IUIAutomationElement **item) {
+    if (SearchCards() && index > 0) return ShellNodeResult(index == 1 ? search_title_group : search_kind_group, item);
     return ShellNodeResult(index == 0 ? shell_app : shell_other, item);
 }
 
@@ -491,8 +522,13 @@ static void InitializeUnrelatedNodes(void) {
     for (int i = FIRST_UNRELATED_NODE; i < SHELL_NODE_COUNT; i++)
         shell_nodes[i].lpVtbl = &shell_element_vtable;
 }
+static HRESULT STDMETHODCALLTYPE ShellEquals(IUIAutomation *self, IUIAutomationElement *first,
+    IUIAutomationElement *second, BOOL *equal) {
+    *equal = first == second;
+    return S_OK;
+}
 static IUIAutomationVtbl shell_automation_vtable = {
-    .Release = ReleaseAutomation, .ElementFromHandle = ShellHandle, .ElementFromPoint = ShellPoint,
+    .Release = ReleaseAutomation, .CompareElements = ShellEquals, .ElementFromHandle = ShellHandle, .ElementFromPoint = ShellPoint,
     .get_ControlViewWalker = ShellWalker, .get_RawViewWalker = ShellWalker, .CreateCacheRequest = CreateCache,
     .CreatePropertyCondition = ShellCondition, .CreateOrConditionFromNativeArray = ShellOr,
     .get_RawViewCondition = ShellRawCondition

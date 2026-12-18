@@ -89,7 +89,32 @@ internal sealed class ShellStartMenuInspection
 
     private static StandardApp? Identify(Entry entry, Dictionary<string, StandardApp> apps) =>
         ShellLaunchNames.DeclaredApp(entry.Id)
+        ?? SystemTile(entry)
         ?? (apps.TryGetValue(entry.Caption, out var app) ? app : null);
+
+    private static StandardApp? SystemTile(Entry entry)
+    {
+        if (!entry.IsListItem || entry.Id.Length <= 7)
+            return null;
+        var registered = TaskbarAppClick.IdentifyAppId(entry.Id[7..]);
+        bool standardTile =
+            (entry.Id[..7], registered)
+            is
+                ("tile-P~", StandardApp.Settings)
+                or
+                ("tile-W~", StandardApp.Explorer or StandardApp.TaskManager);
+        if (!standardTile)
+            return null;
+        var caption = entry.Caption.Split(
+            [',', '、', '，', '\n', '\r'],
+            StringSplitOptions.TrimEntries
+        );
+        return
+            caption is [var title, "System" or "システム"]
+            && ShellLaunchNames.ExactTitle(title) == registered
+            ? registered
+            : null;
+    }
 
     private static ShellLaunchItem Item(nint root, uint owner, Rectangle screen, StandardApp app) =>
         new(
@@ -116,6 +141,7 @@ internal sealed class ShellStartMenuInspection
                 AutomationElement.BoundingRectangleProperty,
                 AutomationElement.AutomationIdProperty,
                 AutomationElement.NameProperty,
+                AutomationElement.ControlTypeProperty,
                 AutomationElement.IsInvokePatternAvailableProperty,
             }
         )
@@ -146,7 +172,12 @@ internal sealed class ShellStartMenuInspection
                 is not true
         )
             return null;
-        return new(details.AutomationId, details.Name, bounds);
+        return new(
+            details.AutomationId,
+            details.Name,
+            bounds,
+            details.ControlType == ControlType.ListItem
+        );
     }
 
     internal ShellLaunchHit Read(ShellLaunchTarget target)
@@ -163,7 +194,12 @@ internal sealed class ShellStartMenuInspection
         return ShellLaunchHit.Unresolved(resolution.Stage);
     }
 
-    internal readonly record struct Entry(string Id, string Caption, Rect Bounds);
+    internal readonly record struct Entry(
+        string Id,
+        string Caption,
+        Rect Bounds,
+        bool IsListItem = false
+    );
 
     internal static ShellLaunchHit ReadCandidates(
         ShellLaunchTarget target,
@@ -175,7 +211,10 @@ internal sealed class ShellStartMenuInspection
         foreach (var entry in entries)
         {
             resolution.EnterElement();
-            var app = ShellLaunchNames.DeclaredApp(entry.Id) ?? findApp(entry.Caption);
+            var app =
+                ShellLaunchNames.DeclaredApp(entry.Id)
+                ?? SystemTile(entry)
+                ?? findApp(entry.Caption);
             if (app is null)
                 return ShellLaunchHit.Unresolved(
                     ShellLaunchNames.Known(entry.Caption)
@@ -206,7 +245,12 @@ internal sealed class ShellStartMenuInspection
                 SelectableAt(details, target.Process, position)
                 && element.TryGetCurrentPattern(InvokePattern.Pattern, out _)
             )
-                yield return new(details.AutomationId, details.Name, details.BoundingRectangle);
+                yield return new(
+                    details.AutomationId,
+                    details.Name,
+                    details.BoundingRectangle,
+                    details.ControlType == ControlType.ListItem
+                );
         }
     }
 

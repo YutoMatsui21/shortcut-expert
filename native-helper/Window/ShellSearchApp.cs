@@ -12,6 +12,31 @@ internal static class ShellSearchApp
 
     internal static bool HasTargetName(string name) => App(Parts(name)[0]) is not null;
 
+    internal static ShellSearchSection Section(nint parent) =>
+        parent != 0
+        && ShellAutomationTree.Type(parent) == 50026
+        && NativeUia.Text(parent, 45) == "group"
+            ? ShellAutomationTree.Label(parent) switch
+            {
+                "Recent" or "新着順" => ShellSearchSection.Recent,
+                "Top apps" or "トップ アプリ" => ShellSearchSection.TopApps,
+                _ => ShellSearchSection.Results,
+            }
+            : ShellSearchSection.Results;
+
+    internal static StandardApp? CardApp(string caption, ShellSearchSection section) =>
+        Parts(caption) switch
+        {
+            [var title, "System" or "システム"] => App(title),
+            [var prefix, var title, "System" or "システム"]
+                when section == ShellSearchSection.Recent
+                    && prefix.Length > 0
+                    && App(prefix) is null => App(title),
+            _ => null,
+        };
+
+    internal static StandardApp? TitleApp(string title) => App(title.Trim());
+
     // The three Windows tools were exposed as System in both search views.
     // A generic App result can be a user shortcut with the same name.
     private static bool HasAppType(IReadOnlyList<string> text) =>
@@ -23,12 +48,5 @@ internal static class ShellSearchApp
     private static string[] Parts(string name) =>
         name.Split([',', '、', '，', '\n', '\r'], StringSplitOptions.TrimEntries);
 
-    private static StandardApp? App(string title) =>
-        title switch
-        {
-            "File Explorer" or "エクスプローラー" => StandardApp.Explorer,
-            "Settings" or "設定" => StandardApp.Settings,
-            "Task Manager" or "タスク マネージャー" => StandardApp.TaskManager,
-            _ => null,
-        };
+    private static StandardApp? App(string title) => ShellLaunchNames.ExactTitle(title);
 }

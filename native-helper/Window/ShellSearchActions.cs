@@ -15,7 +15,8 @@ internal sealed class ShellSearchActions(nint client, nint walker)
         Reference document,
         Reference results,
         Rectangle area,
-        List<ShellSearchRow> rows
+        List<ShellSearchRow> rows,
+        IReadOnlyList<Reference> cardButtons
     )
     {
         if (area.IsEmpty)
@@ -33,18 +34,27 @@ internal sealed class ShellSearchActions(nint client, nint walker)
             using var element = ArrayElement(actions, index);
             if (element.Value == 0)
                 return false;
-            if (Blocker(element.Value, results.Value, area) is { } blocker)
+            if (Blocker(element.Value, results.Value, area, cardButtons) is { } blocker)
                 rows.Add(blocker);
         }
         return true;
     }
 
-    private ShellSearchRow? Blocker(nint element, nint results, Rectangle area)
+    private ShellSearchRow? Blocker(
+        nint element,
+        nint results,
+        Rectangle area,
+        IReadOnlyList<Reference> cardButtons
+    )
     {
         var bounds = Bounds(element, CachedBounds);
         if (!area.IntersectsWith(bounds) || Int(element, CachedOffscreen) != 0)
             return null;
-        if (!Invokable(element) || IsScannedResult(element, results))
+        if (
+            !Invokable(element)
+            || IsScannedResult(element, results)
+            || cardButtons.Any(button => SameElement(client, element, button.Value))
+        )
             return null;
         return new(bounds, null);
     }
