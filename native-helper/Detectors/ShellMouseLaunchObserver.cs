@@ -168,7 +168,7 @@ internal sealed class ShellMouseLaunchObserver(
 
     private bool SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
     {
-        var sample = menu.Hit(menu.Root, data.Point);
+        var sample = menu.Hit(menu.Root, data.Point, pressing: message == WM_LBUTTONDOWN);
         if (message == WM_LBUTTONDOWN && sample is not null)
         {
             searchPressRevision = menu.Revision;

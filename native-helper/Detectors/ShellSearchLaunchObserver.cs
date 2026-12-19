@@ -6,6 +6,7 @@ namespace ShortcutExpert.Detection;
 internal sealed class ShellSearchLaunchObserver : IDisposable
 {
     private const int LayoutSettleMs = 75;
+    private const int PressReadBudgetMs = 75;
     private const int ReadDeadlineMs = 1000;
     private static readonly int[] RetryDelaysMs = [75, 250, 500];
     private readonly Guid signalId = Guid.NewGuid();
@@ -108,20 +109,47 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         readyAt = clock() + LayoutSettleMs;
     }
 
-    internal ShellLaunchHit? Hit(nint root, Point point)
+    internal ShellLaunchHit? Hit(nint root, Point point, bool pressing = false)
+    {
+        ReadCurrentView();
+        if (root == 0 || root != Root)
+            return null;
+        if (view is not null)
+            return VerifiedHit(view.At(point));
+        if (!pressing)
+            return null;
+        RefreshAtPress();
+        return VerifiedHit(view?.At(point, ShellSearchSection.Recent));
+    }
+
+    private static ShellLaunchHit? VerifiedHit(ShellLaunchItem? item) =>
+        item is null ? null : ShellLaunchHit.Verified(item);
+
+    private void ReadCurrentView()
     {
         ReadChanges();
         TakeReply();
         ReadChanges();
-        return root != 0 && root == Root && view?.At(point) is { } item
-            ? ShellLaunchHit.Verified(item)
-            : null;
+    }
+
+    // A click can arrive after the layout has settled, while the worker is
+    // still reading the current revision or before the next polling tick.
+    private void RefreshAtPress()
+    {
+        RequestIfReady();
+        if (pending is not { } reply || !MatchesRequest(reply))
+            return;
+        long age = clock() - reply.At;
+        if (age is < 0 or >= ReadDeadlineMs)
+            return;
+        int budget = Math.Min(PressReadBudgetMs, ReadDeadlineMs - (int)age);
+        if (Task.WaitAny([reply.Task], budget) == 0)
+            ReadCurrentView();
     }
 
     internal void Poll()
     {
-        ReadChanges();
-        TakeReply();
+        ReadCurrentView();
         if (pending is not null)
             return;
         if (detach)
@@ -131,13 +159,19 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
                 pending = new(Read(0), revision, clock(), 0);
             return;
         }
-        if (requested && clock() >= readyAt)
-        {
-            requested = false;
-            started = true;
-            pending = new(Read(Root), revision, clock(), Root);
-            diagnostic?.Invoke(WindowDiagnosticReason.SearchViewRequested);
-        }
+        RequestIfReady();
+    }
+
+    private void RequestIfReady()
+    {
+        if (pending is not null || !requested)
+            return;
+        if (clock() < readyAt)
+            return;
+        requested = false;
+        started = true;
+        pending = new(Read(Root), revision, clock(), Root);
+        diagnostic?.Invoke(WindowDiagnosticReason.SearchViewRequested);
     }
 
     private void ReadChanges()
@@ -191,15 +225,19 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         return false;
     }
 
-    private async Task<ShellSearchView?> Read(nint root) =>
-        read is not null
-            ? await read(root)
-            : (
-                await worker!.Read<ShellSearchInspection.Reply>(
+    private async Task<ShellSearchView?> Read(nint root)
+    {
+        if (read is not null)
+            return await read(root).ConfigureAwait(false);
+        var reply = await Task.Run(() =>
+                worker!.Read<ShellSearchInspection.Reply>(
                     $"{root.ToInt64()} {signalId:N}",
                     startIfMissing: root != 0
                 )
-            )?.View;
+            )
+            .ConfigureAwait(false);
+        return reply?.View;
+    }
 
     public void Dispose()
     {

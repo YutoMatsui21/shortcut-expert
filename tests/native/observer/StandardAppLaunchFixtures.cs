@@ -31,6 +31,11 @@ internal static partial class Program
             StartViewInvalidation();
             StartViewDeadlineAndIdentity();
             SearchViewLaunch();
+            RecentSearchPressDuringRefresh();
+            RecentSearchPressRejectsStaleItem();
+            RecentSearchPressWaitsForReply();
+            RecentSearchPressTimesOut();
+            RecentSearchChangeBetweenPressAndRelease();
             SearchViewInvalidation();
             SearchViewRetriesAreBounded();
             StaleAndCompetingInput();
@@ -341,6 +346,195 @@ internal static partial class Program
             [new(new(0, 0, 20, 20), StandardApp.Settings), new(new(0, 0, 30, 30), null)]
         );
         Equal<ShellLaunchItem?>(null, overlapping.At(point));
+    }
+
+    private static void RecentSearchPressDuringRefresh()
+    {
+        foreach (var app in Enum.GetValues<StandardApp>())
+        {
+            var capture = LaunchCapture();
+            long clock = 100;
+            var bounds = new Rectangle(0, 0, 40, 40);
+            ShellSearchView recent = new(
+                SearchSurface,
+                715,
+                [new(bounds, app, new(bounds, ShellSearchSection.Recent))]
+            );
+            FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+            using var detector = new ShellMouseLaunchObserver(
+                capture.Session,
+                capture.Sink,
+                now: () => clock,
+                readSearch: _ => Task.FromResult<ShellSearchView?>(recent)
+            );
+            detector.Start(1);
+            clock += 100;
+            detector.Poll();
+            detector.Poll();
+            detector.WindowEvent(new(EVENT_OBJECT_LOCATIONCHANGE, SearchSurface, (-4, 1), (0, 0)));
+            clock += 75;
+            var input = new MouseData
+            {
+                Point = new() { X = 10, Y = 10 },
+                Time = (uint)clock,
+            };
+            Equal(true, detector.Mouse(WM_LBUTTONDOWN, input));
+            Equal(true, detector.Mouse(WM_LBUTTONUP, input));
+            nint target = app switch
+            {
+                StandardApp.Explorer => ExplorerTarget,
+                StandardApp.Settings => SettingsTarget,
+                _ => TaskManagerTarget,
+            };
+            clock += 100;
+            FixtureTargets(target, target, target);
+            detector.WindowEvent(new(EVENT_SYSTEM_FOREGROUND, target, (0, 0), (0, (uint)clock)));
+            Equal(StandardAppLaunchRoute.SearchClick, LaunchProof(capture.Output).route);
+            Equal(1, capture.Output.Count);
+        }
+    }
+
+    private static void RecentSearchPressRejectsStaleItem()
+    {
+        var bounds = new Rectangle(0, 0, 40, 40);
+        ShellSearchRow row = new(
+            bounds,
+            StandardApp.Settings,
+            new(bounds, ShellSearchSection.Recent)
+        );
+        ShellSearchView previous = new(SearchSurface, 715, [row]);
+        ShellSearchView changed = new(SearchSurface, 715, [row, new(bounds, null)]);
+        long clock = 100;
+        int reads = 0;
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        using var cache = new ShellSearchLaunchObserver(
+            () => clock,
+            _ => Task.FromResult<ShellSearchView?>(++reads == 1 ? previous : changed)
+        );
+        cache.Foreground(SearchSurface);
+        clock += 100;
+        cache.Poll();
+        var point = new Point { X = 10, Y = 10 };
+        Equal(StandardApp.Settings, cache.Hit(SearchSurface, point)?.Item?.App);
+        cache.WindowEvent(new(EVENT_OBJECT_LOCATIONCHANGE, SearchSurface, (-4, 1), (0, 0)));
+        Equal<ShellLaunchHit?>(null, cache.Hit(SearchSurface, point, pressing: true));
+        Equal(1, reads);
+        clock += 75;
+        Equal<ShellLaunchHit?>(null, cache.Hit(SearchSurface, point, pressing: true));
+        Equal(2, reads);
+    }
+
+    private static void RecentSearchPressWaitsForReply()
+    {
+        long clock = 100;
+        var pending = new TaskCompletionSource<ShellSearchView?>();
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        using var cache = new ShellSearchLaunchObserver(() => clock, _ => pending.Task);
+        cache.Foreground(SearchSurface);
+        clock += 75;
+        cache.Poll();
+        var caller = Thread.CurrentThread;
+        using var ready = new ManualResetEventSlim();
+        using var press = new ManualResetEventSlim();
+        var completing = new Thread(() =>
+        {
+            ready.Set();
+            press.Wait();
+            if (
+                !SpinWait.SpinUntil(
+                    () => caller.ThreadState.HasFlag(ThreadState.WaitSleepJoin),
+                    500
+                )
+            )
+                return;
+            var bounds = new Rectangle(0, 0, 40, 40);
+            pending.SetResult(
+                new(
+                    SearchSurface,
+                    715,
+                    [new(bounds, StandardApp.Explorer, new(bounds, ShellSearchSection.Recent))]
+                )
+            );
+        });
+        completing.Start();
+        ready.Wait();
+        press.Set();
+        try
+        {
+            var point = new Point { X = 10, Y = 10 };
+            Equal(StandardApp.Explorer, cache.Hit(SearchSurface, point, pressing: true)?.Item?.App);
+        }
+        finally
+        {
+            completing.Join();
+        }
+    }
+
+    private static void RecentSearchPressTimesOut()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        var pending = new TaskCompletionSource<ShellSearchView?>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            now: () => clock,
+            readSearch: _ => pending.Task
+        );
+        detector.Start(1);
+        clock += 75;
+        detector.Poll();
+        var input = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+            Time = (uint)clock,
+        };
+        Equal(false, detector.Mouse(WM_LBUTTONDOWN, input));
+        var bounds = new Rectangle(0, 0, 40, 40);
+        pending.SetResult(
+            new(
+                SearchSurface,
+                715,
+                [new(bounds, StandardApp.Settings, new(bounds, ShellSearchSection.Recent))]
+            )
+        );
+        Equal(false, detector.Mouse(WM_LBUTTONUP, input));
+        Equal(false, detector.Waiting);
+    }
+
+    private static void RecentSearchChangeBetweenPressAndRelease()
+    {
+        var capture = LaunchCapture();
+        long clock = 100;
+        var bounds = new Rectangle(0, 0, 40, 40);
+        ShellSearchRow row = new(
+            bounds,
+            StandardApp.Settings,
+            new(bounds, ShellSearchSection.Recent)
+        );
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        using var detector = new ShellMouseLaunchObserver(
+            capture.Session,
+            capture.Sink,
+            now: () => clock,
+            readSearch: _ => Task.FromResult<ShellSearchView?>(new(SearchSurface, 715, [row]))
+        );
+        detector.Start(1);
+        clock += 75;
+        var input = new MouseData
+        {
+            Point = new() { X = 10, Y = 10 },
+            Time = (uint)clock,
+        };
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, input));
+        detector.WindowEvent(new(EVENT_OBJECT_LOCATIONCHANGE, SearchSurface, (-4, 1), (0, 0)));
+        clock += 75;
+        detector.Poll();
+        Equal(true, detector.Mouse(WM_LBUTTONUP, input with { Time = (uint)clock }));
+        Equal(false, detector.Waiting);
     }
 
     private static void SearchViewRetriesAreBounded()

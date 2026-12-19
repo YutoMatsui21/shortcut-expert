@@ -31,10 +31,12 @@ internal sealed record ShellSearchRow(
 
 internal sealed record ShellSearchView(long Root, uint Process, ShellSearchRow[] Rows)
 {
-    internal ShellLaunchItem? At(Point point)
+    internal ShellLaunchItem? At(Point point, ShellSearchSection? section = null)
     {
         var matches = Rows.Where(row => row.Contains(point)).Take(2).ToArray();
         if (matches is not [var row] || row.App is not { } app)
+            return null;
+        if (section is not null && row.Card?.Section != section)
             return null;
         var rect = row.Card?.Bounds ?? row.Bounds;
         return rect.Contains(point.X, point.Y)

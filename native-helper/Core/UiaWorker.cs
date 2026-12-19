@@ -14,8 +14,17 @@ internal sealed class UiaWorker(string mode, int maxReplyLength) : IDisposable
     {
         get
         {
-            lock (gate)
+            // The input hook can call this while the worker is starting.
+            if (!Monitor.TryEnter(gate))
+                return null;
+            try
+            {
                 return worker is { HasExited: true } process ? process.Id : null;
+            }
+            finally
+            {
+                Monitor.Exit(gate);
+            }
         }
     }
 
