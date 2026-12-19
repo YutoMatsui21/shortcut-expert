@@ -33,7 +33,10 @@ internal static partial class Program
             SearchViewLaunch();
             RecentSearchPressDuringRefresh();
             RecentSearchPressRejectsStaleItem();
-            RecentSearchPressWaitsForReply();
+            RecentSearchPressWaitsForReply(0, 75);
+            RecentSearchPressWaitsForReply(950, 50);
+            RecentSearchPressWaitsForReply(1000, 0);
+            RecentSearchPressReplacesSupersededRead();
             RecentSearchPressTimesOut();
             RecentSearchChangeBetweenPressAndRelease();
             SearchViewInvalidation();
@@ -424,50 +427,72 @@ internal static partial class Program
         Equal(2, reads);
     }
 
-    private static void RecentSearchPressWaitsForReply()
+    private static void RecentSearchPressWaitsForReply(int age, int expectedBudget)
     {
         long clock = 100;
+        int waitBudget = 0;
         var pending = new TaskCompletionSource<ShellSearchView?>();
         FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
-        using var cache = new ShellSearchLaunchObserver(() => clock, _ => pending.Task);
+        using var cache = new ShellSearchLaunchObserver(
+            () => clock,
+            _ => pending.Task,
+            waitForRead: (task, budget) =>
+            {
+                Equal(false, task.IsCompleted);
+                waitBudget = budget;
+                pending.SetResult(RecentSearchView(StandardApp.Explorer));
+                return true;
+            }
+        );
         cache.Foreground(SearchSurface);
         clock += 75;
         cache.Poll();
-        var caller = Thread.CurrentThread;
-        using var ready = new ManualResetEventSlim();
-        using var press = new ManualResetEventSlim();
-        var completing = new Thread(() =>
-        {
-            ready.Set();
-            press.Wait();
-            if (
-                !SpinWait.SpinUntil(
-                    () => caller.ThreadState.HasFlag(ThreadState.WaitSleepJoin),
-                    500
-                )
-            )
-                return;
-            var bounds = new Rectangle(0, 0, 40, 40);
-            pending.SetResult(
-                new(
-                    SearchSurface,
-                    715,
-                    [new(bounds, StandardApp.Explorer, new(bounds, ShellSearchSection.Recent))]
-                )
-            );
-        });
-        completing.Start();
-        ready.Wait();
-        press.Set();
-        try
-        {
-            var point = new Point { X = 10, Y = 10 };
-            Equal(StandardApp.Explorer, cache.Hit(SearchSurface, point, pressing: true)?.Item?.App);
-        }
-        finally
-        {
-            completing.Join();
-        }
+        clock += age;
+        var point = new Point { X = 10, Y = 10 };
+        var hit = cache.Hit(SearchSurface, point, pressing: true);
+        Equal<StandardApp?>(expectedBudget == 0 ? null : StandardApp.Explorer, hit?.Item?.App);
+        Equal(expectedBudget, waitBudget);
+    }
+
+    private static void RecentSearchPressReplacesSupersededRead()
+    {
+        long clock = 100;
+        var old = new TaskCompletionSource<ShellSearchView?>();
+        var current = new TaskCompletionSource<ShellSearchView?>();
+        int reads = 0;
+        var budgets = new List<int>();
+        FixtureTargets(SearchSurface, SearchSurface, SearchSurface);
+        using var cache = new ShellSearchLaunchObserver(
+            () => clock,
+            _ => ++reads == 1 ? old.Task : current.Task,
+            waitForRead: (_, budget) =>
+            {
+                budgets.Add(budget);
+                if (reads == 1)
+                {
+                    clock += 45;
+                    old.SetResult(RecentSearchView(StandardApp.Settings));
+                }
+                else
+                    current.SetResult(RecentSearchView(StandardApp.Explorer));
+                return true;
+            }
+        );
+        cache.Foreground(SearchSurface);
+        clock += 75;
+        cache.Poll();
+        cache.WindowEvent(new(EVENT_OBJECT_LOCATIONCHANGE, SearchSurface, (-4, 1), (0, 0)));
+        clock += 75;
+        var point = new Point { X = 10, Y = 10 };
+        Equal(StandardApp.Explorer, cache.Hit(SearchSurface, point, pressing: true)?.Item?.App);
+        Equal(true, budgets.SequenceEqual([75, 30]));
+        Equal(2, reads);
+    }
+
+    private static ShellSearchView RecentSearchView(StandardApp app)
+    {
+        var bounds = new Rectangle(0, 0, 40, 40);
+        return new(SearchSurface, 715, [new(bounds, app, new(bounds, ShellSearchSection.Recent))]);
     }
 
     private static void RecentSearchPressTimesOut()

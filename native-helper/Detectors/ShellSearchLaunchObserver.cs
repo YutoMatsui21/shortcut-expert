@@ -12,6 +12,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     private readonly Guid signalId = Guid.NewGuid();
     private readonly Func<long> clock;
     private readonly Func<nint, Task<ShellSearchView?>>? read;
+    private readonly Func<Task, int, bool> waitForRead;
     private readonly Action<WindowDiagnosticReason>? diagnostic;
     private readonly UiaWorker? worker;
     private readonly EventWaitHandle? changed;
@@ -32,11 +33,13 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     internal ShellSearchLaunchObserver(
         Func<long> clock,
         Func<nint, Task<ShellSearchView?>>? read,
-        Action<WindowDiagnosticReason>? diagnostic = null
+        Action<WindowDiagnosticReason>? diagnostic = null,
+        Func<Task, int, bool>? waitForRead = null
     )
     {
         this.clock = clock;
         this.read = read;
+        this.waitForRead = waitForRead ?? ((task, budget) => Task.WaitAny([task], budget) == 0);
         this.diagnostic = diagnostic;
         if (read is null)
         {
@@ -136,14 +139,23 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     // still reading the current revision or before the next polling tick.
     private void RefreshAtPress()
     {
+        long now = clock();
+        if (now < readyAt)
+            return;
+        long deadline = now + PressReadBudgetMs;
+        if (pending is { } previous && !MatchesRequest(previous))
+            WaitForReply(previous, deadline);
+        if (clock() >= deadline)
+            return;
         RequestIfReady();
-        if (pending is not { } reply || !MatchesRequest(reply))
-            return;
-        long age = clock() - reply.At;
-        if (age is < 0 or >= ReadDeadlineMs)
-            return;
-        int budget = Math.Min(PressReadBudgetMs, ReadDeadlineMs - (int)age);
-        if (Task.WaitAny([reply.Task], budget) == 0)
+        if (pending is { } current && MatchesRequest(current))
+            WaitForReply(current, deadline);
+    }
+
+    private void WaitForReply(Pending reply, long deadline)
+    {
+        long remaining = Math.Min(deadline, reply.At + ReadDeadlineMs) - clock();
+        if (remaining > 0 && waitForRead(reply.Task, (int)remaining))
             ReadCurrentView();
     }
 
