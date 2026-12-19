@@ -16,11 +16,15 @@ import type { Snapshot } from "../shared/coach.ts";
 import { registerCoachIpc } from "./coach-ipc.ts";
 import { coachTrayMenu } from "./coach-tray.ts";
 import { CoachWindow } from "./coach-window.ts";
+import { CustomNotifications } from "./custom-notification.ts";
 import { LoginStartup } from "./login-startup.ts";
 import { ObservationLifecycle } from "./observation-lifecycle.ts";
 import { ObserverClient } from "./observer.ts";
 import { selectRepositoryWithRetry } from "./sqlite-repository.ts";
-import { StandardNotifications } from "./standard-notification.ts";
+import {
+  StandardNotifications,
+  type NotificationResult,
+} from "./standard-notification.ts";
 import type { StartupMode } from "./startup-mode.ts";
 
 const coachWindow = new CoachWindow();
@@ -72,19 +76,28 @@ export async function runCoach(
       ? (counts) => validation?.naturalControl?.nativeDiagnostics(counts)
       : undefined,
   );
-  const standardNotices = new StandardNotifications(
-    () => {
-      validation?.activated();
-      showCoach();
-    },
-    (result) => {
-      validation?.notificationResult(result);
-      if (result.status === "failed" || result.status === "unknown")
-        console.error("COACH_NOTIFICATION_" + result.status.toUpperCase());
-    },
-    validation?.createNotification,
-  );
-  app.once("will-quit", () => standardNotices.dispose());
+  const activateNotice = () => {
+    validation?.activated();
+    showCoach();
+  };
+  const reportNotice = (result: NotificationResult) => {
+    validation?.notificationResult(result);
+    if (result.status === "failed" || result.status === "unknown")
+      console.error("COACH_NOTIFICATION_" + result.status.toUpperCase());
+  };
+  const fixtureNotification = validation?.createNotification;
+  const customNotices =
+    mode.osAcceptance || fixtureNotification
+      ? undefined
+      : new CustomNotifications(activateNotice, reportNotice);
+  const notices =
+    customNotices ??
+    new StandardNotifications(
+      activateNotice,
+      reportNotice,
+      fixtureNotification,
+    );
+  app.once("will-quit", () => notices.dispose());
   const publish = (snapshot: Snapshot) => {
     if (snapshot.error) observation.cancelRestart();
     const view = withControls(snapshot);
@@ -108,7 +121,10 @@ export async function runCoach(
   const common = {
     date: localDate,
     now: () => performance.now(),
-    changed: publish,
+    changed: (snapshot: Snapshot) => {
+      customNotices?.updateObservationState(snapshot);
+      publish(snapshot);
+    },
   };
   const createDurableRuntime = async () => {
     const repository = await selectRepositoryWithRetry(
@@ -137,7 +153,7 @@ export async function runCoach(
           value.shortcut,
           value.items,
         );
-        return standardNotices.show(value);
+        return notices.show(value);
       },
       capabilities: () => validation?.capabilities() ?? [],
     });
@@ -406,7 +422,7 @@ export async function runCoach(
     window,
     repository,
     workerPath,
-    standardNotices,
+    notices,
     command,
     startObservation,
     stopObservation,
