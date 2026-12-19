@@ -37,7 +37,7 @@ W02/W03/W07は既定で独立Detectorを使用する。比較・切戻しでは�
 
 PR前に`npm.cmd run lint`を実行して新たなerrorを修正し、warnは内容を確認して必要な場合に対応する。警告を消すだけの変更は行わない。Nodeのトップレベル`test()`登録に対する既知の警告は、未awaitのサブテストを見逃さないため維持する。
 
-変更対象がMarkdownだけならCIは軽量確認へ切り替わる。実装・設定・CI変更はWindowsフルCI。判定は[quality.yml](../.github/workflows/quality.yml)が正本。
+変更対象がMarkdownだけのPRとmainへのpushでは、Windows製品テストとSonar解析・カバレッジ計測を省略する。変更範囲は[change-scope.yml](../.github/workflows/change-scope.yml)で判定する。手動実行と差分を判定できない場合はフルCIを実行する。必須チェックの `sonar-quality` は、解析を行う場合にSonarの品質ゲートの結果を待つ。
 
 ### 開発完了の判定
 
