@@ -11,33 +11,56 @@ permissions:
   contents: read
 
 jobs:
+  change-scope:
+    uses: ./.github/workflows/change-scope.yml
   analyze:
-    runs-on: windows-2025
+    name: sonar-quality
+    needs: change-scope
+    if: ${{ always() }}
+    runs-on: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.full == 'false' && 'ubuntu-24.04' || 'windows-2025' }}
+    env:
+      SKIP_ANALYSIS: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.full == 'false' }}
     steps:
+      - name: Reject cancelled validation
+        if: ${{ cancelled() || needs.change-scope.result == 'cancelled' }}
+        shell: bash
+        run: exit 1
+
+      - name: Report Markdown-only changes
+        if: env.SKIP_ANALYSIS == 'true'
+        run: echo "Markdown-only changes. Skipping Sonar analysis and coverage."
+
       - uses: actions/checkout@v4
+        if: env.SKIP_ANALYSIS != 'true'
         with:
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
+        if: env.SKIP_ANALYSIS != 'true'
         with:
           node-version: 24.11.1
           cache: npm
 
       - uses: actions/setup-dotnet@v4
+        if: env.SKIP_ANALYSIS != 'true'
         with:
           global-json-file: global.json
 
       - name: Install dependencies
+        if: env.SKIP_ANALYSIS != 'true'
         run: npm.cmd run dev:install
 
       - name: Install SonarScanner
+        if: env.SKIP_ANALYSIS != 'true'
         run: dotnet tool install --global dotnet-sonarscanner --version 12.1.0
 
       - name: Build the helper for process fixtures
+        if: env.SKIP_ANALYSIS != 'true'
         timeout-minutes: 5
         run: npm.cmd run helper:build
 
       - name: Collect native policy coverage
+        if: env.SKIP_ANALYSIS != 'true'
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -58,6 +81,7 @@ jobs:
           }
 
       - name: Collect helper process fixture coverage
+        if: env.SKIP_ANALYSIS != 'true'
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -78,6 +102,7 @@ jobs:
           }
 
       - name: Collect TypeScript unit coverage
+        if: env.SKIP_ANALYSIS != 'true'
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -89,6 +114,7 @@ jobs:
           }
 
       - name: Collect isolated Observer callback coverage
+        if: env.SKIP_ANALYSIS != 'true'
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -108,6 +134,7 @@ jobs:
           }
 
       - name: Analyze
+        if: env.SKIP_ANALYSIS != 'true'
         shell: pwsh
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -119,6 +146,7 @@ jobs:
             /k:"YutoMatsui21_shortcut-expert" `
             /o:"yutomatsui21" `
             /d:sonar.token="$env:SONAR_TOKEN" `
+            /d:sonar.qualitygate.wait=true `
             /d:sonar.projectBaseDir="$((Get-Location).Path)" `
             /d:sonar.javascript.lcov.reportPaths=".tools/sonar-typescript.lcov" `
             /d:sonar.cs.vscoveragexml.reportsPaths=".tools/sonar-native-coverage.xml,.tools/sonar-helper-coverage.xml,.tools/sonar-observer-coverage.xml"
