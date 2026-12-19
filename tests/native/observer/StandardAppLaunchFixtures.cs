@@ -36,7 +36,9 @@ internal static partial class Program
             RecentSearchPressWaitsForReply(0, 75);
             RecentSearchPressWaitsForReply(950, 50);
             RecentSearchPressWaitsForReply(1000, 0);
-            RecentSearchPressReplacesSupersededRead();
+            RecentSearchPressWaitsForReply(0, 75, elapsed: 76);
+            RecentSearchPressReplacesSupersededRead(75, 45, 75);
+            RecentSearchPressReplacesSupersededRead(990, 10, 10);
             RecentSearchPressTimesOut();
             RecentSearchChangeBetweenPressAndRelease();
             SearchViewInvalidation();
@@ -427,7 +429,7 @@ internal static partial class Program
         Equal(2, reads);
     }
 
-    private static void RecentSearchPressWaitsForReply(int age, int expectedBudget)
+    private static void RecentSearchPressWaitsForReply(int age, int expectedBudget, int elapsed = 0)
     {
         long clock = 100;
         int waitBudget = 0;
@@ -440,8 +442,8 @@ internal static partial class Program
             {
                 Equal(false, task.IsCompleted);
                 waitBudget = budget;
+                clock += elapsed;
                 pending.SetResult(RecentSearchView(StandardApp.Explorer));
-                return true;
             }
         );
         cache.Foreground(SearchSurface);
@@ -450,11 +452,15 @@ internal static partial class Program
         clock += age;
         var point = new Point { X = 10, Y = 10 };
         var hit = cache.Hit(SearchSurface, point, pressing: true);
-        Equal<StandardApp?>(expectedBudget == 0 ? null : StandardApp.Explorer, hit?.Item?.App);
+        Equal<StandardApp?>(expectedBudget > elapsed ? StandardApp.Explorer : null, hit?.Item?.App);
         Equal(expectedBudget, waitBudget);
     }
 
-    private static void RecentSearchPressReplacesSupersededRead()
+    private static void RecentSearchPressReplacesSupersededRead(
+        int age,
+        int elapsed,
+        int firstBudget
+    )
     {
         long clock = 100;
         var old = new TaskCompletionSource<ShellSearchView?>();
@@ -470,22 +476,21 @@ internal static partial class Program
                 budgets.Add(budget);
                 if (reads == 1)
                 {
-                    clock += 45;
+                    clock += elapsed;
                     old.SetResult(RecentSearchView(StandardApp.Settings));
                 }
                 else
                     current.SetResult(RecentSearchView(StandardApp.Explorer));
-                return true;
             }
         );
         cache.Foreground(SearchSurface);
         clock += 75;
         cache.Poll();
         cache.WindowEvent(new(EVENT_OBJECT_LOCATIONCHANGE, SearchSurface, (-4, 1), (0, 0)));
-        clock += 75;
+        clock += age;
         var point = new Point { X = 10, Y = 10 };
         Equal(StandardApp.Explorer, cache.Hit(SearchSurface, point, pressing: true)?.Item?.App);
-        Equal(true, budgets.SequenceEqual([75, 30]));
+        Equal(true, budgets.SequenceEqual([firstBudget, 75 - elapsed]));
         Equal(2, reads);
     }
 

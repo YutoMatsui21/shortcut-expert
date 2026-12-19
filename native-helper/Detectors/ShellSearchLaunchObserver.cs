@@ -12,7 +12,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     private readonly Guid signalId = Guid.NewGuid();
     private readonly Func<long> clock;
     private readonly Func<nint, Task<ShellSearchView?>>? read;
-    private readonly Func<Task, int, bool> waitForRead;
+    private readonly Action<Task, int> waitForRead;
     private readonly Action<WindowDiagnosticReason>? diagnostic;
     private readonly UiaWorker? worker;
     private readonly EventWaitHandle? changed;
@@ -34,12 +34,12 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         Func<long> clock,
         Func<nint, Task<ShellSearchView?>>? read,
         Action<WindowDiagnosticReason>? diagnostic = null,
-        Func<Task, int, bool>? waitForRead = null
+        Action<Task, int>? waitForRead = null
     )
     {
         this.clock = clock;
         this.read = read;
-        this.waitForRead = waitForRead ?? ((task, budget) => Task.WaitAny([task], budget) == 0);
+        this.waitForRead = waitForRead ?? ((task, budget) => Task.WaitAny([task], budget));
         this.diagnostic = diagnostic;
         if (read is null)
         {
@@ -121,8 +121,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
             return VerifiedHit(view.At(point));
         if (!pressing)
             return null;
-        RefreshAtPress();
-        return VerifiedHit(view?.At(point, ShellSearchSection.Recent));
+        return VerifiedHit(RecentAtPress(point));
     }
 
     private static ShellLaunchHit? VerifiedHit(ShellLaunchItem? item) =>
@@ -137,26 +136,28 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
 
     // A click can arrive after the layout has settled, while the worker is
     // still reading the current revision or before the next polling tick.
-    private void RefreshAtPress()
+    private ShellLaunchItem? RecentAtPress(Point point)
     {
         long now = clock();
         if (now < readyAt)
-            return;
+            return null;
         long deadline = now + PressReadBudgetMs;
         if (pending is { } previous && !MatchesRequest(previous))
             WaitForReply(previous, deadline);
         if (clock() >= deadline)
-            return;
+            return null;
         RequestIfReady();
         if (pending is { } current && MatchesRequest(current))
             WaitForReply(current, deadline);
+        return clock() < deadline ? view?.At(point, ShellSearchSection.Recent) : null;
     }
 
     private void WaitForReply(Pending reply, long deadline)
     {
         long remaining = Math.Min(deadline, reply.At + ReadDeadlineMs) - clock();
-        if (remaining > 0 && waitForRead(reply.Task, (int)remaining))
-            ReadCurrentView();
+        if (remaining > 0)
+            waitForRead(reply.Task, (int)remaining);
+        ReadCurrentView();
     }
 
     internal void Poll()
