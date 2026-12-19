@@ -9,6 +9,7 @@
 | 画面移動と最大化／四隅の複合操作         | [複合ドラッグ](compound-drag-validation.md)            |
 | Alt+Tab／直接クリックの見逃し            | [W01 ウィンドウ切替](window-switch-validation.md)      |
 | タスクバー番号・UIA不明／遅延            | [W12 タスクバー](taskbar-input-validation.md)          |
+| Windows検索の「新着順」の検出範囲       | [標準アプリ起動の調査](windows-search-recent-launch.md) |
 | 永続化方式・WAL／故障・移行              | [SQLite採用理由](sqlite-storage-validation.md)         |
 
 **補足**：[検出アーキテクチャ](detection-architecture/README.md)では、**現行コードの説明**と**実装前の目標設計・移行計画**を明確に分ける。現行の製品仕様は引き続き要件・操作別設計が正本。
