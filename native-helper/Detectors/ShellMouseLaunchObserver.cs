@@ -43,6 +43,7 @@ internal sealed class ShellMouseLaunchObserver(
     private int generation;
     internal Action<WindowDiagnosticReason>? Diagnostic { get; init; }
     internal bool Waiting => click.Waiting;
+    internal bool WaitingForStandard => click.Waiting && click.PendingIdentity is null;
 
     internal void Start(int epoch)
     {
@@ -212,11 +213,41 @@ internal sealed class ShellMouseLaunchObserver(
         search?.WindowEvent(notification);
         LaunchWindowLifecycle(notification);
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND && PendingShellResult())
-            ConfirmActive(click.PendingIdentity is null ? 0 : notification.Window);
+            LaunchForegroundEvent(notification);
         if (start is not { } menu)
             return;
         StartMenuEvent(menu, notification);
     }
+
+    private void LaunchForegroundEvent(Observer.WindowEvent notification)
+    {
+        if (click.PendingIdentity is not { } identity)
+        {
+            ConfirmActive();
+            return;
+        }
+        var window = notification.Window;
+        uint thread = GetWindowThreadProcessId(window, out uint process);
+        if (thread == 0 || thread != notification.Source.Thread)
+            process = 0;
+        var activation = new LaunchForeground(window, null, notification.Time, process);
+        if (EndsInExistingWindow(activation, identity))
+        {
+            click.Reset();
+            return;
+        }
+        click.ObserveForeground(window, notification.Time);
+        ConfirmActive();
+    }
+
+    private bool EndsInExistingWindow(LaunchForeground activation, LaunchIdentity identity) =>
+        click.ExistingActivation(activation)
+        // If an old foreground window cannot be reopened, do not attribute a later
+        // new window to this click after an unresolved competing activation.
+        && (
+            activation.MatchedProcess == 0
+            || LaunchIdentityWindow.Matches(activation.Window, identity, requireVisible: false)
+        );
 
     private void LaunchWindowLifecycle(Observer.WindowEvent notification)
     {
@@ -463,13 +494,11 @@ internal sealed class ShellMouseLaunchObserver(
         return result?.Item?.Route == StandardAppLaunchRoute.SearchClick ? null : result;
     }
 
-    internal void ConfirmActive(nint expected = 0)
+    internal void ConfirmActive()
     {
         if (!click.Waiting)
             return;
         nint target = GetForegroundWindow();
-        if (expected != 0 && target != expected)
-            return;
         var actual = StandardAppWindow.Identify(target);
         uint matchedProcess = actual is null ? GenericMatch(target) : 0;
         if (GetForegroundWindow() != target)

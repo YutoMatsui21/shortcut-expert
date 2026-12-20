@@ -22,6 +22,8 @@ internal sealed record StartMenuLaunchView(
     StartMenuOverlap[]? Overlaps = null
 )
 {
+    public string? Layout { get; init; }
+
     internal ShellLaunchItem? At(Point point) =>
         Overlaps?.Any(overlap => overlap.Contains(point)) == true
             ? null
@@ -41,7 +43,8 @@ internal enum StartMenuChange
 internal sealed class StartMenuLaunchObserver(
     Func<nint, Task<StartMenuLaunchView?>>? read,
     Func<long> clock,
-    Action<WindowDiagnosticReason>? diagnostic
+    Action<WindowDiagnosticReason>? diagnostic,
+    Func<nint, Task<StartMenuLaunchView?>>? readSupplement = null
 )
 {
     private const int ReadDeadlineMs = 1000;
@@ -54,8 +57,10 @@ internal sealed class StartMenuLaunchObserver(
     private Rect rootBounds;
     private long requestedAt;
     private long revision;
+    private long layoutRevision;
     private bool requested;
     private bool retry;
+    private bool layoutRechecked;
     private (Task<StartMenuLaunchView?> Task, nint Root, long Revision, long At)? pending;
     private UiaWorker? worker;
     private SupplementalLaunchView<StartMenuLaunchView>? supplemental;
@@ -69,9 +74,13 @@ internal sealed class StartMenuLaunchObserver(
     internal void Start()
     {
         if (read is not null)
+        {
+            if (readSupplement is not null)
+                supplemental = new(_ => readSupplement(Root), MatchesLayout);
             return;
+        }
         worker = new("--start-launch-worker", 32768);
-        supplemental = new("--start-launch-worker");
+        supplemental = new("--start-launch-worker", MatchesLayout);
         warming = worker.Read<StartMenuLaunchView>("ready");
         RequestCatalog();
     }
@@ -98,6 +107,7 @@ internal sealed class StartMenuLaunchObserver(
         && kind
             is EVENT_OBJECT_REORDER
                 or EVENT_OBJECT_CONTENTSCROLLED
+                or EVENT_OBJECT_LOCATIONCHANGE
                 or EVENT_OBJECT_SHOW
                 or EVENT_OBJECT_HIDE
                 or EVENT_OBJECT_DESTROY
@@ -152,11 +162,12 @@ internal sealed class StartMenuLaunchObserver(
 
     private ShellLaunchItem? OtherAppAt(Point point)
     {
-        var other = supplemental?.AtRevision(revision);
-        if (other?.Root != Root.ToInt64())
-            return null;
-        return other.At(point) is { Identity: not null } item ? item : null;
+        var other = supplemental?.AtRevision(layoutRevision);
+        return other?.At(point) is { Identity: not null } item ? item : null;
     }
+
+    private bool MatchesLayout(StartMenuLaunchView other) =>
+        view is not null && other.Root == view.Root && other.Layout == view.Layout;
 
     internal void Open(nint root)
     {
@@ -188,6 +199,8 @@ internal sealed class StartMenuLaunchObserver(
 
     internal void Invalidate(int delay = LayoutSettleMs)
     {
+        layoutRevision++;
+        layoutRechecked = false;
         if (view is not null)
             diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewInvalidated);
         view = null;
@@ -215,13 +228,25 @@ internal sealed class StartMenuLaunchObserver(
             Accept(completed);
         }
         if (view is not null)
-            supplemental?.Poll(revision, () => ViewRequest(includeOtherApps: true));
+            PollSupplement();
         if (pending is null && requested && clock() >= requestedAt)
         {
             requested = false;
             pending = (ReadView(), Root, revision, clock());
             diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewRequested);
         }
+    }
+
+    private void PollSupplement()
+    {
+        if (supplemental is not { } other)
+            return;
+        if (!layoutRechecked && other.HasUnusableReply(layoutRevision))
+        {
+            layoutRechecked = true;
+            Schedule(0);
+        }
+        other.Poll(layoutRevision, () => ViewRequest(includeOtherApps: true));
     }
 
     private Task<StartMenuLaunchView?> ReadView() =>
@@ -270,6 +295,13 @@ internal sealed class StartMenuLaunchObserver(
             requestedAt = clock() + LayoutSettleMs;
             return;
         }
+        InstallView(sample);
+    }
+
+    private void InstallView(StartMenuLaunchView sample)
+    {
+        if (view is not null && view.Layout != sample.Layout)
+            layoutRevision++;
         view = sample;
         diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewAccepted);
         if (pointerRoot == Root)

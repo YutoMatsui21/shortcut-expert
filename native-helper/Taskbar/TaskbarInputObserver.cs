@@ -101,6 +101,10 @@ internal sealed class TaskbarInputObserver(
 
     internal void DedicatedKeyLaunch(StandardApp app) => detector.DedicatedKeyLaunch(app);
 
+    // Keep competing-input cancellation without admitting a taskbar target.
+    internal void ShellMouse(nint message, uint time) =>
+        detector.Mouse(new(message, default, 0, false, false) { Time = time });
+
     internal void Mouse(nint message, Point point, uint flags, uint time)
     {
         if (generation == 0)

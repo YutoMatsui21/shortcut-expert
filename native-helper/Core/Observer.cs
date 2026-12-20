@@ -499,7 +499,7 @@ internal sealed partial class Observer : IDisposable
     private bool ProcessMouse(nint message, MouseData mouse)
     {
         bool explicitLaunch = shellLaunch.Mouse(message, mouse);
-        standardApps.Mouse(message, mouse, explicitLaunch && shellLaunch.Waiting);
+        standardApps.Mouse(message, mouse, explicitLaunch && shellLaunch.WaitingForStandard);
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
         {

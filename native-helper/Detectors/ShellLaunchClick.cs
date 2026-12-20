@@ -48,6 +48,7 @@ internal sealed class ShellLaunchClick
     private Press? firstClick;
     private Press? released;
     private uint releasedAt;
+    private nint foregroundEvent;
     private readonly Dictionary<nint, uint> created = new();
 
     internal bool Waiting => released is not null;
@@ -62,12 +63,14 @@ internal sealed class ShellLaunchClick
         press = released = null;
         firstClick = null;
         created.Clear();
+        foregroundEvent = 0;
     }
 
     internal void Down(Press? value)
     {
         released = null;
         created.Clear();
+        foregroundEvent = 0;
         if (value?.Item != firstClick?.Item)
             firstClick = null;
         press = value;
@@ -121,6 +124,17 @@ internal sealed class ShellLaunchClick
     }
 
     internal void Destroyed(nint window) => created.Remove(window);
+
+    internal void ObserveForeground(nint window, uint at)
+    {
+        if (PendingIdentity is not null && Within(at, releasedAt, MenuResultDeadlineMs))
+            foregroundEvent = window;
+    }
+
+    internal bool ExistingActivation(LaunchForeground target) =>
+        released is { } pending
+        && Within(target.At, releasedAt, MenuResultDeadlineMs)
+        && WasPresent(pending.Baseline, target);
 
     private bool IsNewWindow(nint window, uint process) =>
         created.TryGetValue(window, out uint owner) && owner == process;
@@ -178,7 +192,7 @@ internal sealed class ShellLaunchClick
                     age
                 )
                 : null;
-        if (!GenericMatch(pending, target))
+        if (!GenericMatch(pending, target) || target.Window != foregroundEvent)
             return null;
         if (IsNewWindow(target.Window, target.MatchedProcess))
             return new AppLaunchProof(route, StandardAppLaunchResult.NewWindow, age);
@@ -191,7 +205,8 @@ internal sealed class ShellLaunchClick
     private static bool WasPresent(TaskbarWindowBaseline? baseline, LaunchForeground target)
     {
         bool SameWindow(TaskbarWindow window) =>
-            window.Handle == target.Window && window.Process == target.MatchedProcess;
+            window.Handle == target.Window
+            && (target.MatchedProcess == 0 || window.Process == target.MatchedProcess);
         return baseline is not null
             && (baseline.Windows.Any(SameWindow) || baseline.Hidden.Any(SameWindow));
     }

@@ -256,7 +256,7 @@ function RecordsSummary({
           <RecordCount model={model} kind="mouse" label="マウス" />
           <div>
             <dt>その他のアプリの起動</dt>
-            <dd>{count(model?.appLaunches)}</dd>
+            <dd data-kpi="app-launches">{count(model?.appLaunches)}</dd>
           </div>
         </dl>
       </div>

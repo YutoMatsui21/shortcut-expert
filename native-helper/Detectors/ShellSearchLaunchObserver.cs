@@ -59,7 +59,10 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         {
             detach = next == 0 && started;
             supplemental?.Dispose();
-            supplemental = next != 0 && worker is not null ? new("--search-launch-worker") : null;
+            supplemental =
+                next != 0 && worker is not null
+                    ? new("--search-launch-worker", reply => reply.View is not null)
+                    : null;
             Root = next;
             Invalidate();
         }

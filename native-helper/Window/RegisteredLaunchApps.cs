@@ -6,13 +6,16 @@ namespace ShortcutExpert.Detection;
 
 // Per-view snapshot of Shell registrations. Neither the registration nor its label
 // is sent to the application protocol.
-internal sealed class RegisteredLaunchApps : IDisposable
+internal sealed class RegisteredLaunchApps(
+    Func<object>? createShell = null,
+    DesktopLaunchLinks? desktopLinks = null
+) : IDisposable
 {
     private object? shell;
     private object? folder;
     private Dictionary<string, string?>? names;
     private bool initialized;
-    private readonly DesktopLaunchLinks desktop = new();
+    private readonly DesktopLaunchLinks desktop = desktopLinks ?? new();
 
     internal LaunchIdentity? Start(string automationId, string caption)
     {
@@ -43,7 +46,7 @@ internal sealed class RegisteredLaunchApps : IDisposable
         if (initialized)
             return folder;
         initialized = true;
-        shell = Create("Shell.Application");
+        shell = createShell?.Invoke() ?? Create("Shell.Application");
         folder = ((dynamic)shell).NameSpace("shell:AppsFolder");
         return folder;
     }

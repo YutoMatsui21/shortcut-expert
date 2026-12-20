@@ -16,7 +16,10 @@ internal sealed class DedicatedInputAdapter(
                 {
                     case RawMouseEvent e:
                         if (e.ShellLaunch)
+                        {
                             switching.Cancel();
+                            taskbar.ShellMouse(e.Message, e.InputTime);
+                        }
                         else
                         {
                             taskbar.Mouse(e.Message, e.Point, e.Flags, e.InputTime);

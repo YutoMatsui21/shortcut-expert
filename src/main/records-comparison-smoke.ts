@@ -160,8 +160,9 @@ function comparisonPage(window: BrowserWindow) {
     window.webContents.executeJavaScript(`(() => {
     const text = selector => document.querySelector(selector)?.textContent;
     return {rate:text('[data-kpi="rate"]'),key:text('[data-kpi="key"]'),mouse:text('[data-kpi="mouse"]'),
-      improvement:text('.record-usage [data-comparison]'),keyDifference:text('.record-counts dl > div:first-child [data-comparison]'),
-      mouseDifference:text('.record-counts dl > div:last-child [data-comparison]'), info:document.querySelectorAll('.records-page .coverage-info').length,
+      improvement:text('.record-usage [data-comparison]'),keyDifference:text('[data-kpi="key"] + .count-comparison [data-comparison]'),
+      mouseDifference:text('[data-kpi="mouse"] + .count-comparison [data-comparison]'), appLaunches:text('[data-kpi="app-launches"]'),
+      info:document.querySelectorAll('.records-page .coverage-info').length,
       rows:[...document.querySelectorAll('.record-table tbody tr')].map(row => ({id:row.dataset.operation,
         improvement:row.querySelector('[data-comparison]').textContent, missing:!!row.querySelector('.coverage-info'),
         mouse:row.querySelector('[data-kind="mouse"]').textContent,key:row.querySelector('[data-kind="key"]').textContent,
@@ -187,6 +188,7 @@ async function checkComparisonRows(
   assert.equal(view.improvement, "+50.5pt");
   assert.equal(view.keyDifference, "+6");
   assert.equal(view.mouseDifference, "-4");
+  assert.equal(view.appLaunches, "ー");
   const row = (id: string) =>
     view.rows.find((r: { id: string }) => r.id === id)!;
   assert.equal(row("W03").improvement, "+50.0pt");

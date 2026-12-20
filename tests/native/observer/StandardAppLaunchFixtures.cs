@@ -34,7 +34,13 @@ internal static partial class Program
             SearchViewInvalidation();
             SearchViewRetriesAreBounded();
             GenericLaunchItems();
+            RegisteredLaunchFixtures();
+            WindowLaunchIdentities();
+            StartSupplementalLayout();
+            GenericShellResult(activatedExisting: false);
+            GenericShellResult(activatedExisting: true);
             SupplementalLaunchRevision();
+            SupplementalLaunchRetry();
             StaleAndCompetingInput();
             TaskbarLaunchObservation();
         }
@@ -63,6 +69,25 @@ internal static partial class Program
         current.SetResult("fresh");
         Equal("fresh", view.AtRevision(2));
         Equal<string?>(null, view.AtRevision(3));
+    }
+
+    private static void SupplementalLaunchRetry()
+    {
+        int reads = 0;
+        using var view = new SupplementalLaunchView<string>(_ =>
+            Task.FromResult(++reads == 2 ? "fresh" : null)
+        );
+        view.Poll(1, () => "first");
+        Equal<string?>(null, view.AtRevision(1));
+        view.Poll(1, () => "retry");
+        Equal("fresh", view.AtRevision(1));
+        view.Poll(1, () => throw new InvalidOperationException("stable view"));
+        Equal(2, reads);
+
+        for (int attempt = 0; attempt < 4; attempt++)
+            view.Poll(2, () => "unavailable");
+        Equal<string?>(null, view.AtRevision(2));
+        Equal(4, reads);
     }
 
     private static void GenericLaunchItems()

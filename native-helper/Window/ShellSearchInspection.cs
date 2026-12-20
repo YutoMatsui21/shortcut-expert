@@ -5,10 +5,13 @@ using static ShortcutExpert.Detection.ShellAutomationTree;
 
 namespace ShortcutExpert.Detection;
 
-internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : IDisposable
+internal sealed class ShellSearchInspection(
+    Func<Reference>? connect = null,
+    RegisteredLaunchApps? catalog = null
+) : IDisposable
 {
     private Reference api;
-    private RegisteredLaunchApps registrations = new();
+    private RegisteredLaunchApps registrations = catalog ?? new();
 
     private readonly record struct Surface(nint Root, uint Process, Rectangle Bounds);
 
@@ -18,7 +21,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
     {
         var reader = new ShellSearchInspection();
         var changes = new ShellSearchChanges();
-        return UiaWorker.Run(parent, ReadCommand, Cleanup);
+        return UiaWorker.Run(parent, command => reader.ReadCommand(command, changes), Cleanup);
 
         void Cleanup()
         {
@@ -31,35 +34,38 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
                 reader.Dispose();
             }
         }
+    }
 
-        object ReadCommand(string command)
+    internal Reply ReadCommand(string command, ShellSearchChanges changes)
+    {
+        try
         {
-            try
-            {
-                if (Parse(command) is not { } request)
-                    return new Reply(null);
-                var (root, id, mode) = request;
-                if (root == 0)
-                {
-                    changes.Reset();
-                    reader.registrations.Dispose();
-                    reader.registrations = new();
-                    return new Reply(null);
-                }
-                if (SearchWindow(root) is not { } surface)
-                    return new Reply(null);
-                Func<nint, nint, nint, bool>? watch =
-                    mode == ReadMode.Supplement
-                        ? null
-                        : (client, document, area) => changes.Observe(client, document, area, id);
-                var catalog = mode == ReadMode.Dedicated ? null : reader.registrations;
-                return new Reply(reader.ReadView(surface, watch, catalog));
-            }
-            catch (Exception)
-            {
-                return new Reply(null);
-            }
+            if (Parse(command) is not { } request)
+                return new(null);
+            var (root, id, mode) = request;
+            if (root == 0)
+                return Detach(changes);
+            if (SearchWindow(root) is not { } surface)
+                return new(null);
+            Func<nint, nint, nint, bool>? watch =
+                mode == ReadMode.Supplement
+                    ? null
+                    : (client, document, area) => changes.Observe(client, document, area, id);
+            var catalog = mode == ReadMode.Dedicated ? null : registrations;
+            return new(ReadView(surface, watch, catalog));
         }
+        catch (Exception)
+        {
+            return new(null);
+        }
+    }
+
+    private Reply Detach(ShellSearchChanges changes)
+    {
+        changes.Reset();
+        registrations.Dispose();
+        registrations = new();
+        return new(null);
     }
 
     private enum ReadMode
@@ -111,11 +117,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             )
             : null;
 
-    internal ShellLaunchHit Read(ShellLaunchTarget target)
+    internal ShellLaunchHit Read(ShellLaunchTarget target, bool includeOtherApps = false)
     {
         if (WindowBounds(target.Root, target.Process) is not { } surface)
             return ShellLaunchHit.Unresolved();
-        var view = ReadView(surface);
+        var view = ReadView(surface, catalog: includeOtherApps ? registrations : null);
         if (view is null)
             return ShellLaunchHit.Unresolved();
         var item = view.At(target.Point);

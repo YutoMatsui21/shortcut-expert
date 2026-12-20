@@ -115,70 +115,94 @@ internal static partial class Program
 
     private static void CheckGenericShellLaunch()
     {
+        Check("an existing foreground ends generic launch tracking", GenericExistingResult);
+        Check("a destroyed window does not prove a new launch", GenericDestroyedResult);
         Check(
-            "new app launch requires a verified creation and consumes the click once",
-            () =>
-            {
-                var identity = new LaunchIdentity("Fictional.Package_123456789abcd!App", true);
-                var item = new ShellLaunchItem(
-                    10,
-                    7,
-                    0,
-                    0,
-                    20,
-                    20,
-                    null,
-                    StandardAppLaunchRoute.SearchClick,
-                    false,
-                    identity
-                );
-                var click = new ShellLaunchClick();
-                var baseline = new TaskbarWindowBaseline(10, [new(15, 8, 1)]);
-                click.Down(new(item, 10, 100, "2026-12-17", Baseline: baseline));
-                click.Up(item, 120, 500);
-                click.Created(15, 8, 110);
-                Equal<ShellLaunchClick.Match?>(
-                    null,
-                    click.Foreground(new(15, null, 125, MatchedProcess: 8))
-                );
-                Equal(false, click.Waiting);
-                click.Created(16, 8, 130);
-                Equal<ShellLaunchClick.Match?>(
-                    null,
-                    click.Foreground(new(16, null, 135, MatchedProcess: 8))
-                );
+            "a generic launch requires both creation and foreground and records once",
+            GenericNewResult
+        );
+    }
 
-                click.Down(new(item, 10, 200, "2026-12-17"));
-                click.Up(item, 220, 500);
-                click.Created(15, 8, 230);
-                click.Destroyed(15);
-                Equal<ShellLaunchClick.Match?>(
-                    null,
-                    click.Foreground(new(15, null, 235, MatchedProcess: 8))
-                );
+    private static ShellLaunchItem GenericLaunchItem() =>
+        new(
+            10,
+            7,
+            0,
+            0,
+            20,
+            20,
+            null,
+            StandardAppLaunchRoute.SearchClick,
+            false,
+            new("Fictional.Package_123456789abcd!App", true)
+        );
 
-                click.Down(new(item, 10, 300, "2026-12-17"));
-                click.Up(item, 320, 500);
-                Equal<ShellLaunchClick.Match?>(
-                    null,
-                    click.Foreground(new(16, null, 325, MatchedProcess: 8))
-                );
-                Equal(true, click.Waiting);
-                click.Created(16, 8, 330);
-                Equal<ShellLaunchClick.Match?>(
-                    null,
-                    click.Foreground(new(16, StandardApp.Settings, 335, MatchedProcess: 8))
-                );
-                var proof =
-                    click.Foreground(new(16, null, 340, MatchedProcess: 8))?.Proof
-                    as AppLaunchProof;
-                Equal(item.Route, proof?.route);
-                Equal(StandardAppLaunchResult.NewWindow, proof?.result);
-                Equal<ShellLaunchClick.Match?>(
-                    null,
-                    click.Foreground(new(16, null, 350, MatchedProcess: 8))
-                );
-            }
+    private static void GenericExistingResult()
+    {
+        var item = GenericLaunchItem();
+        var click = new ShellLaunchClick();
+        var baseline = new TaskbarWindowBaseline(10, [new(15, 8, 1)]);
+        click.Down(new(item, 10, 100, "2026-12-17", Baseline: baseline));
+        click.Up(item, 120, 500);
+        click.Created(15, 8, 110);
+        Equal(true, click.ExistingActivation(new(15, null, 125)));
+        Equal(false, click.ExistingActivation(new(17, null, 125)));
+        click.ObserveForeground(15, 125);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(15, null, 125, MatchedProcess: 8))
+        );
+        Equal(false, click.Waiting);
+        click.Created(16, 8, 130);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(16, null, 135, MatchedProcess: 8))
+        );
+    }
+
+    private static void GenericDestroyedResult()
+    {
+        var item = GenericLaunchItem();
+        var click = new ShellLaunchClick();
+        click.Down(new(item, 10, 200, "2026-12-17"));
+        click.Up(item, 220, 500);
+        click.Created(15, 8, 230);
+        click.Destroyed(15);
+        click.ObserveForeground(15, 235);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(15, null, 235, MatchedProcess: 8))
+        );
+    }
+
+    private static void GenericNewResult()
+    {
+        var item = GenericLaunchItem();
+        var click = new ShellLaunchClick();
+        click.Down(new(item, 10, 300, "2026-12-17"));
+        click.Up(item, 320, 500);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(16, null, 325, MatchedProcess: 8))
+        );
+        Equal(true, click.Waiting);
+        click.Created(16, 8, 330);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(16, null, 331, MatchedProcess: 8))
+        );
+        click.ObserveForeground(16, 332);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(16, StandardApp.Settings, 335, MatchedProcess: 8))
+        );
+        var proof =
+            click.Foreground(new(16, null, 340, MatchedProcess: 8))?.Proof as AppLaunchProof;
+        Equal(item.Route, proof?.route);
+        Equal(StandardAppLaunchResult.NewWindow, proof?.result);
+        Equal<ShellLaunchClick.Match?>(
+            null,
+            click.Foreground(new(16, null, 350, MatchedProcess: 8))
         );
     }
 

@@ -4,29 +4,51 @@ namespace ShortcutExpert.Detection;
 // worker never holds up the dedicated view, even when it has to be restarted.
 internal sealed class SupplementalLaunchView<T>(
     Func<string, Task<T?>> query,
+    Func<T, bool>? usable = null,
     IDisposable? worker = null
 ) : IDisposable
     where T : class
 {
     private Task<T?>? read;
     private long revision = -1;
+    private int attempts;
 
-    internal SupplementalLaunchView(string mode)
-        : this(new UiaWorker(mode, 32768)) { }
+    internal SupplementalLaunchView(string mode, Func<T, bool> usable)
+        : this(new UiaWorker(mode, 32768), usable) { }
 
-    private SupplementalLaunchView(UiaWorker worker)
-        : this(command => worker.Read<T>(command), worker) { }
+    private SupplementalLaunchView(UiaWorker worker, Func<T, bool> usable)
+        : this(command => worker.Read<T>(command), usable, worker) { }
 
     internal void Poll(long current, Func<string> command)
     {
-        if (revision == current || read is { IsCompleted: false })
+        if (read is { IsCompleted: false })
             return;
-        revision = current;
+        if (revision != current)
+        {
+            revision = current;
+            attempts = 0;
+            read = null;
+        }
+        if (attempts >= 2 || Result is not null)
+            return;
+        attempts++;
         read = query(command());
     }
 
-    internal T? AtRevision(long current) =>
-        revision == current && read is { IsCompletedSuccessfully: true } ? read.Result : null;
+    private T? Result =>
+        read is { IsCompletedSuccessfully: true } completed
+        && completed.Result is { } result
+        && usable?.Invoke(result) != false
+            ? result
+            : null;
+
+    internal T? AtRevision(long current) => revision == current ? Result : null;
+
+    internal bool HasUnusableReply(long current) =>
+        revision == current
+        && read is { IsCompletedSuccessfully: true } completed
+        && completed.Result is not null
+        && Result is null;
 
     public void Dispose() => worker?.Dispose();
 }

@@ -399,6 +399,67 @@ internal static partial class ShellInspectionFixtures
             catch (COMException) { }
         }
         Check(FixtureTaskbarReferences() == 0);
+        GenericSearchTree();
+    }
+
+    [LibraryImport(Library)]
+    private static partial void FixtureGenericSearchApp(int enabled);
+
+    private static void GenericSearchTree()
+    {
+        var registration = new RegisteredLaunchApps(() =>
+            new ShortcutExpert.Tests.Program.ShellCatalogFixture([
+                new("Packaged", ShortcutExpert.Tests.Program.FixturePackage),
+            ])
+        );
+        using var reader = new ShellSearchInspection(
+            () => new(FixtureShellAutomation()),
+            registration
+        );
+        FixtureGenericSearchApp(1);
+        try
+        {
+            FixtureShellTree(ShellTree.SearchReady);
+            var target = TestTarget();
+            var hit = reader.Read(target, includeOtherApps: true);
+            Check(
+                hit.Item?.Identity
+                    == new LaunchIdentity(
+                        ShortcutExpert.Tests.Program.FixturePackage.ToUpperInvariant(),
+                        true
+                    )
+            );
+            Check(reader.Read(target).Item is null);
+            FixtureShellTree(ShellTree.SearchWrongCaption);
+            Check(reader.Read(target, includeOtherApps: true).Item is null);
+            FixtureShellTree(ShellTree.SearchExternalOverlap);
+            Check(reader.Read(target, includeOtherApps: true).Item is null);
+            Check(FixtureTaskbarReferences() == 1);
+            SearchWorkerRejectsUnusableRequests(reader);
+        }
+        finally
+        {
+            FixtureGenericSearchApp(0);
+        }
+    }
+
+    private static void SearchWorkerRejectsUnusableRequests(ShellSearchInspection reader)
+    {
+        using var changes = new ShellSearchChanges();
+        string signal = Guid.NewGuid().ToString("N");
+        foreach (
+            string command in new[]
+            {
+                "1",
+                "1 invalid",
+                $"x {signal} generic",
+                $"1 {signal} other",
+                $"1 {signal} supplement",
+                $"1 {signal} generic",
+                $"0 {signal}",
+            }
+        )
+            Check(reader.ReadCommand(command, changes).View is null);
     }
 
     private static void SearchCards(ShellSearchInspection reader)

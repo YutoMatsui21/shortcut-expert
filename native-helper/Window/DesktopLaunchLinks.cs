@@ -6,7 +6,7 @@ namespace ShortcutExpert.Detection;
 
 // An executable target alone could be a shortcut to a document, a URL or a
 // specific page. Only a unique, argument-free Programs link proves app launch.
-internal sealed class DesktopLaunchLinks : IDisposable
+internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) : IDisposable
 {
     private static readonly EnumerationOptions traversal = new()
     {
@@ -35,14 +35,9 @@ internal sealed class DesktopLaunchLinks : IDisposable
         }
     }
 
-    private static Dictionary<string, string?> ReadPrograms()
+    private Dictionary<string, string?> ReadPrograms()
     {
-        var roots = new[]
-        {
-            Environment.SpecialFolder.Programs,
-            Environment.SpecialFolder.CommonPrograms,
-        }
-            .Select(Environment.GetFolderPath)
+        var roots = (programs ?? ProgramFolders())
             .Where(Directory.Exists)
             .Distinct(StringComparer.OrdinalIgnoreCase);
         var links = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -57,6 +52,12 @@ internal sealed class DesktopLaunchLinks : IDisposable
         }
         return links;
     }
+
+    private static IEnumerable<string> ProgramFolders() =>
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+        ];
 
     private static bool ReadLink(dynamic scripts, string path, string image)
     {

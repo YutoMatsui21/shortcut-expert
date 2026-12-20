@@ -6,10 +6,11 @@ namespace ShortcutExpert.Detection;
 
 internal static class LaunchIdentityWindow
 {
-    internal static bool Matches(nint window, LaunchIdentity identity)
+    internal static bool Matches(nint window, LaunchIdentity identity, bool requireVisible = true)
     {
         if (
-            !StandardAppWindow.IsVisibleRoot(window) || StandardAppWindow.ShellLaunchSurface(window)
+            (requireVisible && !StandardAppWindow.IsVisibleRoot(window))
+            || StandardAppWindow.ShellLaunchSurface(window)
         )
             return false;
         string? image = StandardAppWindow.Image(window);

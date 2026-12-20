@@ -47,6 +47,7 @@ static InputHook mouse_hook, key_hook;
 static EventHook event_hook;
 static unsigned tick;
 static int standard_windows;
+static int generic_window_ready;
 static wchar_t windows_directory[520];
 extern char __ImageBase;
 
@@ -54,6 +55,8 @@ EXPORT void FixtureStandardWindows(const wchar_t *directory) {
     standard_windows = directory != NULL;
     if (directory) wcscpy_s(windows_directory, 520, directory);
 }
+
+EXPORT void FixtureNewAppWindow(int ready) { generic_window_ready = ready; }
 
 EXPORT void FixtureTargets(Handle front, Handle logical_hit, Handle physical_hit) {
     foreground = front;
@@ -127,7 +130,7 @@ EXPORT int EnumWindows(WindowCallback callback, Handle data) {
     if (standard_windows) {
         for (Handle window = 710; window <= 722; window++)
             if (!callback(window, data)) return 0;
-        return 1;
+        return !generic_window_ready || callback(723, data);
     }
     return callback(root, data) && callback(other, data);
 }
@@ -174,8 +177,12 @@ EXPORT Handle FindWindowW(const wchar_t *class_name, const wchar_t *name) {
 }
 EXPORT Handle WindowFromPoint(Point point) { return logical; }
 EXPORT Handle WindowFromPhysicalPoint(Point point) { return physical; }
+static int FixtureAppVisible(Handle window) {
+    return window == 723 ? generic_window_ready : window != 716;
+}
+
 EXPORT int IsWindowVisible(Handle window) {
-    if (standard_windows && window >= 710 && window <= 722) return window != 716;
+    if (standard_windows && window >= 710 && window <= 723) return FixtureAppVisible(window);
     return window == 620 ? FixtureTrayVisible() :
         (window == root && !root_destroyed && !root_hidden) || window == other;
 }
@@ -197,8 +204,13 @@ EXPORT int GetPhysicalCursorPos(Point *point) {
     return 1;
 }
 
+static int IsFixtureApp(Handle window) {
+    if (window == 723) return generic_window_ready;
+    return window == 2 || (window >= 710 && window <= 722);
+}
+
 EXPORT unsigned GetWindowThreadProcessId(Handle window, unsigned *pid) {
-    if (standard_windows && (window == 2 || (window >= 710 && window <= 722))) {
+    if (standard_windows && IsFixtureApp(window)) {
         *pid = window == 719 ? 2 : (unsigned)window;
         return window == 717 ? 0 : 1;
     }
@@ -250,24 +262,37 @@ EXPORT int DwmGetWindowAttribute(Handle window, unsigned attribute, void *value,
 }
 
 Handle FixtureOpenProcess(unsigned access, int inherit, unsigned pid) {
-    if (standard_windows && pid >= 710 && pid <= 722) return pid == 721 ? 0 : pid;
+    if (standard_windows && pid >= 710 && pid <= 723) return pid == 721 ? 0 : pid;
     return pid == target_pid;
 }
 EXPORT int QueryFullProcessImageNameW(Handle handle, unsigned flags, wchar_t *path, int *size) {
-    const wchar_t *relative;
-    switch (handle) {
-        case 710: case 718: case 720: relative = L"explorer.exe"; break;
-        case 711: relative = L"ImmersiveControlPanel\\SystemSettings.exe"; break;
-        case 712: relative = L"System32\\Taskmgr.exe"; break;
-        case 713: relative = L"System32\\ApplicationFrameHost.exe"; break;
-        case 714: relative = L"SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe"; break;
-        case 715: relative = L"SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe"; break;
-        default: return 0;
-    }
+    static const wchar_t *const images[] = {
+        L"explorer.exe", L"ImmersiveControlPanel\\SystemSettings.exe", L"System32\\Taskmgr.exe",
+        L"System32\\ApplicationFrameHost.exe",
+        L"SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe",
+        L"SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe",
+        NULL, NULL, L"explorer.exe", NULL, L"explorer.exe", NULL, NULL, L"Fictional\\Example.exe",
+    };
+    if (handle < 710 || handle > 723) return 0;
+    const wchar_t *relative = images[handle - 710];
+    if (!relative) return 0;
     int length = swprintf_s(path, (size_t)*size, L"%ls\\%ls", windows_directory, relative);
     if (length < 0) return 0;
     *size = length;
     return 1;
+}
+
+EXPORT int GetApplicationUserModelId(Handle process, unsigned *size, wchar_t *app_id) {
+    const wchar_t *id = L"Fictional.Package_123456789abcd!App";
+    if (process != 711 && process != 723) return 15703;
+    unsigned required = (unsigned)wcslen(id) + 1;
+    if (*size < required) {
+        *size = required;
+        return 122;
+    }
+    wcscpy_s(app_id, *size, id);
+    *size = required;
+    return 0;
 }
 int FixtureCloseHandle(Handle handle) { return 1; }
 

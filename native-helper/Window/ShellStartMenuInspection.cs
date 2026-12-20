@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Automation;
 using static NativeMethods;
@@ -64,7 +65,23 @@ internal sealed class ShellStartMenuInspection
             .Where(action => action.App is not null || action.Identity is not null)
             .Select(action => Item(surface, action))
             .ToArray();
-        return new(surface.Root.ToInt64(), items, FindOverlaps(actions));
+        return new(surface.Root.ToInt64(), items, FindOverlaps(actions))
+        {
+            Layout = LayoutSignature(entries),
+        };
+    }
+
+    private static string LayoutSignature(Entry[] entries)
+    {
+        // Compare snapshots from separate workers without sending unrelated captions.
+        var layout = entries.Select(item => new
+        {
+            item.Id,
+            item.Caption,
+            Bounds = ToScreenRectangle(item.Bounds),
+            item.IsListItem,
+        });
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(layout)));
     }
 
     private readonly record struct StartAction(
