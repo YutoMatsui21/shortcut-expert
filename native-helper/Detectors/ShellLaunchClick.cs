@@ -1,5 +1,14 @@
 namespace ShortcutExpert.Detection;
 
+internal sealed record LaunchIdentity(string Value, bool Packaged);
+
+internal readonly record struct LaunchForeground(
+    nint Window,
+    StandardApp? App,
+    uint At,
+    uint MatchedProcess = 0
+);
+
 internal sealed record ShellLaunchItem(
     long Root,
     uint Process,
@@ -7,9 +16,10 @@ internal sealed record ShellLaunchItem(
     int Top,
     int Right,
     int Bottom,
-    StandardApp App,
+    StandardApp? App,
     StandardAppLaunchRoute Route,
-    bool DoubleClick
+    bool DoubleClick,
+    LaunchIdentity? Identity = null
 )
 {
     internal bool Contains(NativeMethods.Point point) =>
@@ -31,27 +41,32 @@ internal sealed class ShellLaunchClick
         NativeMethods.Point Point = default
     );
 
-    internal sealed record Match(StandardAppLaunchProof Proof, string Date);
+    internal sealed record Match(IndependentProof Proof, string Date);
 
     private Press? press;
     private Press? firstClick;
     private Press? released;
+    private uint releasedAt;
+    private readonly Dictionary<nint, uint> created = new();
 
     internal bool Waiting => released is not null;
     internal bool StartResultPending => released?.Item.Route == StandardAppLaunchRoute.StartClick;
     internal bool SearchResultPending => released?.Item.Route == StandardAppLaunchRoute.SearchClick;
     internal bool Pressed => press is not null;
     internal ShellLaunchItem? PressedItem => press?.Item;
+    internal LaunchIdentity? PendingIdentity => released?.Item.Identity;
 
     internal void Reset()
     {
         press = released = null;
         firstClick = null;
+        created.Clear();
     }
 
     internal void Down(Press? value)
     {
         released = null;
+        created.Clear();
         if (value?.Item != firstClick?.Item)
             firstClick = null;
         press = value;
@@ -87,7 +102,27 @@ internal sealed class ShellLaunchClick
         }
         firstClick = null;
         released = pending;
+        releasedAt = at;
     }
+
+    internal void Created(nint window, uint process, uint at)
+    {
+        if (
+            PendingIdentity is null
+            || process == 0
+            || !Within(at, releasedAt, MenuResultDeadlineMs)
+        )
+            return;
+        if (created.Count >= 32)
+            Reset();
+        else
+            created.TryAdd(window, process);
+    }
+
+    internal void Destroyed(nint window) => created.Remove(window);
+
+    private bool IsNewWindow(nint window, uint process) =>
+        created.TryGetValue(window, out uint owner) && owner == process;
 
     private bool SecondClick(Press next, uint limit, int width, int height) =>
         firstClick is { } previous
@@ -97,39 +132,67 @@ internal sealed class ShellLaunchClick
         && Math.Abs((long)next.Point.Y - previous.Point.Y) <= height / 2;
 
     internal Match? Foreground(
-        nint target,
-        StandardApp? app,
-        uint at,
+        LaunchForeground target,
         Action<WindowDiagnosticReason>? diagnostic = null
     )
     {
         if (released is not { } pending)
             return null;
+        if (Expired(pending, target.At, diagnostic))
+            return null;
+        if (!NewForeground(pending, target) || Proof(pending, target) is not { } proof)
+            return null;
+        Reset();
+        return new(proof, pending.Date);
+    }
+
+    private bool Expired(Press pending, uint at, Action<WindowDiagnosticReason>? diagnostic)
+    {
         uint deadline = (uint)(
             StartResultPending || SearchResultPending ? MenuResultDeadlineMs : ResultDeadlineMs
         );
-        if (!Within(at, pending.At, deadline))
-        {
-            if (StartResultPending)
-                diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);
-            if (SearchResultPending)
-                diagnostic?.Invoke(WindowDiagnosticReason.SearchResultExpired);
-            Reset();
-            return null;
-        }
-        if (pending.Item.App != app || target == 0 || target == pending.Before)
-            return null;
+        if (Within(at, pending.At, deadline))
+            return false;
+        if (StartResultPending)
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);
+        if (SearchResultPending)
+            diagnostic?.Invoke(WindowDiagnosticReason.SearchResultExpired);
         Reset();
-        return new(
-            new(
-                pending.Item.App,
-                pending.Item.Route,
-                StandardAppLaunchResult.ForegroundConfirmed,
-                unchecked((int)(at - pending.At))
-            ),
-            pending.Date
-        );
+        return true;
     }
+
+    private static bool NewForeground(Press pending, LaunchForeground target) =>
+        target.Window != 0 && target.Window != pending.Before;
+
+    private IndependentProof? Proof(Press pending, LaunchForeground target)
+    {
+        var route = pending.Item.Route;
+        long age = unchecked(target.At - pending.At);
+        if (pending.Item.App is { } standard)
+            return standard == target.App
+                ? new StandardAppLaunchProof(
+                    standard,
+                    route,
+                    StandardAppLaunchResult.ForegroundConfirmed,
+                    age
+                )
+                : null;
+        if (!GenericMatch(pending, target))
+            return null;
+        if (IsNewWindow(target.Window, target.MatchedProcess))
+            return new AppLaunchProof(route, StandardAppLaunchResult.NewWindow, age);
+        // An identified existing window is the result of this click, not an interim state.
+        Reset();
+        return null;
+    }
+
+    private static bool GenericMatch(Press pending, LaunchForeground target) =>
+        pending.Item.Route
+            is StandardAppLaunchRoute.StartClick
+                or StandardAppLaunchRoute.SearchClick
+        && pending.Item.Identity is not null
+        && target.App is null
+        && target.MatchedProcess != 0;
 
     private static bool Within(uint time, uint start, uint limit) =>
         unchecked(time - start) <= limit;

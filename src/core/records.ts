@@ -196,6 +196,8 @@ export function recordsReadModel(
     query: { ...query },
     rows,
     summary,
+    appLaunches: aggregate(records, ["W18"], ranges.from, ranges.to).metrics
+      .mouse,
     previous,
     comparison,
   };

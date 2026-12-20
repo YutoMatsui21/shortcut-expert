@@ -31,6 +31,7 @@ internal sealed record IndependentResultsEvidence(
 [JsonDerivedType(typeof(IndependentCloseProof), "close")]
 [JsonDerivedType(typeof(IndependentTaskbarProof), "taskbar")]
 [JsonDerivedType(typeof(StandardAppLaunchProof), "standard-app-launch")]
+[JsonDerivedType(typeof(AppLaunchProof), "app-launch")]
 internal abstract record IndependentProof;
 
 internal sealed record IndependentSwitchProof(
@@ -373,6 +374,12 @@ internal sealed record CandidateState(string state, bool? arranged = null);
 
 namespace ShortcutExpert.Detection
 {
+    internal sealed record AppLaunchProof(
+        StandardAppLaunchRoute route,
+        StandardAppLaunchResult result,
+        long inputAgeMs
+    ) : IndependentProof;
+
     internal sealed record StandardAppLaunchProof(
         StandardApp app,
         StandardAppLaunchRoute route,

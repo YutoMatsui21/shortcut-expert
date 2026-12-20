@@ -33,6 +33,7 @@ internal static partial class Program
             SearchViewLaunch();
             SearchViewInvalidation();
             SearchViewRetriesAreBounded();
+            GenericLaunchItems();
             StaleAndCompetingInput();
             TaskbarLaunchObservation();
         }
@@ -43,6 +44,48 @@ internal static partial class Program
             FixtureState(SW_SHOWNORMAL, 0);
             FixturePointer(10, 10);
         }
+    }
+
+    private static void GenericLaunchItems()
+    {
+        const string image = @"C:\Example.exe";
+        Equal(true, DesktopLaunchLinks.IsDirect(image.ToUpperInvariant(), "", image));
+        Equal(false, DesktopLaunchLinks.IsDirect(image, "document.txt", image));
+        Equal(false, DesktopLaunchLinks.IsDirect(image, "https://example.invalid", image));
+        Equal(false, DesktopLaunchLinks.IsDirect(image, null, image));
+        Equal("Fictional", ShellSearchApp.GenericTitle("Fictional, App", ["Fictional", "App"]));
+        Equal(
+            "Fictional",
+            ShellSearchApp.GenericTitle("Fictional, アプリ", ["Fictional", "アプリ"])
+        );
+        foreach (string kind in new[] { "Folder", "File", "Web", "System", "Settings" })
+            Equal<string?>(
+                null,
+                ShellSearchApp.GenericTitle($"Fictional, {kind}", ["Fictional", kind])
+            );
+        Equal<string?>(null, ShellSearchApp.GenericTitle("Fictional, App", ["Unrelated", "App"]));
+        Equal<LaunchIdentity?>(null, RegisteredLaunchApps.Identity("Fictional", @"C:\example.txt"));
+        Equal<LaunchIdentity?>(
+            null,
+            RegisteredLaunchApps.Identity("Microsoft.Windows.Explorer", @"C:\Windows\explorer.exe")
+        );
+        Equal(true, RegisteredLaunchApps.Identity("Fictional_123456789abcd!App", null)?.Packaged);
+
+        var bounds = new System.Windows.Rect(0, 0, 20, 20);
+        var tile = new ShellStartMenuInspection.Entry("W~Example", "Example", bounds, true);
+        var identity = new LaunchIdentity(image, false);
+        LaunchIdentity? Registered(string id, string name) =>
+            id == "W~Example" && name == "Example" ? identity : null;
+        var view = ShellStartMenuInspection.BuildView((10, 7), [tile], new(), Registered);
+        Equal(identity, view.At(new() { X = 10, Y = 10 })?.Identity);
+        var folder = tile with { Id = "folder", IsListItem = false };
+        var obscured = ShellStartMenuInspection.BuildView(
+            (10, 7),
+            [tile, folder],
+            new(),
+            Registered
+        );
+        Equal<ShellLaunchItem?>(null, obscured.At(new() { X = 10, Y = 10 }));
     }
 
     private static void StandardWindowIdentity()
@@ -575,8 +618,7 @@ internal static partial class Program
         Equal(false, catalog.ContainsKey("設定"));
         Equal(StandardApp.Settings, catalog["Settings"]);
         var view = ShellStartMenuInspection.BuildView(
-            StartSurface,
-            714,
+            (StartSurface, 714),
             [
                 new("", "Settings", new System.Windows.Rect(0, 0, 20, 20)),
                 new("", "Other", new System.Windows.Rect(10, 10, 20, 20)),

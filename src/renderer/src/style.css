@@ -1258,7 +1258,7 @@ kbd {
     gap: 16px;
   }
   .record-counts {
-    height: 126px;
+    min-height: 126px;
     padding: 16px;
   }
   .record-counts dl {

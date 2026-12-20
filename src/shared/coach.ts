@@ -19,6 +19,7 @@ export type OperationId =
   | "W12"
   | "W13"
   | "W14"
+  | "W18"
   | StandardAppLaunch["id"];
 export type Bounds = { x: number; y: number; width: number; height: number };
 export type Observation = {
@@ -49,6 +50,12 @@ export type WindowEvidenceResult = {
   twoDisplayLayoutConfirmed?: boolean;
 };
 export type IndependentProof =
+  | {
+      kind: "app-launch";
+      route: "start-click" | "search-click";
+      result: "new-window";
+      inputAgeMs: number;
+    }
   | {
       kind: "standard-app-launch";
       app: StandardApp;

@@ -28,7 +28,14 @@ import { isNormalBounds } from "../shared/window.ts";
 import { fileExists } from "./storage-files.ts";
 import type { LegacyImport } from "./storage-migration.ts";
 
-const ids = [...operations.map((op) => op.id), "W12", "W13", "W14"];
+const ids = [
+  ...new Set([
+    ...operations.map((op) => op.id),
+    ...recordOperations,
+    "W13",
+    "W14",
+  ]),
+];
 const check = (ok: unknown, message: string): void => {
   if (!ok) throw new Error(message);
 };

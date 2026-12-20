@@ -12,6 +12,14 @@ internal static class ShellSearchApp
 
     internal static bool HasTargetName(string name) => App(Parts(name)[0]) is not null;
 
+    internal static bool HasGenericAppType(string caption) =>
+        Parts(caption) is [_, "App" or "アプリ"];
+
+    internal static string? GenericTitle(string caption, IReadOnlyList<string> text) =>
+        text.Count == 2 && HasGenericAppType(caption) && SameLabel(Parts(caption), text)
+            ? text[0]
+            : null;
+
     internal static ShellSearchSection Section(nint parent) =>
         parent != 0
         && ShellAutomationTree.Type(parent) == 50026

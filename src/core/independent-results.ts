@@ -22,6 +22,7 @@ const simpleCategories = {
   close: 6,
   taskbar: 7,
   "standard-app-launch": 8,
+  "app-launch": 8,
 } as const;
 function category(value: IndependentProof): number {
   if (value.kind === "state") return value.action === "maximize" ? 2 : 3;

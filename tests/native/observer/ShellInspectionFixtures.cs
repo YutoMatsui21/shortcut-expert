@@ -294,8 +294,7 @@ internal static partial class ShellInspectionFixtures
     {
         var bounds = new Rect(0, 0, 40, 40);
         var view = ShellStartMenuInspection.BuildView(
-            Window,
-            Owner,
+            (Window, Owner),
             [
                 new("P~" + SettingsId, "設定、システム", bounds, IsListItem: true),
                 new(

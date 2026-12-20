@@ -124,6 +124,7 @@ internal static partial class Program
         {
             CheckSessionAllocator();
             CheckStandardAppLaunch();
+            CheckGenericShellLaunch();
             CheckMaximizeSources();
             CheckMouseInputAge();
             CheckInjectedInput();

@@ -63,6 +63,8 @@ node $runner @shell '--case=settings' --repeat=2
 
 経路を変える場合は `search-recent-`（新着順）、`search-top-`（トップ アプリ）、`start-pinned-`（ピン留め済み）、`start-all-`（すべて）のいずれかに `settings-click`、`explorer-click`、`task-manager-click` を続けて指定する。検索の2領域に同じアプリがある場合は指定した領域で座標を解決する。Windowsが対象を表示していない試行は読み取り段階で止まる。
 
+`start-app-click`・`search-app-click` は、一時登録した専用ショートカットから試験アプリを起動し、前面化・W18のSQLite記録1件・通知なし・復旧を照合する。試行ごとに別の試験アプリを登録する。
+
 [ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。複数の代表経路は `--regression`、必要な操作だけ試す場合は `--case` を使う。E2E経路は入力回数や WinEvent などの観測条件を定義し、記録する操作と入力種別は既存の受入ケースを参照する。
 
 | 区分           | 経路と成立条件                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

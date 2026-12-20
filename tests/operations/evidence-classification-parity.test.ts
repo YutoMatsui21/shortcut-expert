@@ -61,7 +61,8 @@ function legacy(proof: IndependentProof): CandidateV2 {
       };
       break;
     case "standard-app-launch":
-      throw new Error("Standard app launches have no legacy evidence");
+    case "app-launch":
+      throw new Error("App launches have no legacy evidence");
   }
   return { ...base, route: proof.route, evidence };
 }

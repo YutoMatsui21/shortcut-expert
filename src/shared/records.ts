@@ -72,6 +72,7 @@ export type RecordsReadModel = {
     comparison: RecordComparison;
   })[];
   summary: RecordMetrics;
+  appLaunches: number | null;
   previous: RecordMetrics;
   comparison: RecordComparison;
 };

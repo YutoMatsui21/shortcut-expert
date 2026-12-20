@@ -21,6 +21,8 @@ export function classifyProof(
       return classifyCloseProof(proof);
     case "taskbar":
       return classifyTaskbarProof(proof);
+    case "app-launch":
+      return { operation: "W18", shortcut: null, monitor: null };
     case "standard-app-launch": {
       const { id, keys } = standardAppLaunches[proof.app];
       return { operation: id, shortcut: keys.join(" + "), monitor: null };

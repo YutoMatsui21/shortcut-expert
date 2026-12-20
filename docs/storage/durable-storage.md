@@ -17,6 +17,7 @@
 - SQLiteはElectron同梱`node:sqlite`、専用Workerの**単一writer接続、WAL・`synchronous=FULL`**を使用。Workerと必要chunkをASARからunpackし、DBはASAR外へ置く。保存root単位のOS named pipeで複数writerを排他し、pipeへ記録を流さない。
 - 日別の集計は**自動削除せず全期間を保持**。画面向けの有界queryは最大60暦日（直近7／30日と比較対象を含む）。全履歴をRendererへ転送しない。
 - 保存可能な旧操作IDと**現行UIの8操作**は別概念。旧IDは移行・互換のため保持し、表示対象や「検出可能」の判定へ自動追加しない。
+- W18はその他のアプリの起動回数を同じ日別集計に保存する。アプリ別に分けず、ショートカットの学習・使用率とは別の集計として返す。
 
 ## 2. transactionと冪等な再送
 

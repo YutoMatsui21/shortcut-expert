@@ -221,20 +221,55 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         return $"{type}:{label}:{(canonicalId ? "known-id" : "other-id")}:{(node.Visible ? "visible" : "hidden")}";
     }
 
-    internal async Task Launch()
+    internal async Task Launch(SearchLaunchAcceptance? acceptance = null)
     {
-        bool search = route is "search" or "search-click";
+        bool search = route is "search" or "search-click" or "search-app-click";
         trial.Stage = "menu-already-open";
         Require(ShellSurface.MenusClosed());
         // Start and Search publish the registered fixture asynchronously after SHCNE_CREATE.
         await Task.Delay(20000);
         await OpenMenu(search);
+        if (route == "search-app-click" && acceptance is not null)
+        {
+            await LaunchGenericSearch(acceptance);
+            return;
+        }
         var item = await ResolveItem(search);
         if (!search && item == null)
             item = await ReopenStart();
         if (item == null)
             throw new InvalidOperationException();
-        await LaunchItem(search, item);
+        await LaunchItem(search, item, acceptance);
+    }
+
+    private async Task LaunchGenericSearch(SearchLaunchAcceptance acceptance)
+    {
+        trial.Stage = "search-generic-result";
+        var point = await acceptance.Locate(host, trial.App.Executable, 0, generic: true);
+        if (
+            point is null
+            && await SearchResult.ReadBox(host, Label) is { Focused: true, Matches: true }
+        )
+        {
+            trial.Stage = "search-generic-refresh";
+            await trial.Input(foreground, FixtureGesture.Shortcut("space", [0x20]));
+            await trial.Input(foreground, FixtureGesture.Shortcut("backspace", [0x08]));
+            Require(await SearchResult.ReadBox(host, Label) is { Focused: true, Matches: true });
+            trial.Stage = "search-generic-result";
+            point = await acceptance.Locate(host, trial.App.Executable, 0, generic: true);
+        }
+        trial.Guard(foreground);
+        Require(point.HasValue && trial.App.Stopped);
+        var hit = point.GetValueOrDefault();
+        Require(GetAncestor(WindowFromPhysicalPoint(hit), 2) == host && acceptance.Current());
+        using var permit = acceptance.Permit(host, hit);
+        Require(permit is not null);
+        trial.Stage = "search-generic-click";
+        await trial.Input(
+            foreground,
+            FixtureGesture.ClickOther(hit, host, searchPointCurrent: acceptance.Current)
+        );
+        await ConfirmLaunch();
     }
 
     private async Task<ShellNode?> ReopenStart()
@@ -267,33 +302,33 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             await TypeQuery();
     }
 
-    private async Task LaunchItem(bool search, ShellNode item)
+    private async Task LaunchItem(bool search, ShellNode item, SearchLaunchAcceptance? acceptance)
     {
         trial.Stage = "menu-launch";
         trial.Guard(foreground);
         trial.Stage = "menu-hit";
         Require(trial.App.Stopped && item.InWindow(host));
         trial.Stage = "menu-invoke";
-        if (route == "search-click")
-            await ClickSearch(item);
+        if (route is "search-click" or "search-app-click")
+            await ClickSearch(item, acceptance);
         else if (search)
             await InvokeSearch(item);
         else
         {
             var title = item.Tree().Single(n => n.Name == Label && n.VisibleText);
-            await ClickMenuItem(title, ShellPoint.Start);
+            await ClickMenuItem(title, ShellPoint.Start, acceptance: acceptance);
         }
         await ConfirmLaunch();
     }
 
-    private async Task ClickSearch(ShellNode item)
+    private async Task ClickSearch(ShellNode item, SearchLaunchAcceptance? acceptance)
     {
         trial.Stage = "search-clickable-point";
         trial.Guard(foreground);
         var point = await Task.Run(() => SearchResult.ClickablePoint(host, item, Label))
             .WaitAsync(TimeSpan.FromSeconds(4));
         Require(point.HasValue);
-        await ClickMenuItem(item, ShellPoint.Search, point.GetValueOrDefault());
+        await ClickMenuItem(item, ShellPoint.Search, point.GetValueOrDefault(), acceptance);
     }
 
     private async Task InvokeSearch(ShellNode item)
@@ -343,7 +378,8 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
     private async Task ClickMenuItem(
         ShellNode node,
         ShellPoint target,
-        E2EWin32.Point? clickable = null
+        E2EWin32.Point? clickable = null,
+        SearchLaunchAcceptance? acceptance = null
     )
     {
         string step = target switch
@@ -357,15 +393,22 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         Require(trial.App.Stopped && node.InWindow(host));
         using var reader = new TaskbarPointReader(trial.App.AppId, target);
         var point = clickable ?? node.Center;
+        PrepareMenuPoint(reader, point);
+        var click = FixtureGesture.ClickOther(point, host);
+        click.TaskbarPoint = reader;
+        using var permit = acceptance?.Permit(host, point);
+        Require(acceptance is null || permit is not null);
+        trial.Stage = step + "-click";
+        await trial.Input(foreground, click);
+    }
+
+    private void PrepareMenuPoint(TaskbarPointReader reader, E2EWin32.Point point)
+    {
         if (reader.Prepare(host, point) is { } issue)
         {
             trial.Stage = issue;
             throw new InvalidOperationException();
         }
-        var click = FixtureGesture.ClickOther(point, host);
-        click.TaskbarPoint = reader;
-        trial.Stage = step + "-click";
-        await trial.Input(foreground, click);
     }
 
     private async Task TypeQuery()

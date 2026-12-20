@@ -111,9 +111,15 @@ internal sealed class ShellMouseLaunchObserver(
     {
         nint root = RootAt(data.Point);
         if (SearchAt(root) is { } found)
-            return SearchButton(message, data, found);
+        {
+            SearchButton(message, data, found);
+            return true;
+        }
         if (StartAt(root, data.Point) is { } menu)
-            return StartButton(message, data, menu);
+        {
+            StartButton(message, data, menu);
+            return true;
+        }
         var sample = CurrentHit(root);
         return message switch
         {
@@ -147,48 +153,56 @@ internal sealed class ShellMouseLaunchObserver(
         return root == menu.Root ? menu : null;
     }
 
-    private bool StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
+    private void StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
     {
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
-            return PressLaunchItem(data, sample);
+        {
+            PressLaunchItem(data, sample);
+            return;
+        }
         if (message == WM_LBUTTONUP)
         {
             if (click.PressedItem?.Route == StandardAppLaunchRoute.StartClick)
-                return ReleaseLaunchItem(data, sample, menu.Root);
+            {
+                ReleaseLaunchItem(data, sample, menu.Root);
+                return;
+            }
             if (click.StartResultPending)
-                return false;
+                return;
         }
         // A non-launch click can expand a folder or switch views. Invalidate
         // on both edges so reads begun while it was down cannot be reused.
         InvalidateStart();
         click.Reset();
-        return false;
     }
 
-    private bool SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
+    private void SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
     {
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
         {
             searchPressRevision = menu.Revision;
-            return PressLaunchItem(data, sample);
+            PressLaunchItem(data, sample);
+            return;
         }
         if (message == WM_LBUTTONUP && PressedSearch())
-            return ReleaseLaunchItem(
+        {
+            ReleaseLaunchItem(
                 data,
                 menu.Revision == searchPressRevision ? sample : null,
                 menu.Root
             );
+            return;
+        }
         if (message == WM_LBUTTONUP && click.SearchResultPending)
-            return false;
+            return;
         if (message == WM_LBUTTONDOWN)
             Diagnostic?.Invoke(WindowDiagnosticReason.SearchPressWithoutView);
         // Filter clicks and wheel input may change a row before UIA publishes
         // its new position or identity.
         menu.Invalidate();
         click.Reset();
-        return false;
     }
 
     private bool PressedSearch() => click.PressedItem?.Route == StandardAppLaunchRoute.SearchClick;
@@ -196,11 +210,29 @@ internal sealed class ShellMouseLaunchObserver(
     internal void WindowEvent(Observer.WindowEvent notification)
     {
         search?.WindowEvent(notification);
+        LaunchWindowLifecycle(notification);
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND && PendingShellResult())
             ConfirmActive();
         if (start is not { } menu)
             return;
         StartMenuEvent(menu, notification);
+    }
+
+    private void LaunchWindowLifecycle(Observer.WindowEvent notification)
+    {
+        if (click.PendingIdentity is null || !notification.IsWindow)
+            return;
+        var (kind, window, _, _) = notification;
+        if (kind == EVENT_OBJECT_DESTROY)
+            click.Destroyed(window);
+        if (kind == EVENT_OBJECT_CREATE && GetAncestor(window, GA_ROOT) == window)
+            TrackCreatedWindow(window, notification.Time);
+    }
+
+    private void TrackCreatedWindow(nint window, uint at)
+    {
+        if (GetWindowThreadProcessId(window, out var process) != 0)
+            click.Created(window, process, at);
     }
 
     private bool PendingShellResult() => click.SearchResultPending || click.StartResultPending;
@@ -430,10 +462,13 @@ internal sealed class ShellMouseLaunchObserver(
             return;
         nint target = GetForegroundWindow();
         var actual = StandardAppWindow.Identify(target);
+        uint matchedProcess = actual is null ? GenericMatch(target) : 0;
         if (GetForegroundWindow() != target)
             return;
         uint time = unchecked((uint)clock());
-        if (click.Foreground(target, actual, time, Diagnostic) is not { } match)
+        if (
+            click.Foreground(new(target, actual, time, matchedProcess), Diagnostic) is not { } match
+        )
             return;
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchResultMatched);
         int transaction = session.Allocator(generation)();
@@ -452,6 +487,15 @@ internal sealed class ShellMouseLaunchObserver(
             );
         Reset();
     }
+
+    private uint GenericMatch(nint target) =>
+        click.PendingIdentity is { } identity
+        && GetWindowThreadProcessId(target, out uint process) != 0
+        && LaunchIdentityWindow.Matches(target, identity)
+        && GetWindowThreadProcessId(target, out uint current) != 0
+        && current == process
+            ? process
+            : 0;
 
     public void Dispose()
     {

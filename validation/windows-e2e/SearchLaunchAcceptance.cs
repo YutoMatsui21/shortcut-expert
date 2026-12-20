@@ -84,7 +84,7 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     internal EventWaitHandle? Permit(nint host, Point point) =>
         SearchClickPermit.Issue(scope, host, point.X, point.Y);
 
-    internal async Task<Point?> Locate(nint host, string app, int section)
+    internal async Task<Point?> Locate(nint host, string app, int section, bool generic = false)
     {
         changed ??= new EventWaitHandle(
             false,
@@ -106,7 +106,7 @@ internal sealed class SearchLaunchAcceptance : IDisposable
                 if (line is null || line.Length > 32768)
                     return null;
                 using var response = JsonDocument.Parse(line);
-                if (Target(response.RootElement, app, section) is { } match && Current())
+                if (Target(response.RootElement, app, section, generic) is { } match && Current())
                     return match;
                 await Task.Delay(100, deadline.Token);
             }
@@ -134,13 +134,21 @@ internal sealed class SearchLaunchAcceptance : IDisposable
         scanner = null;
     }
 
-    private static Point? Target(JsonElement response, string app, int section)
+    private static Point? Target(JsonElement response, string app, int section, bool generic)
     {
         var view = response.GetProperty("View");
         if (view.ValueKind != JsonValueKind.Object)
             return null;
-        var rows = view.GetProperty("Rows").EnumerateArray().Select(ReadRow).ToArray();
-        var wanted = rows.Where(row => row.App == app && row.Section == section).Take(2).ToArray();
+        var rows = view.GetProperty("Rows")
+            .EnumerateArray()
+            .Select(row => ReadRow(row, generic))
+            .ToArray();
+        var wanted = rows.Where(row =>
+                string.Equals(row.App, app, StringComparison.OrdinalIgnoreCase)
+                && row.Section == section
+            )
+            .Take(2)
+            .ToArray();
         if (wanted is not [var item])
             return null;
         var bounds = item.LaunchBounds ?? item.Bounds;
@@ -149,18 +157,26 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     }
 
     private static (Rectangle Bounds, string? App, Rectangle? LaunchBounds, int Section) ReadRow(
-        JsonElement row
+        JsonElement row,
+        bool generic
     )
     {
         var card = row.GetProperty("Card");
         bool hasCard = card.ValueKind == JsonValueKind.Object;
         return (
             ReadBounds(row.GetProperty("Bounds")),
-            row.GetProperty("App").GetString(),
+            generic ? DesktopImage(row) : row.GetProperty("App").GetString(),
             hasCard ? ReadBounds(card.GetProperty("Bounds")) : null,
             hasCard ? card.GetProperty("Section").GetInt32() : 0
         );
     }
+
+    private static string? DesktopImage(JsonElement row) =>
+        row.TryGetProperty("Identity", out var identity)
+        && identity.ValueKind == JsonValueKind.Object
+        && identity.GetProperty("Packaged").ValueKind == JsonValueKind.False
+            ? identity.GetProperty("Value").GetString()
+            : null;
 
     private static Rectangle ReadBounds(JsonElement bounds) =>
         Rectangle.FromLTRB(

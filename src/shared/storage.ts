@@ -4,6 +4,7 @@ export const recordOperations: OperationId[] = [
   "W12",
   "W01",
   ...Object.values(standardAppLaunches).map(({ id }) => id),
+  "W18",
   "W03",
   "W04",
   "W06",

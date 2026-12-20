@@ -24,12 +24,33 @@ export const searchLaunchCodes = Object.fromEntries(
     ]),
   ),
 );
+searchLaunchCodes["search-app-click"] = "W18";
+searchLaunchCodes["start-app-click"] = "W18";
 
 export function searchLaunchPassed(route, proof) {
   if (proof.launch?.via !== route) return false;
-  if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
-    return false;
-  const candidates = proof.launch.candidates;
+  const generic = searchLaunchCodes[route] === "W18";
+  const activated = generic
+    ? fixtureLaunchPassed(proof)
+    : proof.systemTool?.opened === true && proof.systemTool.closed === true;
+  return (
+    activated && singleLaunchProof(proof.launch.candidates, route, generic)
+  );
+}
+
+function fixtureLaunchPassed(proof) {
+  const outcome = proof.launch.outcome;
+  const required = [
+    outcome?.newProcess,
+    outcome?.foreground,
+    proof.fixtureStopped,
+    proof.shortcutRemoved,
+    proof.catalogRemoved,
+  ];
+  return required.every((flag) => flag === true);
+}
+
+function singleLaunchProof(candidates, route, generic) {
   if (!Array.isArray(candidates) || candidates.length !== 1) return false;
   const [candidate] = candidates;
   const expectedRoute = route.startsWith("start-")
@@ -38,7 +59,8 @@ export function searchLaunchPassed(route, proof) {
   return (
     candidate.evidence?.results?.some(
       (item) =>
-        item.route === expectedRoute && item.kind === "standard-app-launch",
+        item.route === expectedRoute &&
+        item.kind === (generic ? "app-launch" : "standard-app-launch"),
     ) === true
   );
 }
@@ -86,10 +108,14 @@ async function recordSearchLaunch(data, messages, expected) {
       Object.keys(counts).length === 1 &&
       counts[expected]?.mouse === 1 &&
       counts[expected]?.key === 0 &&
-      notifications.length === 1 &&
-      notifications[0] === expected;
+      notificationsMatch(notifications, expected);
     return { counts, notifications, passed };
   } finally {
     await repository.close();
   }
+}
+
+function notificationsMatch(notifications, expected) {
+  if (expected === "W18") return notifications.length === 0;
+  return notifications.length === 1 && notifications[0] === expected;
 }

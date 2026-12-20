@@ -113,7 +113,80 @@ internal static partial class Program
         );
     }
 
+    private static void CheckGenericShellLaunch()
+    {
+        Check(
+            "new app launch requires a verified creation and consumes the click once",
+            () =>
+            {
+                var identity = new LaunchIdentity("Fictional.Package_123456789abcd!App", true);
+                var item = new ShellLaunchItem(
+                    10,
+                    7,
+                    0,
+                    0,
+                    20,
+                    20,
+                    null,
+                    StandardAppLaunchRoute.SearchClick,
+                    false,
+                    identity
+                );
+                var click = new ShellLaunchClick();
+                click.Down(new(item, 10, 100, "2026-12-17"));
+                click.Up(item, 120, 500);
+                click.Created(15, 8, 110);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(new(15, null, 125, MatchedProcess: 8))
+                );
+                Equal(false, click.Waiting);
+                click.Created(16, 8, 130);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(new(16, null, 135, MatchedProcess: 8))
+                );
+
+                click.Down(new(item, 10, 200, "2026-12-17"));
+                click.Up(item, 220, 500);
+                click.Created(15, 8, 230);
+                click.Destroyed(15);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(new(15, null, 235, MatchedProcess: 8))
+                );
+
+                click.Down(new(item, 10, 300, "2026-12-17"));
+                click.Up(item, 320, 500);
+                click.Created(16, 8, 330);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(new(16, StandardApp.Settings, 335, MatchedProcess: 8))
+                );
+                var proof =
+                    click.Foreground(new(16, null, 340, MatchedProcess: 8))?.Proof
+                    as AppLaunchProof;
+                Equal(item.Route, proof?.route);
+                Equal(StandardAppLaunchResult.NewWindow, proof?.result);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(new(16, null, 350, MatchedProcess: 8))
+                );
+            }
+        );
+    }
+
+    private static StandardAppLaunchProof? StandardProof(ShellLaunchClick.Match? result) =>
+        result?.Proof as StandardAppLaunchProof;
+
     private static void CheckShellLaunchClicks()
+    {
+        CheckShellLaunchRoutes();
+        CheckShellLaunchDeadline();
+        CheckDesktopDoubleClick();
+    }
+
+    private static void CheckShellLaunchRoutes()
     {
         var routes = new[]
         {
@@ -145,25 +218,29 @@ internal static partial class Program
                     );
                     var click = new ShellLaunchClick();
                     click.Down(new(item, 10, 100, "2026-12-17"));
-                    Equal<ShellLaunchClick.Match?>(null, click.Foreground(15, app, 110));
+                    Equal<ShellLaunchClick.Match?>(null, click.Foreground(new(15, app, 110)));
                     click.Up(item, 120, 500);
                     if (item.DoubleClick)
                     {
-                        Equal<ShellLaunchClick.Match?>(null, click.Foreground(15, app, 130));
+                        Equal<ShellLaunchClick.Match?>(null, click.Foreground(new(15, app, 130)));
                         click.Down(new(item, 10, 200, "2026-12-17"));
                         click.Up(item, 220, 500);
                     }
-                    Equal<ShellLaunchClick.Match?>(null, click.Foreground(10, app, 230));
+                    Equal<ShellLaunchClick.Match?>(null, click.Foreground(new(10, app, 230)));
                     Equal<ShellLaunchClick.Match?>(
                         null,
-                        click.Foreground(15, StandardApp.Explorer, 240)
+                        click.Foreground(new(15, StandardApp.Explorer, 240))
                     );
-                    var result = click.Foreground(15, app, 250);
-                    Equal(route, result?.Proof.route);
-                    Equal(app, result?.Proof.app);
-                    Equal<ShellLaunchClick.Match?>(null, click.Foreground(15, app, 260));
+                    var result = click.Foreground(new(15, app, 250));
+                    Equal(route, StandardProof(result)?.route);
+                    Equal(app, StandardProof(result)?.app);
+                    Equal<ShellLaunchClick.Match?>(null, click.Foreground(new(15, app, 260)));
                 }
             );
+    }
+
+    private static void CheckShellLaunchDeadline()
+    {
         Check(
             "shell click expires and rejects a different target on release",
             () =>
@@ -184,42 +261,46 @@ internal static partial class Program
                 click.Up(item with { App = StandardApp.Settings }, 110, 500);
                 Equal<ShellLaunchClick.Match?>(
                     null,
-                    click.Foreground(15, StandardApp.Explorer, 120)
+                    click.Foreground(new(15, StandardApp.Explorer, 120))
                 );
                 click.Down(new(item, 10, 200, "2026-12-17"));
                 click.Up(item, 210, 500);
                 Equal(
                     StandardApp.Explorer,
-                    click.Foreground(15, StandardApp.Explorer, 5200)?.Proof.app
+                    StandardProof(click.Foreground(new(15, StandardApp.Explorer, 5200)))?.app
                 );
                 click.Down(new(item, 10, 200, "2026-12-17"));
                 click.Up(item, 210, 500);
                 Equal<ShellLaunchClick.Match?>(
                     null,
-                    click.Foreground(15, StandardApp.Explorer, 5201)
+                    click.Foreground(new(15, StandardApp.Explorer, 5201))
                 );
                 var fromStart = item with { Route = StandardAppLaunchRoute.StartClick };
                 click.Down(new(fromStart, 10, 200, "2026-12-17"));
                 click.Up(fromStart, 210, 500);
                 Equal(
                     StandardApp.Explorer,
-                    click.Foreground(15, StandardApp.Explorer, 5200)?.Proof.app
+                    StandardProof(click.Foreground(new(15, StandardApp.Explorer, 5200)))?.app
                 );
                 click.Down(new(fromStart, 10, 200, "2026-12-17"));
                 click.Up(fromStart, 210, 500);
                 Equal<ShellLaunchClick.Match?>(
                     null,
-                    click.Foreground(15, StandardApp.Explorer, 5201)
+                    click.Foreground(new(15, StandardApp.Explorer, 5201))
                 );
                 var fromContext = item with { Route = StandardAppLaunchRoute.StartContextClick };
                 click.Down(new(fromContext, 10, 200, "2026-12-17"));
                 click.Up(fromContext, 210, 500);
                 Equal<ShellLaunchClick.Match?>(
                     null,
-                    click.Foreground(15, StandardApp.Explorer, 2701)
+                    click.Foreground(new(15, StandardApp.Explorer, 2701))
                 );
             }
         );
+    }
+
+    private static void CheckDesktopDoubleClick()
+    {
         Check(
             "desktop double click compares the two presses and their screen positions",
             () =>
@@ -242,7 +323,7 @@ internal static partial class Program
                 click.Up(item, 750, 500);
                 Equal(
                     StandardApp.Explorer,
-                    click.Foreground(15, StandardApp.Explorer, 760)?.Proof.app
+                    StandardProof(click.Foreground(new(15, StandardApp.Explorer, 760)))?.app
                 );
 
                 click.Down(new(item, 10, 900, "2026-12-17", new() { X = 5, Y = 5 }));
@@ -251,7 +332,7 @@ internal static partial class Program
                 click.Up(item, 1020, 500);
                 Equal<ShellLaunchClick.Match?>(
                     null,
-                    click.Foreground(15, StandardApp.Explorer, 1040)
+                    click.Foreground(new(15, StandardApp.Explorer, 1040))
                 );
             }
         );

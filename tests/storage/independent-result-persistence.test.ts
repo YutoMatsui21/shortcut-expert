@@ -175,6 +175,59 @@ test("each explicit shell mouse route commits the dedicated count and only its s
   });
 });
 
+void test("verified new app launches share one anonymous count outside shortcut learning", async (t) => {
+  const h = await fixture(t);
+  const input = independentFixture();
+  const launch = {
+    kind: "app-launch",
+    route: "start-click",
+    result: "new-window",
+    inputAgeMs: 250,
+  };
+  const candidate = (
+    results: object[],
+    sequence: number,
+    origin = "mouse",
+  ) => ({
+    ...input,
+    origin,
+    sequence,
+    transaction: sequence,
+    evidence: { ...input.evidence, results },
+  });
+  for (const [index, route] of ["start-click", "search-click"].entries()) {
+    const parsed = candidateV2(candidate([{ ...launch, route }], index + 1));
+    assert.ok(parsed, route);
+    await h.coach.accept(parsed);
+    await h.coach.accept(parsed);
+  }
+  for (const invalid of [
+    candidate([{ ...launch, result: "foreground-confirmed" }], 3),
+    candidate([{ ...launch, app: "private app" }], 3),
+    candidate([{ ...launch, route: "taskbar-click" }], 3),
+    candidate([launch], 3, "key"),
+    candidate([{ ...launch, route: "" }], 3, "key"),
+    candidate([launch, independentProofs[7]], 3),
+  ]) {
+    assert.equal(candidateV2(invalid), null);
+  }
+  assert.deepEqual((await h.repository.load(today)).counts[today], {
+    W18: { mouse: 2, key: 0 },
+  });
+  assert.deepEqual(h.notices, []);
+  const summary = await h.coach.getRecordSummary(today, {
+    period: 7,
+    filter: "all",
+    sort: "total",
+  });
+  assert.equal(summary.appLaunches, 2);
+  assert.equal(
+    summary.rows.some(({ id }) => id === "W18"),
+    false,
+  );
+  assert.equal(summary.summary.total, null);
+});
+
 test("all results record independently of guidance, learning and pause; invalid Core evidence records zero", async (t) => {
   const h = await fixture(t);
   await h.coach.setLearningState("W03", "mastered");

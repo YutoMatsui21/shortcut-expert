@@ -65,6 +65,7 @@ function requestMocks() {
   };
   return {
     getRecordSummary: mock.fn(async () => ({
+      appLaunches: null,
       query: {
         period: 7 as const,
         filter: "learning-mastered" as const,

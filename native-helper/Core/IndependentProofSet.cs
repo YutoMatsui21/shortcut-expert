@@ -29,6 +29,7 @@ internal static class IndependentProofSet
         [typeof(IndependentCloseProof)] = Category.Close,
         [typeof(IndependentTaskbarProof)] = Category.Taskbar,
         [typeof(StandardAppLaunchProof)] = Category.StandardAppLaunch,
+        [typeof(AppLaunchProof)] = Category.StandardAppLaunch,
     };
 
     internal static IndependentProof[] Select(IEnumerable<IndependentProof> proofs) =>

@@ -145,6 +145,15 @@ const operationProofs = {
     keyRoutes: "win-digit",
     verify: taskbarProof,
   },
+  "app-launch": {
+    fields: "kind route result inputAgeMs",
+    mouseRoutes: "start-click search-click",
+    keyRoutes: "",
+    verify: (value, origin) =>
+      origin === "mouse" &&
+      value.result === "new-window" &&
+      integer(value.inputAgeMs, 5000),
+  },
   "standard-app-launch": {
     fields: "kind app route result inputAgeMs",
     mouseRoutes:

@@ -47,6 +47,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             is "start"
                 or "search"
                 or "search-click"
+                or "search-app-click"
+                or "start-app-click"
                 or "search-settings-read"
                 or "taskbar-cold"
                 or NotificationCenter.Route
@@ -296,15 +298,32 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
     private async Task<string?> ExerciseMenuLaunch(ShellShortcut shortcut)
     {
         var menu = new LaunchMenu(this, route);
+        using var acceptance = route is "start-app-click" or "search-app-click"
+            ? new SearchLaunchAcceptance()
+            : null;
+        System.Text.Json.JsonElement[] candidates = [];
         var failure = await ExerciseWithCleanup(
             async () =>
             {
                 await Register(shortcut);
-                await menu.Launch();
+                if (acceptance is not null)
+                    await acceptance.Start();
+                await menu.Launch(acceptance);
+                if (acceptance is not null)
+                    candidates = await acceptance.Finish();
             },
             menu.Restore
         );
-        launch = menu.Report ?? menu.Availability;
+        launch = acceptance is null
+            ? menu.Report ?? menu.Availability
+            : new
+            {
+                via = route,
+                outcome = menu.Report,
+                availability = menu.Availability,
+                candidates,
+                diagnostics = acceptance.DiagnosticCounts,
+            };
         return failure;
     }
 

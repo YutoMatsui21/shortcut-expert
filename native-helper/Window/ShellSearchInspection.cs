@@ -8,6 +8,7 @@ namespace ShortcutExpert.Detection;
 internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : IDisposable
 {
     private Reference api;
+    private RegisteredLaunchApps registrations = new();
 
     private readonly record struct Surface(nint Root, uint Process, Rectangle Bounds);
 
@@ -41,6 +42,8 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
                 if (root == 0)
                 {
                     changes.Reset();
+                    reader.registrations.Dispose();
+                    reader.registrations = new();
                     return new Reply(null);
                 }
                 if (SearchWindow(root) is not { } surface)
@@ -111,7 +114,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         if (surface.Bounds.IsEmpty)
             return null;
         using var walker = Walker(api.Value, RawView);
-        var tree = new SearchBranch(api.Value, walker.Value);
+        var tree = new SearchBranch(api.Value, walker.Value, registrations);
         using var box = tree.Find(window, IsSearchBox);
         if (box.Value == 0 || Owner(box.Value) != surface.Process)
         {
@@ -156,7 +159,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
     private static bool ResultsList(nint node) =>
         Type(node) == 50008 && Text(node, 45) == "listbox" && Label(node) is "Results" or "結果";
 
-    private sealed class SearchBranch(nint api, nint walker)
+    private sealed class SearchBranch(nint api, nint walker, RegisteredLaunchApps registrations)
     {
         private readonly ShellSearchBudget budget = new();
 
@@ -187,10 +190,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         {
             if (list.Value == 0)
                 return null;
-            using var scan = new ShellSearchRows(walker, surface.Bounds, budget);
-            return
-                scan.Read(list.Value, 0)
-                && new ShellSearchActions(api, walker).Read(document, list, scan)
+            using var scan = new ShellSearchRows(walker, surface.Bounds, budget, registrations);
+            if (!scan.Read(list.Value, 0))
+                return null;
+            scan.ReadGeneric();
+            return new ShellSearchActions(api, walker).Read(document, list, scan)
                 ? new(surface.Root.ToInt64(), surface.Process, scan.Rows.ToArray())
                 : null;
         }
@@ -208,7 +212,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         return new(pane);
     }
 
-    public void Dispose() => api.Dispose();
+    public void Dispose()
+    {
+        registrations.Dispose();
+        api.Dispose();
+    }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ReadPointer(nint element, out nint result);
