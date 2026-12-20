@@ -27,26 +27,40 @@ internal static partial class ShellLaunchCatalog
     private static Dictionary<string, StandardApp> StartApps()
     {
         object? shell = null,
-            folder = null,
-            items = null;
+            folder = null;
         try
         {
             shell = Create("Shell.Application");
             folder = ((dynamic)shell).NameSpace("shell:AppsFolder");
             if (folder is null)
                 return new();
-            items = ((dynamic)folder).Items();
-            return ReadStartNames(items!);
+            var names = ReadAppNames(folder, ShellLaunchNames.Known);
+            return names is null ? new() : BuildStartCatalog(names, QuickLink);
         }
         finally
         {
-            Release(items);
             Release(folder);
             Release(shell);
         }
     }
 
-    private static Dictionary<string, StandardApp> ReadStartNames(object items)
+    internal static Dictionary<string, string?>? ReadAppNames(
+        object folder,
+        Func<string, bool>? include = null
+    )
+    {
+        object? items = ((dynamic)folder).Items();
+        try
+        {
+            return AppNames(items!, include);
+        }
+        finally
+        {
+            Release(items);
+        }
+    }
+
+    private static Dictionary<string, string?>? AppNames(object items, Func<string, bool>? include)
     {
         var names = new Dictionary<string, string?>();
         int count = 0;
@@ -55,16 +69,27 @@ internal static partial class ShellLaunchCatalog
             try
             {
                 if (++count > 1024)
-                    return new();
-                if (((dynamic)entry).Name is string name && ShellLaunchNames.Known(name))
-                    names[name] = names.ContainsKey(name) ? null : AppId(entry);
+                    return null;
+                AddAppName(names, entry, include);
             }
             finally
             {
                 Release(entry);
             }
         }
-        return BuildStartCatalog(names, QuickLink);
+        return names;
+    }
+
+    private static void AddAppName(
+        Dictionary<string, string?> names,
+        object entry,
+        Func<string, bool>? include
+    )
+    {
+        if (((dynamic)entry).Name is not string name)
+            return;
+        if (include?.Invoke(name) != false)
+            names[name] = names.ContainsKey(name) ? null : AppId(entry);
     }
 
     internal static Dictionary<string, StandardApp> BuildStartCatalog(

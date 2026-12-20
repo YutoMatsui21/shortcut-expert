@@ -38,7 +38,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             {
                 if (Parse(command) is not { } request)
                     return new Reply(null);
-                var (root, id) = request;
+                var (root, id, mode) = request;
                 if (root == 0)
                 {
                     changes.Reset();
@@ -48,12 +48,12 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
                 }
                 if (SearchWindow(root) is not { } surface)
                     return new Reply(null);
-                return new Reply(
-                    reader.ReadView(
-                        surface,
-                        (client, document, area) => changes.Observe(client, document, area, id)
-                    )
-                );
+                Func<nint, nint, nint, bool>? watch =
+                    mode == ReadMode.Supplement
+                        ? null
+                        : (client, document, area) => changes.Observe(client, document, area, id);
+                var catalog = mode == ReadMode.Dedicated ? null : reader.registrations;
+                return new Reply(reader.ReadView(surface, watch, catalog));
             }
             catch (Exception)
             {
@@ -62,14 +62,36 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         }
     }
 
-    private static (nint Root, Guid Signal)? Parse(string command)
+    private enum ReadMode
     {
-        if (command.Split(' ') is not [var value, var signal])
-            return null;
-        if (!long.TryParse(value, out var handle))
-            return null;
-        return Guid.TryParseExact(signal, "N", out var id) ? ((nint)handle, id) : null;
+        Dedicated,
+        GenericGuarded,
+        Supplement,
     }
+
+    private static (nint Root, Guid Signal, ReadMode Mode)? Parse(string command)
+    {
+        string[] fields = command.Split(' ');
+        if (CommandMode(fields) is not { } mode)
+            return null;
+        return ParseEndpoint(fields[0], fields[1]) is { } endpoint
+            ? (endpoint.Root, endpoint.Signal, mode)
+            : null;
+    }
+
+    private static ReadMode? CommandMode(string[] fields) =>
+        fields switch
+        {
+            [_, _] => ReadMode.Dedicated,
+            [_, _, "generic"] => ReadMode.GenericGuarded,
+            [_, _, "supplement"] => ReadMode.Supplement,
+            _ => null,
+        };
+
+    private static (nint Root, Guid Signal)? ParseEndpoint(string root, string signal) =>
+        long.TryParse(root, out long handle) && Guid.TryParseExact(signal, "N", out var id)
+            ? ((nint)handle, id)
+            : null;
 
     private static Surface? SearchWindow(nint root)
     {
@@ -104,7 +126,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             : ShellLaunchHit.Unresolved(ShellReadStage.VerifiedItem);
     }
 
-    private ShellSearchView? ReadView(Surface surface, Func<nint, nint, nint, bool>? observe = null)
+    private ShellSearchView? ReadView(
+        Surface surface,
+        Func<nint, nint, nint, bool>? observe = null,
+        RegisteredLaunchApps? catalog = null
+    )
     {
         if (api.Value == 0)
             api = connect?.Invoke() ?? Connect(useAutomation8: true);
@@ -114,7 +140,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         if (surface.Bounds.IsEmpty)
             return null;
         using var walker = Walker(api.Value, RawView);
-        var tree = new SearchBranch(api.Value, walker.Value, registrations);
+        var tree = new SearchBranch(api.Value, walker.Value, catalog);
         using var box = tree.Find(window, IsSearchBox);
         if (box.Value == 0 || Owner(box.Value) != surface.Process)
         {
@@ -159,7 +185,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
     private static bool ResultsList(nint node) =>
         Type(node) == 50008 && Text(node, 45) == "listbox" && Label(node) is "Results" or "結果";
 
-    private sealed class SearchBranch(nint api, nint walker, RegisteredLaunchApps registrations)
+    private sealed class SearchBranch(nint api, nint walker, RegisteredLaunchApps? registrations)
     {
         private readonly ShellSearchBudget budget = new();
 

@@ -28,14 +28,8 @@ import { isNormalBounds } from "../shared/window.ts";
 import { fileExists } from "./storage-files.ts";
 import type { LegacyImport } from "./storage-migration.ts";
 
-const ids = [
-  ...new Set([
-    ...operations.map((op) => op.id),
-    ...recordOperations,
-    "W13",
-    "W14",
-  ]),
-];
+const ids = [...operations.map((op) => op.id), "W12", "W13", "W14"];
+const recordIds = new Set([...ids, ...recordOperations]);
 const check = (ok: unknown, message: string): void => {
   if (!ok) throw new Error(message);
 };
@@ -122,7 +116,7 @@ function validateCoverageRow(
   check(
     validDate(row.day) &&
       row.day <= today &&
-      ids.includes(row.operation) &&
+      recordIds.has(row.operation) &&
       integer(row.value.activeMs) &&
       ["observed", "not-observed", "legacy-unknown"].includes(
         row.value.knowledge,
@@ -176,7 +170,7 @@ function validateCountRow(
   check(
     validDate(c.day) &&
       c.day <= today &&
-      ids.includes(c.operation) &&
+      recordIds.has(c.operation) &&
       ["mouse", "key"].includes(c.origin),
     "INVALID_COUNT",
   );

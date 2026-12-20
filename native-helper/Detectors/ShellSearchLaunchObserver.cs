@@ -14,6 +14,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
     private readonly Action<WindowDiagnosticReason>? diagnostic;
     private readonly UiaWorker? worker;
     private readonly EventWaitHandle? changed;
+    private SupplementalLaunchView<ShellSearchInspection.Reply>? supplemental;
     private ShellSearchView? view;
     private long readyAt;
     private long revision;
@@ -57,6 +58,8 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         if (next != Root)
         {
             detach = next == 0 && started;
+            supplemental?.Dispose();
+            supplemental = next != 0 && worker is not null ? new("--search-launch-worker") : null;
             Root = next;
             Invalidate();
         }
@@ -113,15 +116,26 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
         ReadChanges();
         TakeReply();
         ReadChanges();
-        return root != 0 && root == Root && view?.At(point) is { } item
-            ? ShellLaunchHit.Verified(item)
-            : null;
+        if (root == 0 || root != Root)
+            return null;
+        var item = view?.At(point) ?? OtherAppAt(point);
+        return item is not null ? ShellLaunchHit.Verified(item) : null;
+    }
+
+    private ShellLaunchItem? OtherAppAt(Point point)
+    {
+        var other = supplemental?.AtRevision(revision)?.View;
+        if (other?.Root != Root.ToInt64())
+            return null;
+        return other.At(point) is { Identity: not null } item ? item : null;
     }
 
     internal void Poll()
     {
         ReadChanges();
         TakeReply();
+        if (view is not null)
+            supplemental?.Poll(revision, () => $"{Root.ToInt64()} {signalId:N} supplement");
         if (pending is not null)
             return;
         if (detach)
@@ -203,6 +217,7 @@ internal sealed class ShellSearchLaunchObserver : IDisposable
 
     public void Dispose()
     {
+        supplemental?.Dispose();
         worker?.Dispose();
         changed?.Dispose();
     }

@@ -212,7 +212,7 @@ internal sealed class ShellMouseLaunchObserver(
         search?.WindowEvent(notification);
         LaunchWindowLifecycle(notification);
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND && PendingShellResult())
-            ConfirmActive();
+            ConfirmActive(click.PendingIdentity is null ? 0 : notification.Window);
         if (start is not { } menu)
             return;
         StartMenuEvent(menu, notification);
@@ -298,14 +298,21 @@ internal sealed class ShellMouseLaunchObserver(
             click.Down(null);
             return false;
         }
+        var baseline = item.Identity is null ? null : TaskbarLaunchWindows.Capture();
+        if (item.Identity is not null && baseline is null)
+        {
+            click.Down(null);
+            return false;
+        }
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchItemMatched);
         click.Down(
             new(
                 item,
-                GetForegroundWindow(),
+                baseline?.Foreground ?? GetForegroundWindow(),
                 data.Time,
                 DateTime.Now.ToString("yyyy-MM-dd"),
-                data.Point
+                data.Point,
+                baseline
             )
         );
         return true;
@@ -456,11 +463,13 @@ internal sealed class ShellMouseLaunchObserver(
         return result?.Item?.Route == StandardAppLaunchRoute.SearchClick ? null : result;
     }
 
-    internal void ConfirmActive()
+    internal void ConfirmActive(nint expected = 0)
     {
         if (!click.Waiting)
             return;
         nint target = GetForegroundWindow();
+        if (expected != 0 && target != expected)
+            return;
         var actual = StandardAppWindow.Identify(target);
         uint matchedProcess = actual is null ? GenericMatch(target) : 0;
         if (GetForegroundWindow() != target)
@@ -470,6 +479,12 @@ internal sealed class ShellMouseLaunchObserver(
             click.Foreground(new(target, actual, time, matchedProcess), Diagnostic) is not { } match
         )
             return;
+        Publish(match);
+        Reset();
+    }
+
+    private void Publish(ShellLaunchClick.Match match)
+    {
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchResultMatched);
         int transaction = session.Allocator(generation)();
         if (transaction != 0)
@@ -485,7 +500,6 @@ internal sealed class ShellMouseLaunchObserver(
                     new IndependentResultsEvidence(true, true, true, [match.Proof])
                 )
             );
-        Reset();
     }
 
     private uint GenericMatch(nint target) =>

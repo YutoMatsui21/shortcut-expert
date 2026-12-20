@@ -34,6 +34,7 @@ internal static partial class Program
             SearchViewInvalidation();
             SearchViewRetriesAreBounded();
             GenericLaunchItems();
+            SupplementalLaunchRevision();
             StaleAndCompetingInput();
             TaskbarLaunchObservation();
         }
@@ -44,6 +45,24 @@ internal static partial class Program
             FixtureState(SW_SHOWNORMAL, 0);
             FixturePointer(10, 10);
         }
+    }
+
+    private static void SupplementalLaunchRevision()
+    {
+        var old = new TaskCompletionSource<string?>();
+        var current = new TaskCompletionSource<string?>();
+        using var view = new SupplementalLaunchView<string>(command =>
+            command == "old" ? old.Task : current.Task
+        );
+        view.Poll(1, () => "old");
+        view.Poll(2, () => throw new InvalidOperationException("one outstanding read"));
+        Equal<string?>(null, view.AtRevision(2));
+        old.SetResult("stale");
+        Equal<string?>(null, view.AtRevision(2));
+        view.Poll(2, () => "new");
+        current.SetResult("fresh");
+        Equal("fresh", view.AtRevision(2));
+        Equal<string?>(null, view.AtRevision(3));
     }
 
     private static void GenericLaunchItems()
@@ -524,7 +543,8 @@ internal static partial class Program
         detector.WindowEvent(
             new(EVENT_OBJECT_HIDE, StartSurface, (OBJID_WINDOW, CHILDID_SELF), default)
         );
-        Equal(false, detector.Mouse(WM_LBUTTONUP, click));
+        detector.Mouse(WM_LBUTTONUP, click);
+        Equal(true, detector.Waiting);
         FixtureTargets(TaskManagerTarget, TaskManagerTarget, TaskManagerTarget);
         detector.WindowEvent(
             new(EVENT_SYSTEM_FOREGROUND, TaskManagerTarget, (OBJID_WINDOW, CHILDID_SELF), default)
@@ -566,7 +586,9 @@ internal static partial class Program
             Time = (uint)clock,
         };
         var second = replies.Dequeue();
-        Equal(false, detector.Mouse(WM_LBUTTONDOWN, data));
+        // A stale view cannot prove a launch, but the Start surface still owns the input.
+        Equal(true, detector.Mouse(WM_LBUTTONDOWN, data));
+        Equal(false, detector.Waiting);
         second.SetResult(StartView());
         clock += 100;
         detector.Poll();
@@ -575,7 +597,8 @@ internal static partial class Program
         detector.Poll();
         Equal(true, detector.Mouse(WM_LBUTTONDOWN, data));
         detector.Mouse(WM_MOUSEWHEEL, data);
-        Equal(false, detector.Mouse(WM_LBUTTONUP, data));
+        Equal(true, detector.Mouse(WM_LBUTTONUP, data));
+        Equal(false, detector.Waiting);
         FixtureTargets(SettingsTarget, SettingsTarget, SettingsTarget);
         detector.ConfirmActive();
         Equal(0, capture.Output.Count);

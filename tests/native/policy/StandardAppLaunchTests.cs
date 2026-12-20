@@ -133,7 +133,8 @@ internal static partial class Program
                     identity
                 );
                 var click = new ShellLaunchClick();
-                click.Down(new(item, 10, 100, "2026-12-17"));
+                var baseline = new TaskbarWindowBaseline(10, [new(15, 8, 1)]);
+                click.Down(new(item, 10, 100, "2026-12-17", Baseline: baseline));
                 click.Up(item, 120, 500);
                 click.Created(15, 8, 110);
                 Equal<ShellLaunchClick.Match?>(
@@ -158,6 +159,11 @@ internal static partial class Program
 
                 click.Down(new(item, 10, 300, "2026-12-17"));
                 click.Up(item, 320, 500);
+                Equal<ShellLaunchClick.Match?>(
+                    null,
+                    click.Foreground(new(16, null, 325, MatchedProcess: 8))
+                );
+                Equal(true, click.Waiting);
                 click.Created(16, 8, 330);
                 Equal<ShellLaunchClick.Match?>(
                     null,

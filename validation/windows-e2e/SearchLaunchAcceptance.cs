@@ -101,7 +101,8 @@ internal sealed class SearchLaunchAcceptance : IDisposable
             {
                 _ = changed.WaitOne(0);
                 resultsChanged = false;
-                await scanner.StandardInput.WriteLineAsync($"{host.ToInt64()} {scannerId:N}");
+                string mode = generic ? " generic" : "";
+                await scanner.StandardInput.WriteLineAsync($"{host.ToInt64()} {scannerId:N}{mode}");
                 var line = await scanner.StandardOutput.ReadLineAsync(deadline.Token);
                 if (line is null || line.Length > 32768)
                     return null;

@@ -4,7 +4,11 @@ using Point = NativeMethods.Point;
 
 namespace ShortcutExpert.Detection;
 
-internal sealed record StartMenuLaunchRequest(long Root, Dictionary<string, StandardApp> Apps);
+internal sealed record StartMenuLaunchRequest(
+    long Root,
+    Dictionary<string, StandardApp> Apps,
+    bool IncludeOtherApps = false
+);
 
 internal readonly record struct StartMenuOverlap(int Left, int Top, int Right, int Bottom)
 {
@@ -54,6 +58,7 @@ internal sealed class StartMenuLaunchObserver(
     private bool retry;
     private (Task<StartMenuLaunchView?> Task, nint Root, long Revision, long At)? pending;
     private UiaWorker? worker;
+    private SupplementalLaunchView<StartMenuLaunchView>? supplemental;
     private Task<StartMenuLaunchView?>? warming;
     private UiaWorker? catalogWorker;
     private Task<Dictionary<string, StandardApp>?>? readingCatalog;
@@ -66,6 +71,7 @@ internal sealed class StartMenuLaunchObserver(
         if (read is not null)
             return;
         worker = new("--start-launch-worker", 32768);
+        supplemental = new("--start-launch-worker");
         warming = worker.Read<StartMenuLaunchView>("ready");
         RequestCatalog();
     }
@@ -136,10 +142,21 @@ internal sealed class StartMenuLaunchObserver(
         hovered = item;
     }
 
-    internal ShellLaunchHit? Hit(nint root, Point point) =>
-        root != 0 && root == Root && view?.At(point) is { } item
-            ? ShellLaunchHit.Verified(item)
-            : null;
+    internal ShellLaunchHit? Hit(nint root, Point point)
+    {
+        if (root == 0 || root != Root)
+            return null;
+        var item = view?.At(point) ?? OtherAppAt(point);
+        return item is not null ? ShellLaunchHit.Verified(item) : null;
+    }
+
+    private ShellLaunchItem? OtherAppAt(Point point)
+    {
+        var other = supplemental?.AtRevision(revision);
+        if (other?.Root != Root.ToInt64())
+            return null;
+        return other.At(point) is { Identity: not null } item ? item : null;
+    }
 
     internal void Open(nint root)
     {
@@ -159,6 +176,8 @@ internal sealed class StartMenuLaunchObserver(
     {
         worker?.Dispose();
         worker = null;
+        supplemental?.Dispose();
+        supplemental = null;
         warming = null;
         catalogWorker?.Dispose();
         catalogWorker = null;
@@ -195,6 +214,8 @@ internal sealed class StartMenuLaunchObserver(
             pending = null;
             Accept(completed);
         }
+        if (view is not null)
+            supplemental?.Poll(revision, () => ViewRequest(includeOtherApps: true));
         if (pending is null && requested && clock() >= requestedAt)
         {
             requested = false;
@@ -205,8 +226,11 @@ internal sealed class StartMenuLaunchObserver(
 
     private Task<StartMenuLaunchView?> ReadView() =>
         read?.Invoke(Root)
-        ?? worker!.Read<StartMenuLaunchView>(
-            JsonSerializer.Serialize(new StartMenuLaunchRequest(Root.ToInt64(), apps))
+        ?? worker!.Read<StartMenuLaunchView>(ViewRequest(includeOtherApps: false));
+
+    private string ViewRequest(bool includeOtherApps) =>
+        JsonSerializer.Serialize(
+            new StartMenuLaunchRequest(Root.ToInt64(), apps, includeOtherApps)
         );
 
     private void RequestCatalog()

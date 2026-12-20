@@ -50,44 +50,16 @@ internal sealed class RegisteredLaunchApps : IDisposable
 
     private Dictionary<string, string?> ReadNames()
     {
-        object? items = null;
         try
         {
             if (Folder() is not { } apps)
                 return new();
-            items = ((dynamic)apps).Items();
-            return ReadEntries(items!);
+            return ShellLaunchCatalog.ReadAppNames(apps) ?? new();
         }
         catch (COMException)
         {
             return new();
         }
-        finally
-        {
-            Release(items);
-        }
-    }
-
-    private static Dictionary<string, string?> ReadEntries(object items)
-    {
-        var apps = new Dictionary<string, string?>();
-        int count = 0;
-        foreach (object entry in (dynamic)items)
-        {
-            try
-            {
-                if (++count > 1024)
-                    return new();
-                dynamic item = entry;
-                if (item.Name is string label)
-                    apps[label] = apps.ContainsKey(label) ? null : item.Path as string;
-            }
-            finally
-            {
-                Release(entry);
-            }
-        }
-        return apps;
     }
 
     private LaunchIdentity? ReadIdentity(string id, Func<string, bool> sameLabel)

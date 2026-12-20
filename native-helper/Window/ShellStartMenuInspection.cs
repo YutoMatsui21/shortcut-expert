@@ -45,8 +45,11 @@ internal sealed class ShellStartMenuInspection
         var entries = VisibleActions(AutomationElement.FromHandle(root), owner);
         if (entries is null || !IsWindowVisible(root))
             return null;
-        using var registrations = new RegisteredLaunchApps();
-        return BuildView((root, owner), entries, request.Apps, registrations.Start);
+        using var registrations = request.IncludeOtherApps ? new RegisteredLaunchApps() : null;
+        Func<string, string, LaunchIdentity?>? identity = registrations is null
+            ? null
+            : registrations.Start;
+        return BuildView((root, owner), entries, request.Apps, identity);
     }
 
     internal static StartMenuLaunchView BuildView(

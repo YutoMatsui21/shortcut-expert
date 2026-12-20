@@ -38,7 +38,8 @@ internal sealed class ShellLaunchClick
         nint Before,
         uint At,
         string Date,
-        NativeMethods.Point Point = default
+        NativeMethods.Point Point = default,
+        TaskbarWindowBaseline? Baseline = null
     );
 
     internal sealed record Match(IndependentProof Proof, string Date);
@@ -181,9 +182,18 @@ internal sealed class ShellLaunchClick
             return null;
         if (IsNewWindow(target.Window, target.MatchedProcess))
             return new AppLaunchProof(route, StandardAppLaunchResult.NewWindow, age);
-        // An identified existing window is the result of this click, not an interim state.
-        Reset();
+        // A delayed CREATE is unknown, not evidence that the window already existed.
+        if (WasPresent(pending.Baseline, target))
+            Reset();
         return null;
+    }
+
+    private static bool WasPresent(TaskbarWindowBaseline? baseline, LaunchForeground target)
+    {
+        bool SameWindow(TaskbarWindow window) =>
+            window.Handle == target.Window && window.Process == target.MatchedProcess;
+        return baseline is not null
+            && (baseline.Windows.Any(SameWindow) || baseline.Hidden.Any(SameWindow));
     }
 
     private static bool GenericMatch(Press pending, LaunchForeground target) =>

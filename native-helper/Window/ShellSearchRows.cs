@@ -78,7 +78,7 @@ internal sealed class ShellSearchRows(
     nint walker,
     Rectangle viewport,
     ShellSearchBudget budget,
-    RegisteredLaunchApps registrations
+    RegisteredLaunchApps? registrations
 ) : IDisposable
 {
     private sealed record GenericRow(Reference Element, string Caption, int Index);
@@ -107,7 +107,9 @@ internal sealed class ShellSearchRows(
 
         string caption = Label(row);
         if (ShellSearchApp.HasGenericAppType(caption))
-            return TrackGeneric(row, parent, caption, bounds);
+            return registrations is null
+                ? Unidentified(bounds)
+                : TrackGeneric(row, parent, caption, bounds);
         if (!KnownCandidate(caption))
             return Unidentified(bounds);
         var section = ShellSearchApp.Section(parent);
@@ -162,7 +164,7 @@ internal sealed class ShellSearchRows(
         {
             var title = ReadGenericTitle(item, row.Bounds, reader);
             if (title is not null)
-                Rows[item.Index] = row with { Identity = registrations.Search(title) };
+                Rows[item.Index] = row with { Identity = registrations?.Search(title) };
         }
         catch (COMException) { }
     }
