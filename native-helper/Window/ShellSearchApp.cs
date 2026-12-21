@@ -12,6 +12,25 @@ internal static class ShellSearchApp
 
     internal static bool HasTargetName(string name) => App(Parts(name)[0]) is not null;
 
+    internal static bool HasGenericAppType(string caption) =>
+        Parts(caption) is [_, "App" or "アプリ"];
+
+    internal static string? GenericTitle(string caption, IReadOnlyList<string> text) =>
+        text.Count == 2 && HasGenericAppType(caption) && SameLabel(Parts(caption), text)
+            ? text[0]
+            : null;
+
+    internal static string? GenericCardTitle(string caption, ShellSearchSection section) =>
+        Parts(caption) switch
+        {
+            [var title, "App" or "アプリ"] when title.Length > 0 => title,
+            [var prefix, var title, "App" or "アプリ"]
+                when section == ShellSearchSection.Recent
+                    && title.Length > 0
+                    && prefix.Length > 0 => title,
+            _ => null,
+        };
+
     internal static ShellSearchSection Section(nint parent) =>
         parent != 0
         && ShellAutomationTree.Type(parent) == 50026

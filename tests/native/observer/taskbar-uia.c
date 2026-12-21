@@ -356,6 +356,9 @@ static const wchar_t *SearchCardLabel(enum ShellNode node) {
     }
 }
 
+static int generic_search_app;
+__declspec(dllexport) void FixtureGenericSearchApp(int enabled) { generic_search_app = enabled; }
+
 static const wchar_t *SearchLabel(enum ShellNode node) {
     const wchar_t *card = SearchCards() ? SearchCardLabel(node) : NULL;
     if (card) return card;
@@ -370,8 +373,25 @@ static const wchar_t *SearchLabel(enum ShellNode node) {
     }
 }
 
+static const wchar_t *GenericSearchLabel(enum ShellNode node) {
+    static const wchar_t *const kinds[] = { L"App", L"Web" };
+    static const wchar_t *const captions[] = { L"Packaged, App", L"Packaged, Web" };
+    const int content = !!IsNonAppSearchType(node);
+    switch (node) {
+        case search_title: case search_other_title: return L"Packaged";
+        case search_kind: case search_other_kind: return kinds[content];
+        case shell_app: case shell_other: return captions[content];
+        default: return NULL;
+    }
+}
+
+static const wchar_t *SearchFixtureLabel(enum ShellNode node) {
+    const wchar_t *generic = generic_search_app ? GenericSearchLabel(node) : NULL;
+    return generic ? generic : SearchLabel(node);
+}
+
 static HRESULT STDMETHODCALLTYPE ShellLabel(IUIAutomationElement *self, BSTR *output) {
-    const wchar_t *label = shell_tree <= search_broken ? SearchLabel(self - shell_nodes) : L"";
+    const wchar_t *label = shell_tree <= search_broken ? SearchFixtureLabel(self - shell_nodes) : L"";
     if (self == &shell_nodes[shell_app] || self == &shell_nodes[shell_other]) {
         if (shell_tree == taskbar_menu || shell_tree == taskbar_menu_without_settings)
             label = self == &shell_nodes[shell_other] ? L"Taskbar settings" : L"Task Manager";

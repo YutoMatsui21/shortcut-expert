@@ -25,13 +25,20 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
                 restored,
             };
 
-    internal async Task Prepare()
+    internal async Task Prepare(bool keepRunning = false)
     {
         trial.Stage = "pin-baseline";
         Require(bar != 0 && ShellUi.HookProblem() == null && App.Window == 0);
         baseline = Order(await Buttons());
         await Warm();
         await Change(true);
+        if (keepRunning)
+        {
+            await ReturnToAnchor();
+            Require(App.Owns(App.Window));
+            pinned = true;
+            return;
+        }
         trial.Stage = "pin-stop";
         await ReturnToAnchor();
         await trial.StopApp(stop);
@@ -43,6 +50,14 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
         pinned = true;
         stop.Reset();
         trial.Guard(trial.Anchor.Handle);
+    }
+
+    internal async Task<int> Slot()
+    {
+        var buttons = await Buttons();
+        int slot = Array.IndexOf(buttons, Own(buttons)) + 1;
+        Require(slot is >= 1 and <= 10);
+        return slot;
     }
 
     private async Task Warm()

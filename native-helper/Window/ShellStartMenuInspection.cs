@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Automation;
 using static NativeMethods;
@@ -45,33 +46,69 @@ internal sealed class ShellStartMenuInspection
         var entries = VisibleActions(AutomationElement.FromHandle(root), owner);
         if (entries is null || !IsWindowVisible(root))
             return null;
-        return BuildView(root, owner, entries, request.Apps);
+        using var registrations = request.IncludeOtherApps ? new RegisteredLaunchApps() : null;
+        Func<string, string, LaunchIdentity?>? identity = registrations is null
+            ? null
+            : registrations.Start;
+        return BuildView((root, owner), entries, request.Apps, identity);
     }
 
     internal static StartMenuLaunchView BuildView(
-        nint root,
-        uint owner,
+        (nint Root, uint Process) surface,
         Entry[] entries,
-        Dictionary<string, StandardApp> apps
+        Dictionary<string, StandardApp> apps,
+        Func<string, string, LaunchIdentity?>? findIdentity = null
     )
     {
-        var actions = entries
-            .Select(entry => (Bounds: ToScreenRectangle(entry.Bounds), App: Identify(entry, apps)))
-            .ToArray();
+        var actions = entries.Select(entry => Action(entry, apps, findIdentity)).ToArray();
         var items = actions
-            .Where(action => action.App.HasValue)
-            .Select(action => Item(root, owner, action.Bounds, action.App!.Value))
+            .Where(action => action.App is not null || action.Identity is not null)
+            .Select(action => Item(surface, action))
             .ToArray();
-        return new(root.ToInt64(), items, FindOverlaps(actions));
+        return new(surface.Root.ToInt64(), items, FindOverlaps(actions))
+        {
+            Layout = LayoutSignature(entries),
+        };
     }
 
-    private static StartMenuOverlap[] FindOverlaps(
-        (Rectangle Bounds, StandardApp? App)[] actions
-    ) =>
+    private static string LayoutSignature(Entry[] entries)
+    {
+        // Compare snapshots from separate workers without sending unrelated captions.
+        var layout = entries.Select(item => new
+        {
+            item.Id,
+            item.Caption,
+            Bounds = ToScreenRectangle(item.Bounds),
+            item.IsListItem,
+        });
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(layout)));
+    }
+
+    private readonly record struct StartAction(
+        Rectangle Bounds,
+        StandardApp? App,
+        LaunchIdentity? Identity
+    );
+
+    private static StartAction Action(
+        Entry entry,
+        Dictionary<string, StandardApp> apps,
+        Func<string, string, LaunchIdentity?>? findIdentity
+    )
+    {
+        var standard = Identify(entry, apps);
+        var identity =
+            standard is null && entry.IsListItem
+                ? findIdentity?.Invoke(entry.Id, entry.Caption)
+                : null;
+        return new(ToScreenRectangle(entry.Bounds), standard, identity);
+    }
+
+    private static StartMenuOverlap[] FindOverlaps(StartAction[] actions) =>
         actions
             .SelectMany(
                 (action, index) =>
-                    action.App.HasValue
+                    action.App is not null || action.Identity is not null
                         ? actions
                             .Where((_, other) => other != index)
                             .Select(other => Rectangle.Intersect(action.Bounds, other.Bounds))
@@ -123,17 +160,18 @@ internal sealed class ShellStartMenuInspection
     private static bool ValidTileCaption(string[] caption, bool pinned) =>
         caption is [_, "System" or "システム"] || pinned && caption.Length == 1;
 
-    private static ShellLaunchItem Item(nint root, uint owner, Rectangle screen, StandardApp app) =>
+    private static ShellLaunchItem Item((nint Root, uint Process) surface, StartAction action) =>
         new(
-            root.ToInt64(),
-            owner,
-            screen.Left,
-            screen.Top,
-            screen.Right,
-            screen.Bottom,
-            app,
+            surface.Root.ToInt64(),
+            surface.Process,
+            action.Bounds.Left,
+            action.Bounds.Top,
+            action.Bounds.Right,
+            action.Bounds.Bottom,
+            action.App,
             StandardAppLaunchRoute.StartClick,
-            false
+            false,
+            action.Identity
         );
 
     private static Entry[]? VisibleActions(AutomationElement surface, uint owner)
@@ -154,7 +192,14 @@ internal sealed class ShellStartMenuInspection
         )
             cache.Add(property);
         using var scope = cache.Activate();
-        var entries = surface.FindAll(TreeScope.Descendants, actionable);
+        var visibleActions = new AndCondition(
+            actionable,
+            new PropertyCondition(AutomationElement.ProcessIdProperty, (int)owner),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+            new PropertyCondition(AutomationElement.IsEnabledProperty, true),
+            new PropertyCondition(AutomationElement.IsInvokePatternAvailableProperty, true)
+        );
+        var entries = surface.FindAll(TreeScope.Descendants, visibleActions);
         return entries.Count <= 256
             ? entries
                 .Cast<AutomationElement>()

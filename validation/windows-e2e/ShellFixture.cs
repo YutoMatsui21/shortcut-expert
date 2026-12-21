@@ -95,8 +95,10 @@ internal sealed class ShellFixture(Guid id)
 
     private int Show(EventWaitHandle stop)
     {
-        if (stop.WaitOne(0) || Window != 0)
+        if (stop.WaitOne(0))
             return 2;
+        if (Window is var existing && existing != 0)
+            return SetForegroundWindow(existing) ? 0 : 2;
         if (SetCurrentProcessExplicitAppUserModelID(AppId) != 0)
             return 2;
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);

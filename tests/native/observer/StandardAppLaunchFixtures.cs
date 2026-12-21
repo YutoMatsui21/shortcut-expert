@@ -575,8 +575,7 @@ internal static partial class Program
         Equal(false, catalog.ContainsKey("設定"));
         Equal(StandardApp.Settings, catalog["Settings"]);
         var view = ShellStartMenuInspection.BuildView(
-            StartSurface,
-            714,
+            (StartSurface, 714),
             [
                 new("", "Settings", new System.Windows.Rect(0, 0, 20, 20)),
                 new("", "Other", new System.Windows.Rect(10, 10, 20, 20)),

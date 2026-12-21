@@ -1,0 +1,71 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using static NativeMethods;
+
+namespace ShortcutExpert.Detection;
+
+internal static class LaunchIdentityWindow
+{
+    internal static bool Matches(nint window, LaunchIdentity identity, bool requireVisible = true)
+    {
+        if (
+            (requireVisible && !StandardAppWindow.IsVisibleRoot(window))
+            || StandardAppWindow.ShellLaunchSurface(window)
+        )
+            return false;
+        string? image = StandardAppWindow.Image(window);
+        if (!identity.Packaged)
+            return string.Equals(image, identity.Value, StringComparison.OrdinalIgnoreCase);
+        if (!StandardAppWindow.Matches(image, @"System32\ApplicationFrameHost.exe"))
+            return MatchesProcess(window, identity.Value);
+        return MatchesFrame(window, identity.Value, requireVisible);
+    }
+
+    private static bool MatchesFrame(nint window, string id, bool requireVisible)
+    {
+        bool matched = false;
+        int budget = 32;
+        EnumChildWindows(
+            window,
+            (child, _) =>
+            {
+                if (--budget < 0)
+                    return false;
+                matched = (!requireVisible || IsWindowVisible(child)) && MatchesProcess(child, id);
+                return !matched;
+            },
+            0
+        );
+        return matched;
+    }
+
+    private static bool MatchesProcess(nint window, string expected)
+    {
+        if (GetWindowThreadProcessId(window, out uint pid) == 0)
+            return false;
+        nint process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == 0)
+            return false;
+        try
+        {
+            var id = new StringBuilder(256);
+            uint length = (uint)id.Capacity;
+            return GetApplicationUserModelId(process, ref length, id) == 0
+                && id.ToString().Equals(expected, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetApplicationUserModelId(
+        nint process,
+        ref uint length,
+        StringBuilder id
+    );
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(nint window, Enumerate callback, nint context);
+}

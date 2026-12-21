@@ -1,5 +1,10 @@
 namespace ShortcutExpert.Detection;
 
+internal readonly record struct LaunchIdentity(string Value, bool Packaged, string AppId)
+{
+    public bool DirectPin { get; init; }
+}
+
 internal sealed record ShellLaunchItem(
     long Root,
     uint Process,
@@ -7,9 +12,10 @@ internal sealed record ShellLaunchItem(
     int Top,
     int Right,
     int Bottom,
-    StandardApp App,
+    StandardApp? App,
     StandardAppLaunchRoute Route,
-    bool DoubleClick
+    bool DoubleClick,
+    LaunchIdentity? Identity = null
 )
 {
     internal bool Contains(NativeMethods.Point point) =>
@@ -28,7 +34,8 @@ internal sealed class ShellLaunchClick
         nint Before,
         uint At,
         string Date,
-        NativeMethods.Point Point = default
+        NativeMethods.Point Point = default,
+        ShellTaskbarLaunch? Taskbar = null
     );
 
     internal sealed record Match(StandardAppLaunchProof Proof, string Date);
@@ -42,6 +49,7 @@ internal sealed class ShellLaunchClick
     internal bool SearchResultPending => released?.Item.Route == StandardAppLaunchRoute.SearchClick;
     internal bool Pressed => press is not null;
     internal ShellLaunchItem? PressedItem => press?.Item;
+    internal ShellTaskbarLaunch? Taskbar => (released ?? press)?.Taskbar;
 
     internal void Reset()
     {
@@ -117,12 +125,17 @@ internal sealed class ShellLaunchClick
             Reset();
             return null;
         }
-        if (pending.Item.App != app || target == 0 || target == pending.Before)
+        if (
+            pending.Item.App is not { } expected
+            || expected != app
+            || target == 0
+            || target == pending.Before
+        )
             return null;
         Reset();
         return new(
             new(
-                pending.Item.App,
+                expected,
                 pending.Item.Route,
                 StandardAppLaunchResult.ForegroundConfirmed,
                 unchecked((int)(at - pending.At))
@@ -133,4 +146,57 @@ internal sealed class ShellLaunchClick
 
     private static bool Within(uint time, uint start, uint limit) =>
         unchecked(time - start) <= limit;
+}
+
+internal sealed class ShellTaskbarLaunch(
+    LaunchIdentity identity,
+    ShellTaskbarSlot slot,
+    TaskbarWindowBaseline baseline,
+    uint pressed,
+    string date,
+    IndependentTaskbarRoute route
+)
+{
+    private readonly LaunchWindowResult outcome = new(baseline, pressed);
+    private long releasedAt;
+    internal LaunchIdentity Identity => identity;
+    internal string Date => date;
+
+    internal void Release(uint time, long at)
+    {
+        if (outcome.Release(time))
+            releasedAt = at;
+    }
+
+    internal void Created(TaskbarWindow window, uint time) => outcome.Created(window, time);
+
+    internal void Destroyed(nint window, uint time) => outcome.Destroyed(window, time);
+
+    internal void Foreground(TaskbarWindow window, uint time) =>
+        outcome.Foreground(window, false, time);
+
+    internal void Visibility(TaskbarWindow window, bool matches, uint time) =>
+        outcome.Visibility(window, matches, time);
+
+    internal IndependentTaskbarProof? Confirm(
+        TaskbarWindow active,
+        TaskbarLaunchLayout layout,
+        long now
+    )
+    {
+        if (outcome.Result() is not { } result || result.Window != active)
+            return null;
+        if (result.New ? !ColdLaunch() : baseline.Windows.Count != 1)
+            return null;
+        return slot.Confirm(
+            layout,
+            releasedAt,
+            now,
+            route,
+            result.New ? ShellTaskbarResult.NewWindow : ShellTaskbarResult.ExistingWindow
+        );
+    }
+
+    private bool ColdLaunch() =>
+        baseline.Windows.Count == 0 && baseline.Hidden.Count == 0 && identity.DirectPin;
 }

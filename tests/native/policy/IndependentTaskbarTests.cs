@@ -61,6 +61,11 @@ internal static partial class Program
         );
         TaskbarDisplayTests();
         TaskbarDiagnosticTests();
+        Check("shell launches validate the press-time taskbar number", ShellTaskbarMapping);
+        Check(
+            "shell launches distinguish cold, existing, and additional windows",
+            ShellTaskbarOutcomes
+        );
         Check(
             "a standard-app button requires a window result for mouse but not for Win+digit",
             () =>
@@ -114,6 +119,123 @@ internal static partial class Program
                 $"a Settings taskbar click checks the destination without requiring a pin, conflict={conflicting}",
                 () => SettingsTaskbarResult(conflicting)
             );
+    }
+
+    private const string ShellAppId = "fixture-app";
+
+    private static TaskbarLaunchLayout ShellLayout()
+    {
+        var items = Enumerable
+            .Range(1, 10)
+            .Select(slot => new TaskbarItem(
+                "Appid: " + (slot == 10 ? ShellAppId : $"other-{slot}"),
+                slot * 40,
+                0,
+                40,
+                40
+            ))
+            .ToArray();
+        return new(new(null, 11, 0, 0, 500, 40, items), 100, 2, 7, null);
+    }
+
+    private static void ShellTaskbarMapping()
+    {
+        var layout = ShellLayout();
+        var slot = ShellTaskbarSlot.Bind(layout, ShellAppId, 200)!;
+        Equal(10, slot.Slot);
+        Equal<ShellTaskbarSlot?>(null, ShellTaskbarSlot.Bind(layout, "absent", 200));
+        Equal<ShellTaskbarSlot?>(null, ShellTaskbarSlot.Bind(layout, ShellAppId, 851));
+        var reordered = layout.Snapshot with { Items = layout.Snapshot.Items.Reverse().ToArray() };
+        var duplicate = layout.Snapshot with
+        {
+            Items = [.. layout.Snapshot.Items, layout.Snapshot.Items[9]],
+        };
+        Equal<ShellTaskbarSlot?>(
+            null,
+            ShellTaskbarSlot.Bind(layout with { Snapshot = duplicate }, ShellAppId, 200)
+        );
+        foreach (
+            var after in new[]
+            {
+                layout with
+                {
+                    ObservedAt = 220,
+                },
+                layout with
+                {
+                    ObservedAt = 230,
+                    Snapshot = reordered,
+                },
+                layout with
+                {
+                    ObservedAt = 230,
+                    Revision = 4,
+                },
+                layout with
+                {
+                    ObservedAt = 230,
+                    Process = 8,
+                },
+            }
+        )
+            Equal<IndependentTaskbarProof?>(
+                null,
+                slot.Confirm(
+                    after,
+                    220,
+                    250,
+                    IndependentTaskbarRoute.StartClick,
+                    ShellTaskbarResult.NewWindow
+                )
+            );
+    }
+
+    private static void ShellTaskbarOutcomes()
+    {
+        var target = new TaskbarWindow(31, 17, 14);
+        var old = new TaskbarWindow(32, 18, 15);
+        var cases = new (
+            TaskbarWindow[] Seen,
+            bool Created,
+            bool Direct,
+            bool Match,
+            bool Released,
+            bool Destroyed,
+            ShellTaskbarResult? Result
+        )[]
+        {
+            ([], true, true, true, true, false, ShellTaskbarResult.NewWindow),
+            ([target], false, false, true, true, false, ShellTaskbarResult.ExistingWindow),
+            ([old], true, true, true, true, false, null),
+            ([target, old], false, true, true, true, false, null),
+            ([], true, false, true, true, false, null),
+            ([], false, true, true, true, false, null),
+            ([], true, true, false, true, false, null),
+            ([], true, true, true, false, false, null),
+            ([target], false, true, true, true, true, null),
+        };
+        foreach (var item in cases)
+        {
+            var layout = ShellLayout();
+            var launch = new ShellTaskbarLaunch(
+                new("fixture.exe", false, ShellAppId) { DirectPin = item.Direct },
+                ShellTaskbarSlot.Bind(layout, ShellAppId, 200)!,
+                new(11, item.Seen.ToHashSet()),
+                200,
+                "2026-12-21",
+                IndependentTaskbarRoute.SearchClick
+            );
+            if (item.Created)
+                launch.Created(target, 225);
+            if (item.Released)
+                launch.Release(220, 220);
+            launch.Foreground(target, 230);
+            launch.Visibility(target, item.Match, 245);
+            if (item.Destroyed)
+                launch.Destroyed(target.Handle, 246);
+            var result = launch.Confirm(target, layout with { ObservedAt = 240 }, 250);
+            Equal(item.Result, result?.result);
+        }
     }
 
     private static void SettingsTaskbarResult(bool conflicting)

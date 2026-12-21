@@ -24,14 +24,38 @@ export const searchLaunchCodes = Object.fromEntries(
     ]),
   ),
 );
+for (const surface of surfaces.filter((value) => value !== "start-pinned"))
+  for (const result of ["cold", "existing"])
+    searchLaunchCodes[`${surface}-taskbar-${result}-click`] = "W12";
+
+function shellTaskbarLaunchPassed(route, { launch, taskbar }, candidate) {
+  const existing = route.endsWith("-existing-click");
+  const expectedRoute = route.startsWith("start-")
+    ? "start-click"
+    : "search-click";
+  const proof = candidate.evidence?.results?.[0];
+  return (
+    launch.activated === true &&
+    launch.existing === existing &&
+    taskbar?.pinned === true &&
+    taskbar.restored === true &&
+    candidate.evidence?.results?.length === 1 &&
+    proof?.kind === "taskbar" &&
+    proof.route === expectedRoute &&
+    proof.slot === launch.slot &&
+    proof.result === (existing ? "existing-window" : "new-window")
+  );
+}
 
 export function searchLaunchPassed(route, proof) {
   if (proof.launch?.via !== route) return false;
-  if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
-    return false;
   const candidates = proof.launch.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1) return false;
   const [candidate] = candidates;
+  if (searchLaunchCodes[route] === "W12")
+    return shellTaskbarLaunchPassed(route, proof, candidate);
+  if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
+    return false;
   const expectedRoute = route.startsWith("start-")
     ? "start-click"
     : "search-click";
@@ -44,17 +68,19 @@ export function searchLaunchPassed(route, proof) {
 }
 
 export async function checkSearchRecord(config, route, report) {
+  const slot = report.shell.launch.slot;
   const messages = report.shell.launch.candidates;
   delete report.shell.launch.candidates;
   report.records = await recordSearchLaunch(
     resolve(config.work, `${route}-${report.iteration}`),
     messages,
     searchLaunchCodes[route],
+    slot === undefined ? null : `Win + ${slot === 10 ? 0 : slot}`,
   );
   return report.records.passed;
 }
 
-async function recordSearchLaunch(data, messages, expected) {
+async function recordSearchLaunch(data, messages, expected, expectedShortcut) {
   await mkdir(data);
   const repository = new SqliteRepository(
     data,
@@ -69,8 +95,8 @@ async function recordSearchLaunch(data, messages, expected) {
     now: () => performance.now(),
     capabilities: () => [],
     changed: () => {},
-    notify: async ({ operation }) => {
-      notifications.push(operation);
+    notify: async ({ operation, shortcut }) => {
+      notifications.push({ operation, shortcut });
       return true;
     },
   });
@@ -87,7 +113,9 @@ async function recordSearchLaunch(data, messages, expected) {
       counts[expected]?.mouse === 1 &&
       counts[expected]?.key === 0 &&
       notifications.length === 1 &&
-      notifications[0] === expected;
+      notifications[0].operation === expected &&
+      (expectedShortcut === null ||
+        notifications[0].shortcut === expectedShortcut);
     return { counts, notifications, passed };
   } finally {
     await repository.close();

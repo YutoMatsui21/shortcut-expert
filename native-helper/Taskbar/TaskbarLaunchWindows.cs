@@ -4,17 +4,22 @@ namespace ShortcutExpert.Detection;
 
 internal static class TaskbarLaunchWindows
 {
-    internal static TaskbarWindowBaseline? Capture()
+    internal static TaskbarWindowBaseline? Capture() => Capture(null);
+
+    internal static TaskbarWindowBaseline? Capture(Func<nint, bool>? match)
     {
         nint foreground = GetForegroundWindow();
         if (foreground == 0)
             return null;
         var windows = new HashSet<TaskbarWindow>();
         var hidden = new HashSet<TaskbarWindow>();
+        long deadline = Environment.TickCount64 + 35;
         bool complete = EnumWindows(
             (window, _) =>
             {
-                if (Identity(window) is { } identity)
+                if (match is not null && Environment.TickCount64 > deadline)
+                    return false;
+                if ((match?.Invoke(window) ?? true) && Identity(window) is { } identity)
                 {
                     var target = WasPresented(window) ? windows : hidden;
                     target.Add(identity);

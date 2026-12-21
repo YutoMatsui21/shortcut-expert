@@ -52,6 +52,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 or NotificationCenter.Route
         || WindowsTool.Supports(name)
         || SearchLaunchAcceptance.Tool(name) is not null
+        || SearchLaunchAcceptance.TaskbarRoute(name)
         || GuardTrial.Supports(name);
 
     internal static int Run(string route, string cli)
@@ -101,6 +102,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             return ExerciseSearchRead();
         if (SearchLaunchAcceptance.Tool(route) is { } searchTool)
             return ExerciseSearchClick(searchTool);
+        if (SearchLaunchAcceptance.TaskbarRoute(route))
+            return ExerciseShellTaskbar();
         return WindowsTool.Supports(route) ? ExerciseTool() : ExerciseFixture();
     }
 
@@ -165,6 +168,69 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
 
     private bool Restored(ForegroundSnapshot desktop) =>
         shellRestored && desktop.IsForeground && !interrupted;
+
+    private async Task<string?> ExerciseShellTaskbar()
+    {
+        var shortcut = new ShellShortcut(App);
+        using var stop = App.CreateLease();
+        var pin = new TaskbarPin(this, stop);
+        var menu = new LaunchMenu(this, route);
+        using var acceptance = new SearchLaunchAcceptance();
+        bool existing = route.EndsWith("-existing-click", StringComparison.Ordinal);
+        int slot = 0;
+        bool activated = false;
+        System.Text.Json.JsonElement[] candidates = [];
+        var failure = await ExerciseWithCleanup(
+            async () =>
+            {
+                await Register(shortcut, taskbarIdentity: true);
+                await pin.Prepare(keepRunning: existing);
+                slot = await pin.Slot();
+                nint expected = App.Window;
+                // AppsFolder registration precedes publication by Start and Search.
+                await Task.Delay(20000);
+                await acceptance.Start();
+                try
+                {
+                    await menu.ClickTaskbarApp(acceptance);
+                    Stage = "shell-taskbar-foreground";
+                    await Until(() =>
+                        App.Owns(GetForegroundWindow()) && (!existing || App.Window == expected)
+                    );
+                    activated = true;
+                    await Task.Delay(1000);
+                }
+                finally
+                {
+                    candidates = await acceptance.Finish();
+                }
+            },
+            async () =>
+            {
+                try
+                {
+                    await menu.Restore();
+                }
+                finally
+                {
+                    await pin.Restore();
+                }
+            }
+        );
+        var removed = await RemoveFixture(stop, shortcut);
+        taskbar = pin.Report;
+        launch = new
+        {
+            via = route,
+            slot,
+            existing,
+            activated,
+            candidates,
+            diagnostics = acceptance.DiagnosticCounts,
+            availability = menu.Availability,
+        };
+        return failure ?? removed;
+    }
 
     private async Task<int> Execute(ForegroundSnapshot desktop)
     {
@@ -308,12 +374,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         return failure;
     }
 
-    private async Task Register(ShellShortcut shortcut)
+    private async Task Register(ShellShortcut shortcut, bool taskbarIdentity = false)
     {
         StartWaitingGuard();
         await Focus();
         Stage = "shell-install";
-        shortcut.Install(ColdLaunch);
+        shortcut.Install(ColdLaunch || taskbarIdentity);
         Stage = "shell-catalog";
         await Until(shortcut.Listed, 12000);
     }

@@ -1,0 +1,137 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using static ShortcutExpert.Detection.LaunchShellLink;
+
+namespace ShortcutExpert.Detection;
+
+// Per-view snapshot of Shell registrations. Neither the registration nor its label
+// is sent to the application protocol.
+internal sealed class RegisteredLaunchApps(
+    Func<object>? createShell = null,
+    DesktopLaunchLinks? desktopLinks = null
+) : IDisposable
+{
+    private object? shell;
+    private object? folder;
+    private Dictionary<string, string?>? names;
+    private bool initialized;
+    private readonly DesktopLaunchLinks desktop = desktopLinks ?? new();
+
+    internal LaunchIdentity? Start(string automationId, string caption)
+    {
+        string id = automationId.StartsWith("tile-", StringComparison.Ordinal)
+            ? automationId[5..]
+            : automationId;
+        if (id.Length <= 2 || id[..2] is not ("P~" or "W~"))
+            return null;
+        var identity = ReadIdentity(id[2..], label => StartLabel(label, caption));
+        return identity?.Packaged == (id[0] == 'P') ? identity : null;
+    }
+
+    internal LaunchIdentity? Search(string title)
+    {
+        if (ShellLaunchNames.ExactTitle(title) is not null)
+            return null;
+        names ??= ReadNames();
+        return names.TryGetValue(title, out string? id) && id is not null
+            ? ReadIdentity(id, label => label == title)
+            : null;
+    }
+
+    private static bool StartLabel(string label, string caption) =>
+        caption == label
+        || caption.StartsWith(label, StringComparison.Ordinal)
+            && caption[label.Length..].TrimStart(',', '、', '，', ' ') is "App" or "アプリ";
+
+    private object? Folder()
+    {
+        if (initialized)
+            return folder;
+        initialized = true;
+        shell = createShell?.Invoke() ?? Create("Shell.Application");
+        folder = ((dynamic)shell).NameSpace("shell:AppsFolder");
+        return folder;
+    }
+
+    private Dictionary<string, string?> ReadNames()
+    {
+        try
+        {
+            if (Folder() is not { } apps)
+                return new();
+            return ShellLaunchCatalog.ReadAppNames(apps) ?? new();
+        }
+        catch (COMException)
+        {
+            return new();
+        }
+    }
+
+    private LaunchIdentity? ReadIdentity(string id, Func<string, bool> sameLabel)
+    {
+        object? entry = null;
+        try
+        {
+            if (Folder() is not { } apps)
+                return null;
+            entry = ((dynamic)apps).ParseName(id);
+            return entry is null ? null : ReadEntry(entry, id, sameLabel);
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        finally
+        {
+            Release(entry);
+        }
+    }
+
+    private LaunchIdentity? ReadEntry(dynamic entry, string id, Func<string, bool> sameLabel)
+    {
+        if (entry.IsFolder is true || entry.Name is not string label || !sameLabel(label))
+            return null;
+        string? registeredId = entry.ExtendedProperty("System.AppUserModel.ID") as string;
+        if (!id.Equals(registeredId, StringComparison.OrdinalIgnoreCase))
+            return null;
+        string? image = entry.ExtendedProperty("System.Link.TargetParsingPath") as string;
+        if (!PackageEntry(id))
+            image = desktop.DirectTarget(label, id, image);
+        var identity = Identity(id, image);
+        if (identity is not { } app)
+            return null;
+        return app with { DirectPin = app.Packaged || desktop.HasDirectPin(app) };
+    }
+
+    public void Dispose()
+    {
+        desktop.Dispose();
+        Release(folder);
+        Release(shell);
+    }
+
+    internal static LaunchIdentity? Identity(string appId, string? image)
+    {
+        if (TaskbarAppClick.IdentifyAppId(appId) is not null)
+            return null;
+        if (PackageEntry(appId))
+            return new(appId.ToUpperInvariant(), Packaged: true, appId);
+        if (
+            image is null
+            || !Path.IsPathFullyQualified(image)
+            || !Path.GetExtension(image).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+        )
+            return null;
+        return new(image.ToUpperInvariant(), Packaged: false, appId);
+    }
+
+    private static bool PackageEntry(string appId)
+    {
+        if (appId.Split('!') is not [var family, var app] || app.Length == 0)
+            return false;
+        int publisher = family.LastIndexOf('_');
+        return publisher > 0
+            && family.Length - publisher == 14
+            && family.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
+    }
+}

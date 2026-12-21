@@ -92,7 +92,21 @@ internal sealed record IndependentTaskbarProof(
     long snapshotAgeMs,
     long confirmationAgeMs,
     MonitorBounds? monitor
-) : IndependentProof;
+) : IndependentProof
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ShellTaskbarResult? result { get; init; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<ShellTaskbarResult>))]
+internal enum ShellTaskbarResult
+{
+    [JsonStringEnumMemberName("new-window")]
+    NewWindow,
+
+    [JsonStringEnumMemberName("existing-window")]
+    ExistingWindow,
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<IndependentSwitchRoute>))]
 internal enum IndependentSwitchRoute
@@ -250,6 +264,12 @@ internal enum IndependentTaskbarRoute
 
     [JsonStringEnumMemberName("win-digit")]
     WinDigit,
+
+    [JsonStringEnumMemberName("start-click")]
+    StartClick,
+
+    [JsonStringEnumMemberName("search-click")]
+    SearchClick,
 }
 
 internal sealed record CaptionClickEvidence(

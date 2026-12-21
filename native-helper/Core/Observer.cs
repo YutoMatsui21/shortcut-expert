@@ -60,7 +60,6 @@ internal sealed partial class Observer : IDisposable
     )
     {
         protocol = new CandidateSink(emit);
-        shellLaunch = new(session, protocol) { Diagnostic = windowDiagnostic };
         tracker = new(session);
         independentCaption = new WindowResultPipeline(session, protocol).Register(
             router,
@@ -84,6 +83,14 @@ internal sealed partial class Observer : IDisposable
             Diagnostic = windowDiagnostic,
         };
         taskbar = new(taskbarDetector.Register(router), () => clock.ElapsedMilliseconds);
+        shellLaunch = new(
+            session,
+            protocol,
+            taskbarLaunch: new(taskbarDetector.ShellLayout, () => clock.ElapsedMilliseconds)
+        )
+        {
+            Diagnostic = windowDiagnostic,
+        };
         standardApps = new(session, protocol, taskbarDetector.DedicatedKeyConfirmed);
         closing = new(
             new WindowCloseDetector(
@@ -499,7 +506,7 @@ internal sealed partial class Observer : IDisposable
     private bool ProcessMouse(nint message, MouseData mouse)
     {
         bool explicitLaunch = shellLaunch.Mouse(message, mouse);
-        standardApps.Mouse(message, mouse, explicitLaunch && shellLaunch.Waiting);
+        standardApps.Mouse(message, mouse, explicitLaunch && shellLaunch.WaitingForStandard);
         nint pressForeground = GetForegroundWindow();
         if (!ContinueMouseAfterCaption(message, mouse))
         {

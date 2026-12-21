@@ -89,6 +89,8 @@ internal sealed class TaskbarDetector(
     private long snapshotAt;
     private uint snapshotProcess;
     private string? snapshotTopology;
+    private long layoutRevision;
+    private MonitorBounds? snapshotMonitor;
     private Press? mouse;
     private readonly Dictionary<StandardApp, long> appClickBlockedUntil = new();
     private readonly Dictionary<StandardApp, long> dedicatedKeyBlockedUntil = new();
@@ -123,6 +125,7 @@ internal sealed class TaskbarDetector(
         Cancel();
         keys = new();
         snapshot = TaskbarSnapshot.Unknown;
+        layoutRevision++;
         snapshotTopology = null;
         mouse = null;
     }
@@ -276,6 +279,11 @@ internal sealed class TaskbarDetector(
     internal Query BeginQuery(long at) =>
         new(revision, at, session.Lease(generation), displayTopology());
 
+    internal TaskbarLaunchLayout? ShellLayout() =>
+        generation != 0 && snapshotTopology is not null && snapshotTopology == displayTopology()
+            ? new(snapshot, snapshotAt, layoutRevision, snapshotProcess, snapshotMonitor)
+            : null;
+
     internal void Add(Admission admission)
     {
         if (!Admissible(admission))
@@ -363,9 +371,12 @@ internal sealed class TaskbarDetector(
             return;
         if (mouse?.Matches(snapshot) == false)
             mouse = null;
+        if (!this.snapshot.Same(snapshot) || snapshotProcess != process)
+            layoutRevision++;
         this.snapshot = snapshot;
         snapshotAt = query.At;
         snapshotProcess = process;
+        snapshotMonitor = monitor;
         foreach (var item in pending.ToArray())
         {
             if (!RefreshDisplay(query))

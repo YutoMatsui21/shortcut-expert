@@ -3,12 +3,48 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, mock } from "node:test";
+import { classifyProof } from "../../src/core/detection/independent-proofs.ts";
 import { classify } from "../../src/core/detector.ts";
 import { DurableCoach } from "../../src/core/durable-coach.ts";
+import { proof } from "../../src/core/independent-operation-proof.ts";
 import { SqliteRepository } from "../../src/main/sqlite-repository.ts";
 import { taskbarFixture } from "../support/fixtures.ts";
 mock.module("electron", { namedExports: { app: {} } });
 const { candidateV2 } = await import("../../src/main/observer.ts");
+
+test("shell launches require a confirmed eligible outcome and the pre-click W12 slot", () => {
+  for (const route of ["start-click", "search-click"]) {
+    for (const result of ["new-window", "existing-window"]) {
+      const facts = {
+        kind: "taskbar",
+        route,
+        result,
+        slot: 10,
+        mappingConfirmed: true,
+        snapshotAgeMs: 750,
+        confirmationAgeMs: 5000,
+        monitor: null,
+      };
+      assert.ok(proof(facts, "mouse"));
+      assert.deepEqual(classifyProof(facts, "mouse"), {
+        operation: "W12",
+        shortcut: "Win + 0",
+        monitor: null,
+      });
+      assert.equal(proof(facts, "key"), false);
+      for (const invalid of [
+        { result: undefined },
+        { result: "additional-window" },
+        { slot: 11 },
+        { mappingConfirmed: false },
+        { snapshotAgeMs: 751 },
+        { confirmationAgeMs: 5001 },
+        { appId: "fixture" },
+      ])
+        assert.equal(proof({ ...facts, ...invalid }, "mouse"), false);
+    }
+  }
+});
 
 test("W12 schema, numbers, strict meaning and unknown/negative evidence", () => {
   for (const origin of ["mouse", "key"] as const)
