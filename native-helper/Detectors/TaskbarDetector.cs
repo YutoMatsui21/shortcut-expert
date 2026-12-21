@@ -99,6 +99,16 @@ internal sealed class TaskbarDetector(
     private long revision;
     private long neutralAfterWinPress;
     private long shellLaunchBlockedUntil;
+    private MenuOpenerRelease? menuOpenerRelease;
+
+    private sealed record MenuOpenerRelease(
+        TaskbarSnapshot Before,
+        Point Point,
+        uint Process,
+        long At,
+        long PriorBlock
+    );
+
     internal Action<WindowDiagnosticReason>? Diagnostic { get; set; }
 
     internal TaskbarDetector Register(DetectionRouter router)
@@ -136,6 +146,7 @@ internal sealed class TaskbarDetector(
     internal void Cancel()
     {
         revision++;
+        menuOpenerRelease = null;
         foreach (var item in pending)
         {
             DelayAppRetry(item);
@@ -202,7 +213,7 @@ internal sealed class TaskbarDetector(
         if (generation == 0)
             return;
         if (PossibleTaskbarActivation(facts))
-            BlockShellLaunch();
+            NoteTaskbarRelease(facts);
         if (facts.Injected)
         {
             Cancel();
@@ -220,7 +231,15 @@ internal sealed class TaskbarDetector(
     }
 
     private bool PossibleTaskbarActivation(MouseFacts facts) =>
-        facts.TaskbarSurface && (facts.Message is WM_LBUTTONUP or 0x208) && !KnownMenuOpener(facts);
+        facts.TaskbarSurface && facts.Message is WM_LBUTTONUP or 0x208;
+
+    private void NoteTaskbarRelease(MouseFacts input)
+    {
+        long priorBlock = shellLaunchBlockedUntil;
+        BlockShellLaunch();
+        if (!input.Injected && KnownMenuOpener(input))
+            menuOpenerRelease = new(snapshot, input.Point, snapshotProcess, now(), priorBlock);
+    }
 
     private bool KnownMenuOpener(MouseFacts input) =>
         input.Message == WM_LBUTTONUP
@@ -228,8 +247,11 @@ internal sealed class TaskbarDetector(
         && now() - snapshotAt is >= 0 and <= 750
         && snapshot.IsMenuOpener(input.Point);
 
-    private void BlockShellLaunch() =>
+    private void BlockShellLaunch()
+    {
+        menuOpenerRelease = null;
         shellLaunchBlockedUntil = now() + LaunchWindowResult.ResultDeadlineMs;
+    }
 
     private void Click(MouseFacts facts)
     {
@@ -391,6 +413,7 @@ internal sealed class TaskbarDetector(
     {
         if (!Current(query) || !RefreshDisplay(query))
             return;
+        ConfirmMenuOpener(query.At, snapshot, process);
         if (mouse?.Matches(snapshot) == false)
             mouse = null;
         if (!this.snapshot.Same(snapshot) || snapshotProcess != process)
@@ -405,6 +428,19 @@ internal sealed class TaskbarDetector(
                 return;
             Resolve(item, new(query, snapshot, process, monitor));
         }
+    }
+
+    private void ConfirmMenuOpener(long observedAt, TaskbarSnapshot after, uint process)
+    {
+        if (menuOpenerRelease is not { } release || observedAt <= release.At)
+            return;
+        menuOpenerRelease = null;
+        if (
+            process == release.Process
+            && release.Before.Same(after)
+            && after.IsMenuOpener(release.Point)
+        )
+            shellLaunchBlockedUntil = release.PriorBlock;
     }
 
     private bool RefreshDisplay(Query query)

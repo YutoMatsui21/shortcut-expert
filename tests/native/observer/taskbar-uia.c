@@ -3,7 +3,7 @@
 #define CINTERFACE
 #include <UIAutomationClient.h>
 
-enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow, invalid_rect, wrong_class, bad_array, no_buttons, hidden_tray, vertical_tray, search_opener, hidden_opener };
+enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow, invalid_rect, wrong_class, bad_array, no_buttons, hidden_tray, vertical_tray, search_opener, hidden_opener, invalid_opener };
 enum { fixture_tray = 620 };
 static enum Layout layout;
 static unsigned cache_properties;
@@ -89,6 +89,7 @@ static HRESULT NumberArray(VARIANT *output, const double *values, ULONG count) {
 
 static HRESULT ButtonBounds(IUIAutomationElement *self, VARIANT *output) {
     if (self == &order[2]) {
+        if (layout == invalid_opener) return E_FAIL;
         double rect[] = { 12, 12, 20, 32 };
         return NumberArray(output, rect, 4);
     }

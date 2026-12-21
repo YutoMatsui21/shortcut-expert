@@ -116,59 +116,60 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         await tool.ClickSearch(foreground, click);
     }
 
-    internal async Task ClickTaskbarApp(SearchLaunchAcceptance acceptance, Func<Task> readSlot)
+    private sealed record ShellTaskbarClick(
+        SearchLaunchAcceptance Acceptance,
+        TaskbarPointReader SlotReader,
+        Func<Task<int>> ReadSlot
+    );
+
+    internal async Task ClickTaskbarApp(SearchLaunchAcceptance acceptance, Func<Task<int>> readSlot)
     {
+        using var slotReader = new TaskbarPointReader(trial.App.AppId);
+        var validation = new ShellTaskbarClick(acceptance, slotReader, readSlot);
         bool search = route.StartsWith("search", StringComparison.Ordinal);
         int section = SearchLaunchAcceptance.Section(route);
         await OpenMenu(search, typeQuery: section == 0);
         trial.Stage = "shell-taskbar-item";
         if (search)
-            await ClickTaskbarSearch(acceptance, section, readSlot);
+            await ClickTaskbarSearch(validation, section);
         else
-            await ClickTaskbarStart(acceptance, readSlot);
+            await ClickTaskbarStart(validation);
     }
 
-    private async Task ClickTaskbarStart(SearchLaunchAcceptance acceptance, Func<Task> readSlot)
+    private async Task ClickTaskbarStart(ShellTaskbarClick validation)
     {
         var item = await ResolveItem(search: false);
         Require(item is not null);
-        await readSlot();
-        await ClickMenuItem(item!, ShellPoint.Start, acceptance: acceptance);
+        await ClickMenuItem(item!, ShellPoint.Start, taskbar: validation);
     }
 
-    private async Task ClickTaskbarSearch(
-        SearchLaunchAcceptance acceptance,
-        int section,
-        Func<Task> readSlot
-    )
+    private async Task ClickTaskbarSearch(ShellTaskbarClick validation, int section)
     {
+        var acceptance = validation.Acceptance;
         var target = new SearchLaunchAcceptance.TargetApp(trial.App.AppId, section, Taskbar: true);
         var found = await acceptance.Locate(host, target);
         if (found is not { } point)
         {
             Require(section == 0);
-            await ClickSearchResult(acceptance, readSlot);
+            await ClickSearchResult(validation);
             return;
         }
-        await readSlot();
         Require(GetAncestor(WindowFromPhysicalPoint(point), 2) == host);
+        var click = FixtureGesture.ClickOther(point, host, searchPointCurrent: acceptance.Current);
+        await PrepareShellSlot(click, validation);
         using var permit = acceptance.Permit(host, point);
         Require(permit is not null);
-        await trial.Input(
-            foreground,
-            FixtureGesture.ClickOther(point, host, searchPointCurrent: acceptance.Current)
-        );
+        await trial.Input(foreground, click);
     }
 
-    private async Task ClickSearchResult(SearchLaunchAcceptance acceptance, Func<Task> readSlot)
+    private async Task ClickSearchResult(ShellTaskbarClick validation)
     {
         var row = await ResolveItem(search: true);
         Require(row is not null);
         var spot = await Task.Run(() => SearchResult.ClickablePoint(host, row!, Label))
             .WaitAsync(TimeSpan.FromSeconds(4));
         Require(spot.HasValue);
-        await readSlot();
-        await ClickMenuItem(row!, ShellPoint.Search, spot.GetValueOrDefault(), acceptance);
+        await ClickMenuItem(row!, ShellPoint.Search, spot.GetValueOrDefault(), validation);
     }
 
     private async Task<E2EWin32.Point?> LocateStandardStart(bool pinned, string app)
@@ -403,7 +404,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         ShellNode node,
         ShellPoint target,
         E2EWin32.Point? clickable = null,
-        SearchLaunchAcceptance? acceptance = null
+        ShellTaskbarClick? taskbar = null
     )
     {
         string step = target switch
@@ -418,9 +419,22 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         using var reader = new TaskbarPointReader(trial.App.AppId, target);
         var point = clickable ?? node.Center;
         var click = PrepareMenuClick(reader, point);
-        using var permit = PermitMenuClick(acceptance, point);
+        if (taskbar is not null)
+            await PrepareShellSlot(click, taskbar);
+        using var permit = PermitMenuClick(taskbar?.Acceptance, point);
         trial.Stage = step + "-click";
         await trial.Input(foreground, click);
+    }
+
+    private async Task PrepareShellSlot(FixtureGesture click, ShellTaskbarClick validation)
+    {
+        int slot = await validation.ReadSlot();
+        if (validation.SlotReader.PrepareNumber(new(slot, Empty: false)) is { } problem)
+        {
+            trial.Stage = problem;
+            throw new InvalidOperationException();
+        }
+        click.ShellTaskbarSlot = validation.SlotReader;
     }
 
     private FixtureGesture PrepareMenuClick(TaskbarPointReader reader, E2EWin32.Point point)

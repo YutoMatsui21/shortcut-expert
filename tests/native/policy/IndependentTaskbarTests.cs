@@ -132,13 +132,14 @@ internal static partial class Program
     private static void TaskbarMenuOpeners()
     {
         foreach (
-            var (blocked, age, root, x) in new (bool, int, nint, int)[]
+            var (blocked, age, root, x, moved) in new (bool, int, nint, int, bool)[]
             {
-                (false, 100, 11, 55), // Start
-                (false, 100, 11, 75), // Search
-                (true, 751, 11, 55), // stale opener location
-                (true, 100, 19, 55), // secondary taskbar
-                (true, 100, 11, 10), // app button
+                (false, 100, 11, 55, false), // Start
+                (false, 100, 11, 75, false), // Search
+                (true, 751, 11, 55, false), // stale opener location
+                (true, 100, 19, 55, false), // secondary taskbar
+                (true, 100, 11, 10, false), // app button
+                (true, 100, 11, 55, true), // app moved to the prior opener location
             }
         )
         {
@@ -159,6 +160,15 @@ internal static partial class Program
                     TaskbarSurface = true,
                 }
             );
+            Equal<TaskbarLaunchLayout?>(null, replay.Detector.ShellLayout());
+            replay.At += 50;
+            var after = moved
+                ? snapshot with
+                {
+                    Items = [snapshot.Items[0] with { X = 50 }],
+                }
+                : snapshot;
+            replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), after, 7, null);
             Equal(blocked, replay.Detector.ShellLayout() is null);
         }
     }

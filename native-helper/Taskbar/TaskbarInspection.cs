@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using static NativeMethods;
 using static ShortcutExpert.Detection.NativeUia;
 using Rect = System.Windows.Rect;
@@ -79,10 +80,17 @@ internal static class TaskbarInspection
             return null;
         if (Int(element, CachedOffscreen) != 0 || Int(element, CachedEnabled) == 0)
             return null;
-        var rect = NativeTaskbarButtons.Bounds(element, cached: true);
-        return InsideTaskbar(rect, bounds)
-            ? new(id, rect.X, rect.Y, rect.Width, rect.Height)
-            : null;
+        try
+        {
+            var rect = NativeTaskbarButtons.Bounds(element, cached: true);
+            return InsideTaskbar(rect, bounds)
+                ? new(id, rect.X, rect.Y, rect.Width, rect.Height)
+                : null;
+        }
+        catch (Exception error) when (error is COMException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static bool TryAddItem(List<TaskbarItem> items, HashSet<string> ids, TaskbarItem item)

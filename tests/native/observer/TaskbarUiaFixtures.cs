@@ -21,6 +21,7 @@ internal static partial class Program
         VerticalTray,
         SearchOpener,
         HiddenOpener,
+        InvalidOpener,
     }
 
     [LibraryImport(Library)]
@@ -51,6 +52,9 @@ internal static partial class Program
             Equal("SearchButton", search.MenuOpeners.Single().Id);
             Equal(true, baseline.Same(search));
             Equal(0, ReadTray(client.Value, TrayLayout.HiddenOpener).MenuOpeners.Length);
+            var unusableOpener = ReadTray(client.Value, TrayLayout.InvalidOpener);
+            Equal(0, unusableOpener.MenuOpeners.Length);
+            Equal(true, baseline.Same(unusableOpener));
             Equal(99.5, baseline.Items[1].X);
             Equal(true, baseline.Same(ReadTray(client.Value, TrayLayout.Normal)));
             var shifted = ReadTray(client.Value, TrayLayout.FractionalShift);

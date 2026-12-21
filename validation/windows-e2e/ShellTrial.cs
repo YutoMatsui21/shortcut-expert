@@ -191,13 +191,7 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                 await acceptance.Start();
                 try
                 {
-                    await menu.ClickTaskbarApp(
-                        acceptance,
-                        async () =>
-                        {
-                            slot = await pin.Slot();
-                        }
-                    );
+                    await menu.ClickTaskbarApp(acceptance, async () => slot = await pin.Slot());
                     Stage = "shell-taskbar-foreground";
                     await Until(() =>
                         App.Owns(GetForegroundWindow()) && (!existing || App.Window == expected)

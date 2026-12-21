@@ -94,6 +94,7 @@ internal sealed class FixtureGesture(
     internal bool CancelsSwitch => Switcher && Events.Contains(0x1b);
     internal bool Overlay { get; set; }
     internal TaskbarPointReader? TaskbarPoint { get; set; }
+    internal TaskbarPointReader? ShellTaskbarSlot { get; set; }
     internal Func<bool>? SearchPointCurrent { get; init; }
     internal int? WheelDelta { get; init; }
     internal StartRecovery? StartRecovery { get; set; }

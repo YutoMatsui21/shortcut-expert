@@ -298,6 +298,10 @@ internal sealed class ShellMouseLaunchObserver(
     private bool ReleaseLaunchItem(MouseData data, ShellLaunchHit? sample, nint root)
     {
         bool ownsPress = click.Pressed;
+        bool menuPress =
+            click.PressedItem?.Route
+            is StandardAppLaunchRoute.StartClick
+                or StandardAppLaunchRoute.SearchClick;
         if (!ownsPress && click.StartResultPending)
             return false;
         click.Up(
@@ -313,6 +317,8 @@ internal sealed class ShellMouseLaunchObserver(
                 taskbarLaunch?.Release(launch, data.Time);
             Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchInputReleased);
         }
+        else if (menuPress)
+            taskbarLaunch?.CompetingShellClick();
         return ownsPress;
     }
 
