@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static NativeMethods;
 
 namespace ShortcutExpert.Detection;
 
@@ -30,15 +31,27 @@ internal sealed class TaskbarWindowGroups : IDisposable
             return pins;
         // Other executables can share a button, so check all presented windows.
         // Hidden-window lookups are limited to potential pinned executables.
-        var hidden = windows.Hidden.Where(window =>
-            StandardAppWindow.Image(window.Handle) is { } image && images.Contains(image)
-        );
-        var groups = windows
-            .Windows.Select(window => ReadWindow(window, presented: true))
+        var hidden = windows
+            .Hidden.Concat(windows.Windows.Where(window => !IsWindowVisible(window.Handle)))
+            .Where(window =>
+                StandardAppWindow.Image(window.Handle) is { } image && images.Contains(image)
+            );
+        var presented = windows
+            .Windows.Where(window =>
+                IsWindowVisible(window.Handle)
+                && !StandardAppWindow.ShellLaunchSurface(window.Handle)
+            )
+            .Select(window => ReadWindow(window, presented: true))
+            .ToArray();
+        var groups = presented
             .Concat(hidden.Select(window => ReadWindow(window, presented: false)))
             .OfType<TaskbarWindowGroup>()
             .ToArray();
-        return pins with { WindowGroups = groups };
+        return pins with
+        {
+            WindowGroups = groups,
+            PresentedGroupsComplete = presented.All(group => group is not null),
+        };
     }
 
     private TaskbarWindowGroup? ReadWindow(TaskbarWindow window, bool presented)

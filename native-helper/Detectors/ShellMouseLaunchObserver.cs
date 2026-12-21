@@ -166,6 +166,12 @@ internal sealed class ShellMouseLaunchObserver(
 
     private bool StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
     {
+        if (message == WM_MOUSEWHEEL)
+        {
+            menu.Scroll();
+            click.Reset();
+            return false;
+        }
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
             return PressLaunchItem(data, sample);

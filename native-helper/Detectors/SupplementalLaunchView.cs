@@ -48,6 +48,9 @@ internal sealed class SupplementalLaunchView<T>(
 
     internal T? AtRevision(long current) => revision == current ? Result : null;
 
+    internal bool HasPendingReplyBefore(long current) =>
+        revision != current && read is { IsCompleted: false };
+
     internal bool HasUnusableReply(long current) =>
         revision == current
         && read is { IsCompletedSuccessfully: true } completed

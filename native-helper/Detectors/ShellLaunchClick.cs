@@ -162,6 +162,7 @@ internal sealed class ShellTaskbarLaunch(
     private long releasedAt;
     internal LaunchIdentity Identity => identity;
     internal string Date => date;
+    internal bool BaselineUsedShellGroup { get; init; }
     internal bool NeedsPin => baseline.Windows.Count == 0;
     internal bool WatchPin => NeedsPin || !Identity.Packaged;
     internal long ReleasedAt => releasedAt;

@@ -63,6 +63,7 @@ internal sealed class StartMenuLaunchObserver(
     private bool requested;
     private bool retry;
     private bool layoutRechecked;
+    private bool scrolled;
     private (Task<StartMenuLaunchView?> Task, nint Root, long Revision, long At)? pending;
     private UiaWorker? worker;
     private SupplementalLaunchView<StartMenuLaunchView>? supplemental;
@@ -76,18 +77,19 @@ internal sealed class StartMenuLaunchObserver(
 
     internal void Start()
     {
+        supplemental = CreateSupplemental();
         if (read is not null)
-        {
-            if (readSupplement is not null)
-                supplemental = new(_ => readSupplement(Root), MatchesLayout);
             return;
-        }
         worker = new("--start-launch-worker", 32768);
-        supplemental = new("--start-launch-worker", MatchesLayout);
-        supplemental.Warm("ready");
+        supplemental!.Warm("ready");
         warming = worker.Read<StartMenuLaunchView>("ready");
         RequestCatalog();
     }
+
+    private SupplementalLaunchView<StartMenuLaunchView>? CreateSupplemental() =>
+        read is null ? new("--start-launch-worker", MatchesLayout)
+        : readSupplement is not null ? new(_ => readSupplement(Root), MatchesLayout)
+        : null;
 
     internal StartMenuChange Change(Observer.WindowEvent notification)
     {
@@ -175,6 +177,7 @@ internal sealed class StartMenuLaunchObserver(
 
     internal void Open(nint root)
     {
+        scrolled = false;
         Root = root;
         GetWindowRect(root, out rootBounds);
         Invalidate(LayoutSettleMs);
@@ -182,6 +185,7 @@ internal sealed class StartMenuLaunchObserver(
 
     internal void Close()
     {
+        scrolled = false;
         Root = lastPointerRoot = pointerRoot = 0;
         Invalidate(LayoutSettleMs);
         RequestCatalog();
@@ -212,6 +216,12 @@ internal sealed class StartMenuLaunchObserver(
         Schedule(delay);
     }
 
+    internal void Scroll()
+    {
+        scrolled = true;
+        Invalidate();
+    }
+
     private void Schedule(int delay)
     {
         revision++;
@@ -232,6 +242,7 @@ internal sealed class StartMenuLaunchObserver(
             pending = null;
             Accept(completed);
         }
+        RestartSupersededScrollReads();
         if (view is not null)
             PollSupplement();
         if (pending is null && requested && clock() >= requestedAt)
@@ -244,6 +255,30 @@ internal sealed class StartMenuLaunchObserver(
                 firstOnly: true
             );
             diagnostic?.Invoke(WindowDiagnosticReason.StartMenuViewRequested);
+        }
+    }
+
+    private void RestartSupersededScrollReads()
+    {
+        if (!scrolled || !requested || clock() < requestedAt)
+            return;
+        scrolled = false;
+        // A virtualized list can keep the old view's provider call busy long
+        // after the wheel has settled. Reopen its pipe before reading the new view.
+        if (pending is { } previous && previous.Revision != revision)
+        {
+            pending = null;
+            if (worker is not null)
+            {
+                worker.Dispose();
+                worker = new("--start-launch-worker", 32768);
+            }
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuReplySuperseded);
+        }
+        if (supplemental?.HasPendingReplyBefore(layoutRevision) == true)
+        {
+            supplemental.Dispose();
+            supplemental = CreateSupplemental();
         }
     }
 

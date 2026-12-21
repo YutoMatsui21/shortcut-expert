@@ -31,6 +31,7 @@ internal static partial class Program
                 Observe(app, existing: false, eligibleBefore: false, changedPin: false);
                 HiddenWindowActivation(app);
                 GroupSampleCannotSurviveWindowRecreation(app);
+                StartScrollDoesNotWaitForSupersededReads(app);
                 SupplementalStartLayout(app);
                 SupplementalWarmupDoesNotPublishAView();
             }
@@ -40,6 +41,71 @@ internal static partial class Program
             }
         }
 
+        private static void StartScrollDoesNotWaitForSupersededReads(LaunchIdentity app)
+        {
+            var reads = new Queue<TaskCompletionSource<StartMenuLaunchView?>>();
+            var samples = new Queue<TaskCompletionSource<StartMenuLaunchView?>>();
+            long clock = 0;
+            var menu = new StartMenuLaunchObserver(
+                _ => QueueStartRead(reads),
+                () => clock,
+                null,
+                _ => QueueStartRead(samples)
+            );
+            menu.Start();
+            try
+            {
+                menu.Open(StartSurface);
+                clock = 100;
+                menu.Poll();
+                var oldRead = reads.Dequeue();
+                var oldSample = samples.Dequeue();
+                menu.Scroll();
+                clock = 200;
+                menu.Poll();
+                Equal(1, reads.Count);
+                Equal(1, samples.Count);
+
+                oldRead.SetResult(StartView());
+                oldSample.SetResult(StartView());
+                var point = new Point { X = 130, Y = 10 };
+                menu.Poll();
+                Equal<ShellLaunchHit?>(null, menu.Hit(StartSurface, point));
+                var view = StartView() with { Layout = "scroll-layout" };
+                var item = new ShellLaunchItem(
+                    StartSurface,
+                    714,
+                    120,
+                    0,
+                    160,
+                    40,
+                    null,
+                    StandardAppLaunchRoute.StartClick,
+                    false
+                )
+                {
+                    Identity = app,
+                };
+                reads.Dequeue().SetResult(view);
+                samples.Dequeue().SetResult(view with { Items = [item] });
+                menu.Poll();
+                Equal<LaunchIdentity?>(app, menu.Hit(StartSurface, point)?.Item?.Identity);
+            }
+            finally
+            {
+                menu.Stop();
+            }
+        }
+
+        private static Task<StartMenuLaunchView?> QueueStartRead(
+            Queue<TaskCompletionSource<StartMenuLaunchView?>> reads
+        )
+        {
+            var response = new TaskCompletionSource<StartMenuLaunchView?>();
+            reads.Enqueue(response);
+            return response.Task;
+        }
+
         private static void GroupSampleCannotSurviveWindowRecreation(LaunchIdentity app)
         {
             FixtureNewAppWindow(1);
@@ -47,6 +113,7 @@ internal static partial class Program
             var observed = new TaskbarPinInventory([])
             {
                 WindowGroups = [new(AppWindow.ToInt64(), owner.Process, owner.Thread, app.AppId)],
+                PresentedGroupsComplete = true,
             };
             long clock = 100;
             using var observer = new ShellTaskbarLaunchObserver(

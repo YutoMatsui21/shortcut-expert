@@ -40,13 +40,20 @@ internal sealed class ShellTaskbarLaunchObserver(
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;
         var registration = CurrentRegistration();
+        bool usedShellGroup = false;
+        string? BaselineGroup(nint handle)
+        {
+            var group = Group(handle);
+            usedShellGroup |= LaunchShellLink.Same(group, identity.AppId);
+            return group;
+        }
         var baseline = TaskbarLaunchWindows.Capture(
             (window, allowPossibleHiddenMember) =>
                 LaunchIdentityWindow.BaselineMember(
                     window,
                     identity,
                     allowPossibleHiddenMember,
-                    handle => Group(handle)
+                    BaselineGroup
                 )
         );
         if (baseline is null)
@@ -55,7 +62,10 @@ internal sealed class ShellTaskbarLaunchObserver(
             item.Route == StandardAppLaunchRoute.StartClick
                 ? IndependentTaskbarRoute.StartClick
                 : IndependentTaskbarRoute.SearchClick;
-        var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route);
+        var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route)
+        {
+            BaselineUsedShellGroup = usedShellGroup,
+        };
         return !launch.NeedsPin || registration?.Verifies(identity) == true ? launch : null;
     }
 
@@ -106,7 +116,7 @@ internal sealed class ShellTaskbarLaunchObserver(
         pins is { } sample
         && sample.At
             > Math.Max(groupsInvalidatedAt, invalidatedGroups.GetValueOrDefault(window, -1))
-        && CurrentRegistration(after) is { } registration
+        && CurrentRegistration(after) is { PresentedGroupsComplete: true } registration
         && TaskbarLaunchWindows.Identity(window) is { } identity
             ? registration.Group(identity)
             : null;
@@ -158,6 +168,8 @@ internal sealed class ShellTaskbarLaunchObserver(
         if (TaskbarLaunchWindows.Identity(target) is not { } window)
             return null;
         var registration = CurrentRegistration(launch.ReleasedAt);
+        if (launch.BaselineUsedShellGroup && registration?.PresentedGroupsComplete != true)
+            return null;
         if (registration?.HasPresentedCompetitor(window, launch.Identity.AppId) == true)
             return null;
         var matches =

@@ -184,6 +184,7 @@ internal sealed record TaskbarPinEntry(
 internal sealed record TaskbarPinInventory(TaskbarPinEntry[] Entries)
 {
     public TaskbarWindowGroup[] WindowGroups { get; init; } = [];
+    public bool PresentedGroupsComplete { get; init; }
 
     internal string? Group(TaskbarWindow window) =>
         Array.Find(WindowGroups, source => source.Matches(window))?.AppId;
