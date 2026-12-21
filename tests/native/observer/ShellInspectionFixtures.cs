@@ -130,6 +130,7 @@ internal static partial class ShellInspectionFixtures
     public sealed class PackageEntry
     {
         public string Name => "Packaged";
+        public string Path => FixturePackage;
         public bool IsFolder => false;
 
         public string? ExtendedProperty(string key) =>

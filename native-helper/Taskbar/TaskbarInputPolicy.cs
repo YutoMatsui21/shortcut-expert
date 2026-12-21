@@ -5,60 +5,6 @@ using Point = NativeMethods.Point;
 // Identities and geometry are ephemeral; neither belongs in candidate JSON or storage.
 internal sealed record TaskbarItem(string Id, double X, double Y, double W, double H);
 
-internal sealed record TaskbarLaunchLayout(
-    TaskbarSnapshot Snapshot,
-    long ObservedAt,
-    long Revision,
-    uint Process,
-    MonitorBounds? Monitor
-);
-
-internal sealed record ShellTaskbarSlot(TaskbarLaunchLayout Before, int Slot, long PressedAt)
-{
-    internal static ShellTaskbarSlot? Bind(TaskbarLaunchLayout layout, string appId, long at)
-    {
-        if (
-            layout.Process == 0
-            || layout.Snapshot is not { Error: null, Root: not 0 }
-            || at - layout.ObservedAt is < 0 or > 750
-        )
-            return null;
-        var items = layout.Snapshot.Items;
-        var matching = items
-            .Select((item, index) => (item.Id, Slot: index + 1))
-            .Where(item =>
-                item.Id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase)
-                && item.Id.AsSpan(6).TrimStart().Equals(appId, StringComparison.OrdinalIgnoreCase)
-            )
-            .Take(2)
-            .ToArray();
-        return matching is [{ Slot: <= 10 } item] ? new(layout, item.Slot, at) : null;
-    }
-
-    internal IndependentTaskbarProof? Confirm(
-        TaskbarLaunchLayout after,
-        long releasedAt,
-        long now,
-        IndependentTaskbarRoute route,
-        ShellTaskbarResult result
-    )
-    {
-        if (
-            now - PressedAt is < 0 or > LaunchWindowResult.ResultDeadlineMs
-            || after.ObservedAt <= releasedAt
-            || now - after.ObservedAt is < 0 or > 750
-            || after.Revision != Before.Revision
-            || after.Process != Before.Process
-            || !Before.Snapshot.Same(after.Snapshot)
-        )
-            return null;
-        return new(route, Slot, true, PressedAt - Before.ObservedAt, now - PressedAt, after.Monitor)
-        {
-            result = result,
-        };
-    }
-}
-
 internal sealed record TaskbarSnapshot(
     string? Error,
     long Root,
