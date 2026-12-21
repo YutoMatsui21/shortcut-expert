@@ -28,42 +28,45 @@ for (const surface of surfaces.filter((value) => value !== "start-pinned"))
   for (const result of ["cold", "existing"])
     searchLaunchCodes[`${surface}-taskbar-${result}-click`] = "W12";
 
-function shellTaskbarLaunchPassed(route, { launch, taskbar }, candidate) {
+function shellTaskbarLaunchPassed(route, { launch, taskbar }, results) {
   const existing = route.endsWith("-existing-click");
-  const expectedRoute = route.startsWith("start-")
-    ? "start-click"
-    : "search-click";
-  const proof = candidate.evidence?.results?.[0];
+  const [proof] = results;
   return (
     launch.activated === true &&
     launch.existing === existing &&
     taskbar?.pinned === true &&
     taskbar.restored === true &&
-    candidate.evidence?.results?.length === 1 &&
-    proof?.kind === "taskbar" &&
-    proof.route === expectedRoute &&
-    proof.slot === launch.slot &&
+    results.length === 1 &&
+    matchingTaskbarResult(proof, launch.slot, shellProofRoute(route), existing)
+  );
+}
+
+function matchingTaskbarResult(proof, slot, route, existing) {
+  return (
+    proof.kind === "taskbar" &&
+    proof.route === route &&
+    proof.slot === slot &&
     proof.result === (existing ? "existing-window" : "new-window")
   );
+}
+
+function shellProofRoute(route) {
+  return route.startsWith("start-") ? "start-click" : "search-click";
 }
 
 export function searchLaunchPassed(route, proof) {
   if (proof.launch?.via !== route) return false;
   const candidates = proof.launch.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1) return false;
-  const [candidate] = candidates;
+  const results = candidates[0].evidence?.results ?? [];
   if (searchLaunchCodes[route] === "W12")
-    return shellTaskbarLaunchPassed(route, proof, candidate);
+    return shellTaskbarLaunchPassed(route, proof, results);
   if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
     return false;
-  const expectedRoute = route.startsWith("start-")
-    ? "start-click"
-    : "search-click";
-  return (
-    candidate.evidence?.results?.some(
-      (item) =>
-        item.route === expectedRoute && item.kind === "standard-app-launch",
-    ) === true
+  return results.some(
+    (item) =>
+      item.route === shellProofRoute(route) &&
+      item.kind === "standard-app-launch",
   );
 }
 
@@ -109,15 +112,26 @@ async function recordSearchLaunch(data, messages, expected, expectedShortcut) {
     }
     const counts = (await repository.load(date)).counts[date] ?? {};
     const passed =
-      Object.keys(counts).length === 1 &&
-      counts[expected]?.mouse === 1 &&
-      counts[expected]?.key === 0 &&
-      notifications.length === 1 &&
-      notifications[0].operation === expected &&
-      (expectedShortcut === null ||
-        notifications[0].shortcut === expectedShortcut);
+      soleShellRecord(counts, expected) &&
+      soleShellNotice(notifications, expected, expectedShortcut);
     return { counts, notifications, passed };
   } finally {
     await repository.close();
   }
+}
+
+function soleShellRecord(counts, expected) {
+  return (
+    Object.keys(counts).length === 1 &&
+    counts[expected]?.mouse === 1 &&
+    counts[expected]?.key === 0
+  );
+}
+
+function soleShellNotice(notifications, expected, shortcut) {
+  return (
+    notifications.length === 1 &&
+    notifications[0].operation === expected &&
+    (shortcut === null || notifications[0].shortcut === shortcut)
+  );
 }

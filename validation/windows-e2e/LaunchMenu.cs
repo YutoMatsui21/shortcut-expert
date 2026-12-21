@@ -37,6 +37,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         };
     private nint host;
     private nint foreground;
+    private bool FixtureReady => SearchLaunchAcceptance.TaskbarRoute(route) || trial.App.Stopped;
     private string Label =>
         SearchLabel(
             route == "search-settings-read" ? "settings" : SearchLaunchAcceptance.Tool(route)
@@ -116,61 +117,48 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
     {
         bool search = route.StartsWith("search", StringComparison.Ordinal);
         int section = SearchLaunchAcceptance.Section(route);
-        await OpenMenu(search, typeQuery: section == 0, allowRunning: true);
+        await OpenMenu(search, typeQuery: section == 0);
         trial.Stage = "shell-taskbar-item";
         if (search)
+            await ClickTaskbarSearch(acceptance, section);
+        else
+            await ClickTaskbarStart(acceptance);
+    }
+
+    private async Task ClickTaskbarStart(SearchLaunchAcceptance acceptance)
+    {
+        var item = await ResolveItem(search: false);
+        Require(item is not null);
+        await ClickMenuItem(item!, ShellPoint.Start, acceptance: acceptance);
+    }
+
+    private async Task ClickTaskbarSearch(SearchLaunchAcceptance acceptance, int section)
+    {
+        var target = new SearchLaunchAcceptance.TargetApp(trial.App.AppId, section, Taskbar: true);
+        var found = await acceptance.Locate(host, target);
+        if (found is not { } point)
         {
-            var found = await acceptance.Locate(host, trial.App.AppId, section, taskbar: true);
-            if (
-                found is null
-                && section == 0
-                && await SearchResult.ReadBox(host, Label) is { Focused: true, Matches: true }
-            )
-            {
-                await trial.Input(foreground, FixtureGesture.Shortcut("space", [0x20]));
-                await trial.Input(foreground, FixtureGesture.Shortcut("backspace", [0x08]));
-                Require(
-                    await SearchResult.ReadBox(host, Label) is { Focused: true, Matches: true }
-                );
-                found = await acceptance.Locate(host, trial.App.AppId, section, taskbar: true);
-            }
-            if (
-                found is null
-                && section == 0
-                && await ResolveItem(search: true, allowRunning: true) is { } row
-            )
-            {
-                var spot = await Task.Run(() => SearchResult.ClickablePoint(host, row, Label))
-                    .WaitAsync(TimeSpan.FromSeconds(4));
-                Require(spot.HasValue);
-                await ClickMenuItem(
-                    row,
-                    ShellPoint.Search,
-                    spot.GetValueOrDefault(),
-                    allowRunning: true,
-                    acceptance: acceptance
-                );
-                return;
-            }
-            Require(found.HasValue);
-            var point = found.GetValueOrDefault();
-            Require(GetAncestor(WindowFromPhysicalPoint(point), 2) == host);
-            using var permit = acceptance.Permit(host, point);
-            Require(permit is not null);
-            await trial.Input(
-                foreground,
-                FixtureGesture.ClickOther(point, host, searchPointCurrent: acceptance.Current)
-            );
+            Require(section == 0);
+            await ClickSearchResult(acceptance);
             return;
         }
-        var item = await ResolveItem(search: false, allowRunning: true);
-        Require(item is not null);
-        // ScrollIntoView returns before the Shell has published the settled row layout.
-        await Task.Delay(1200);
-        item = await ResolveItem(search: false, allowRunning: true);
-        Require(item is not null);
-        var title = item!.Tree().Single(n => n.Name == Label && n.VisibleText);
-        await ClickMenuItem(title, ShellPoint.Start, allowRunning: true, acceptance: acceptance);
+        Require(GetAncestor(WindowFromPhysicalPoint(point), 2) == host);
+        using var permit = acceptance.Permit(host, point);
+        Require(permit is not null);
+        await trial.Input(
+            foreground,
+            FixtureGesture.ClickOther(point, host, searchPointCurrent: acceptance.Current)
+        );
+    }
+
+    private async Task ClickSearchResult(SearchLaunchAcceptance acceptance)
+    {
+        var row = await ResolveItem(search: true);
+        Require(row is not null);
+        var spot = await Task.Run(() => SearchResult.ClickablePoint(host, row!, Label))
+            .WaitAsync(TimeSpan.FromSeconds(4));
+        Require(spot.HasValue);
+        await ClickMenuItem(row!, ShellPoint.Search, spot.GetValueOrDefault(), acceptance);
     }
 
     private async Task<E2EWin32.Point?> LocateStandardStart(bool pinned, string app)
@@ -308,10 +296,10 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         return await ResolveItem(false);
     }
 
-    private async Task OpenMenu(bool search, bool typeQuery = true, bool allowRunning = false)
+    private async Task OpenMenu(bool search, bool typeQuery = true)
     {
         trial.Stage = "menu-open";
-        Require(ShellSurface.MenusClosed() && (allowRunning || trial.App.Stopped));
+        Require(ShellSurface.MenusClosed() && FixtureReady);
         await trial.Input(
             trial.Anchor.Handle,
             search
@@ -405,7 +393,6 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         ShellNode node,
         ShellPoint target,
         E2EWin32.Point? clickable = null,
-        bool allowRunning = false,
         SearchLaunchAcceptance? acceptance = null
     )
     {
@@ -417,7 +404,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         };
         trial.Stage = step + "-hit";
         trial.Guard(foreground);
-        Require((allowRunning || trial.App.Stopped) && node.InWindow(host));
+        Require(FixtureReady && node.InWindow(host));
         using var reader = new TaskbarPointReader(trial.App.AppId, target);
         var point = clickable ?? node.Center;
         if (reader.Prepare(host, point) is { } issue)
@@ -506,7 +493,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         }
     }
 
-    private async Task<ShellNode?> ResolveItem(bool search, bool allowRunning = false)
+    private async Task<ShellNode?> ResolveItem(bool search)
     {
         // Reopening Start closes the category. Only scope the lookup to a
         // ListView if this particular menu was expanded by us.
@@ -518,9 +505,9 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             if (item != null)
                 return item;
             if (!search && !scrollAttempted && FindOffscreenFixture(nodes, Label) is { } hidden)
-                await ScrollToFixture(hidden, allowRunning);
+                await ScrollToFixture(hidden);
             if (!search && attempt == 1)
-                expanded = await OpenOther(nodes, allowRunning);
+                expanded = await OpenOther(nodes);
             await Task.Delay(600);
         }
         return null;
@@ -541,23 +528,21 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         return entries is [{ Visible: false } item] ? item : null;
     }
 
-    private async Task ScrollToFixture(ShellNode item, bool allowRunning)
+    private async Task ScrollToFixture(ShellNode item)
     {
         scrollAttempted = true;
         trial.Stage = "start-scroll";
         trial.BeforeInvoke(foreground);
-        Require(
-            (allowRunning || trial.App.Stopped) && ShellSurface.Menu(ShellSurface.Start) == host
-        );
+        Require(FixtureReady && ShellSurface.Menu(ShellSurface.Start) == host);
         scrollSucceeded = await trial.Controls.ScrollIntoView(host, item);
         trial.Guard(foreground);
     }
 
-    private async Task<bool> OpenOther(ShellNode[] nodes, bool allowRunning = false)
+    private async Task<bool> OpenOther(ShellNode[] nodes)
     {
         if (FindOther(nodes) is not { } category)
             return false;
-        await ClickMenuItem(category, ShellPoint.OtherCategory, allowRunning: allowRunning);
+        await ClickMenuItem(category, ShellPoint.OtherCategory);
         categoryOpened = true;
         return true;
     }

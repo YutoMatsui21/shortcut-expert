@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using static ShortcutExpert.Detection.LaunchShellLink;
 
 namespace ShortcutExpert.Detection;
@@ -53,6 +54,8 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
             var matching = pins.Where(pin => Same(pin.Id, app.AppId) || Same(pin.Image, app.Value))
                 .Take(2)
                 .ToArray();
+            if (app.Packaged)
+                return matching.Length == 0;
             return matching is [var pin]
                 && (string.IsNullOrEmpty(pin.Id) || Same(pin.Id, app.AppId))
                 && string.IsNullOrEmpty(pin.Relaunch)
@@ -65,6 +68,13 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
+    internal static bool VerifyPin(string json)
+    {
+        var app = JsonSerializer.Deserialize<LaunchIdentity>(json);
+        using var links = new DesktopLaunchLinks();
+        return links.HasDirectPin(app);
+    }
+
     private Link[] ReadPins()
     {
         string root = Path.Join(
@@ -72,7 +82,9 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
             @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
         );
         var links = Directory.EnumerateFiles(root, "*.lnk").Take(257).ToArray();
-        if (links.Length is 0 or > 256)
+        if (links.Length > 256)
+            throw new IOException("Pin inventory exceeds inspection limit");
+        if (links.Length == 0)
             return [];
         object? shell = Create("Shell.Application");
         object? folder = null;
@@ -80,7 +92,7 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         {
             folder = ((dynamic)shell).NameSpace(root);
             if (folder is null)
-                return [];
+                throw new IOException("Pin folder unavailable");
             scripts ??= Create("WScript.Shell");
             return links.Select(path => ReadPin(folder, path)).ToArray();
         }

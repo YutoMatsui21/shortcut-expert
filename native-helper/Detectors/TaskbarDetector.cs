@@ -97,6 +97,7 @@ internal sealed class TaskbarDetector(
     private int generation;
     private long revision;
     private long neutralAfterWinPress;
+    private long shellLaunchBlockedUntil;
     internal Action<WindowDiagnosticReason>? Diagnostic { get; set; }
 
     internal TaskbarDetector Register(DetectionRouter router)
@@ -110,6 +111,7 @@ internal sealed class TaskbarDetector(
         Stop();
         generation = epoch;
         neutralAfterWinPress = 0;
+        shellLaunchBlockedUntil = 0;
         appClickBlockedUntil.Clear();
         dedicatedKeyBlockedUntil.Clear();
     }
@@ -280,7 +282,10 @@ internal sealed class TaskbarDetector(
         new(revision, at, session.Lease(generation), displayTopology());
 
     internal TaskbarLaunchLayout? ShellLayout() =>
-        generation != 0 && snapshotTopology is not null && snapshotTopology == displayTopology()
+        now() >= shellLaunchBlockedUntil
+        && generation != 0
+        && snapshotTopology is not null
+        && snapshotTopology == displayTopology()
             ? new(snapshot, snapshotAt, layoutRevision, snapshotProcess, snapshotMonitor)
             : null;
 
@@ -299,6 +304,8 @@ internal sealed class TaskbarDetector(
         }
         if (admission.Origin == "mouse" && !AppPaired(admission))
             return;
+        // A previously admitted activation may open its window after a Shell click.
+        shellLaunchBlockedUntil = fact.At + LaunchWindowResult.ResultDeadlineMs;
         if (admission.Origin == "key" && AppButton(admission) is { } keyApp)
             DelayAppRetry(keyApp, fact.At + 2500);
         if (pending.Count >= 16)

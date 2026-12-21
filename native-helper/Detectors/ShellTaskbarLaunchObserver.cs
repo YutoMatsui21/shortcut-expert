@@ -1,3 +1,4 @@
+using System.Text.Json;
 using static NativeMethods;
 
 namespace ShortcutExpert.Detection;
@@ -6,10 +7,16 @@ namespace ShortcutExpert.Detection;
 internal sealed class ShellTaskbarLaunchObserver(
     Func<TaskbarLaunchLayout?> layout,
     Func<long> clock
-)
+) : IDisposable
 {
+    private UiaWorker? pinWorker;
+    private Task<bool>? readingPin;
+    private long priorReleaseUntil;
+
     internal ShellTaskbarLaunch? Begin(ShellLaunchItem item, uint time, string date)
     {
+        if (clock() < priorReleaseUntil || readingPin is { IsCompleted: false })
+            return null;
         if (item.Identity is not { } identity || layout() is not { } before)
             return null;
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
@@ -23,10 +30,33 @@ internal sealed class ShellTaskbarLaunchObserver(
             item.Route == StandardAppLaunchRoute.StartClick
                 ? IndependentTaskbarRoute.StartClick
                 : IndependentTaskbarRoute.SearchClick;
-        return new(identity, slot, baseline, time, date, route);
+        var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route);
+        if (launch.NeedsPin)
+            launch.PinAtPress = VerifyPin(identity);
+        return launch;
     }
 
-    internal void Release(ShellTaskbarLaunch launch, uint time) => launch.Release(time, clock());
+    internal void Release(ShellTaskbarLaunch launch, uint time)
+    {
+        long at = clock();
+        launch.Release(time, at);
+        priorReleaseUntil = at + LaunchWindowResult.ResultDeadlineMs;
+        if (launch.PinAtPress is { } before && launch.PinCheck is null)
+            launch.PinCheck = VerifyPin(launch.Identity, before);
+    }
+
+    private Task<bool> VerifyPin(LaunchIdentity identity, Task<bool>? before = null)
+    {
+        var worker = pinWorker ??= new("--taskbar-worker", 32);
+        return readingPin = Task.Run(async () =>
+        {
+            if (before is not null && !await before.ConfigureAwait(false))
+                return false;
+            return await worker
+                .Read<bool>("verify-pin " + JsonSerializer.Serialize(identity))
+                .ConfigureAwait(false);
+        });
+    }
 
     internal static void WindowEvent(ShellTaskbarLaunch launch, Observer.WindowEvent notification)
     {
@@ -59,11 +89,22 @@ internal sealed class ShellTaskbarLaunchObserver(
         if (TaskbarLaunchWindows.Identity(target) is not { } window)
             return null;
         var matches =
-            LaunchIdentityWindow.Matches(target, launch.Identity)
+            LaunchIdentityWindow.Matches(target, launch.Identity) == true
             && StandardAppWindow.Identify(target) is null;
         if (GetForegroundWindow() != target || TaskbarLaunchWindows.Identity(target) != window)
             return null;
         launch.Visibility(window, matches, time);
-        return launch.Confirm(window, after, clock());
+        var proof = launch.Confirm(window, after, clock());
+        if (proof is not null)
+            priorReleaseUntil = 0;
+        return proof;
+    }
+
+    public void Dispose()
+    {
+        pinWorker?.Dispose();
+        pinWorker = null;
+        readingPin = null;
+        priorReleaseUntil = 0;
     }
 }

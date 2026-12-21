@@ -182,8 +182,7 @@ internal static partial class Program
                 null,
                 slot.Confirm(
                     after,
-                    220,
-                    250,
+                    (220, 250),
                     IndependentTaskbarRoute.StartClick,
                     ShellTaskbarResult.NewWindow
                 )
@@ -218,13 +217,15 @@ internal static partial class Program
         {
             var layout = ShellLayout();
             var launch = new ShellTaskbarLaunch(
-                new("fixture.exe", false, ShellAppId) { DirectPin = item.Direct },
+                new("fixture.exe", false, ShellAppId),
                 ShellTaskbarSlot.Bind(layout, ShellAppId, 200)!,
                 new(11, item.Seen.ToHashSet()),
                 200,
                 "2026-12-21",
                 IndependentTaskbarRoute.SearchClick
             );
+            launch.PinAtPress = Task.FromResult(true);
+            launch.PinCheck = Task.FromResult(item.Direct);
             if (item.Created)
                 launch.Created(target, 225);
             if (item.Released)

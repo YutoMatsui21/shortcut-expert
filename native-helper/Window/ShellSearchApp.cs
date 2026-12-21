@@ -21,15 +21,9 @@ internal static class ShellSearchApp
             : null;
 
     internal static string? GenericCardTitle(string caption, ShellSearchSection section) =>
-        Parts(caption) switch
-        {
-            [var title, "App" or "アプリ"] when title.Length > 0 => title,
-            [var prefix, var title, "App" or "アプリ"]
-                when section == ShellSearchSection.Recent
-                    && title.Length > 0
-                    && prefix.Length > 0 => title,
-            _ => null,
-        };
+        CardLabel(caption, section) is { Title: { Length: > 0 } title, Kind: "App" or "アプリ" }
+            ? title
+            : null;
 
     internal static ShellSearchSection Section(nint parent) =>
         parent != 0
@@ -44,13 +38,21 @@ internal static class ShellSearchApp
             : ShellSearchSection.Results;
 
     internal static StandardApp? CardApp(string caption, ShellSearchSection section) =>
+        CardLabel(caption, section) is { Title: var title, Kind: "System" or "システム" }
+            ? App(title)
+            : null;
+
+    private static (string Title, string Kind)? CardLabel(
+        string caption,
+        ShellSearchSection section
+    ) =>
         Parts(caption) switch
         {
-            [var title, "System" or "システム"] => App(title),
-            [var prefix, var title, "System" or "システム"]
+            [var title, var kind] => (title, kind),
+            [var prefix, var title, var kind]
                 when section == ShellSearchSection.Recent
                     && prefix.Length > 0
-                    && App(prefix) is null => App(title),
+                    && App(prefix) is null => (title, kind),
             _ => null,
         };
 

@@ -71,17 +71,7 @@ internal sealed partial class Observer : IDisposable
         captionHit = new(windowDiagnostic);
         tracker.Diagnostic = windowDiagnostic;
         captionClick.Diagnostic = windowDiagnostic;
-        var taskbarDetector = new TaskbarDetector(
-            session,
-            protocol,
-            () => clock.ElapsedMilliseconds,
-            displayTopology.Capture,
-            captureLaunch: TaskbarLaunchWindows.Capture,
-            foreground: GetForegroundWindow
-        )
-        {
-            Diagnostic = windowDiagnostic,
-        };
+        var taskbarDetector = CreateTaskbarDetector();
         taskbar = new(taskbarDetector.Register(router), () => clock.ElapsedMilliseconds);
         shellLaunch = new(
             session,
@@ -125,6 +115,19 @@ internal sealed partial class Observer : IDisposable
             OnEvent(new(kind, window, (obj, child), (thread, time)));
         maximizeTimer.Tick += (_, _) => PollMaximize();
     }
+
+    private TaskbarDetector CreateTaskbarDetector() =>
+        new(
+            session,
+            protocol,
+            () => clock.ElapsedMilliseconds,
+            displayTopology.Capture,
+            captureLaunch: TaskbarLaunchWindows.Capture,
+            foreground: GetForegroundWindow
+        )
+        {
+            Diagnostic = windowDiagnostic,
+        };
 
     private int NextTransaction() => session.Allocator(epoch)();
 
@@ -517,7 +520,7 @@ internal sealed partial class Observer : IDisposable
         bool probeRelease = ShouldProbeMouseRelease(message);
         Point? physicalBefore =
             probeRelease && GetPhysicalCursorPos(out Point entry) ? entry : null;
-        DispatchRawMouse(message, mouse, explicitLaunch);
+        DispatchRawMouse(message, mouse, explicitLaunch || shellLaunch.MenuInput);
         if (message == WM_LBUTTONDOWN)
             return ObserveMousePress(mouse, pressForeground);
         CompleteMouseMessage(message, mouse, probeRelease, physicalBefore);

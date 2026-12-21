@@ -97,10 +97,7 @@ internal sealed class RegisteredLaunchApps(
         string? image = entry.ExtendedProperty("System.Link.TargetParsingPath") as string;
         if (!PackageEntry(id))
             image = desktop.DirectTarget(label, id, image);
-        var identity = Identity(id, image);
-        if (identity is not { } app)
-            return null;
-        return app with { DirectPin = app.Packaged || desktop.HasDirectPin(app) };
+        return Identity(id, image);
     }
 
     public void Dispose()

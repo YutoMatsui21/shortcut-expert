@@ -170,9 +170,11 @@ internal sealed class ShellStartMenuInspection
             action.Bounds.Bottom,
             action.App,
             StandardAppLaunchRoute.StartClick,
-            false,
-            action.Identity
-        );
+            false
+        )
+        {
+            Identity = action.Identity,
+        };
 
     private static Entry[]? VisibleActions(AutomationElement surface, uint owner)
     {

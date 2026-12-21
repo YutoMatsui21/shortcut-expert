@@ -51,9 +51,11 @@ internal sealed record ShellSearchView(long Root, uint Process, ShellSearchRow[]
                 rect.Bottom,
                 row.App,
                 StandardAppLaunchRoute.SearchClick,
-                false,
-                row.Identity
+                false
             )
+            {
+                Identity = row.Identity,
+            }
             : null;
     }
 }

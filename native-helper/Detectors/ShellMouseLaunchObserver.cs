@@ -45,6 +45,7 @@ internal sealed class ShellMouseLaunchObserver(
     internal Action<WindowDiagnosticReason>? Diagnostic { get; init; }
     internal bool Waiting => click.Waiting;
     internal bool WaitingForStandard => Waiting && click.Taskbar is null;
+    internal bool MenuInput { get; private set; }
 
     internal void Start(int epoch)
     {
@@ -71,6 +72,7 @@ internal sealed class ShellMouseLaunchObserver(
         start = null;
         search?.Dispose();
         search = null;
+        taskbarLaunch?.Dispose();
         reading = null;
         generation = 0;
         Reset();
@@ -94,6 +96,7 @@ internal sealed class ShellMouseLaunchObserver(
 
     internal bool Mouse(nint message, MouseData data)
     {
+        MenuInput = false;
         if (generation == 0)
             return false;
         if (message == MouseMove)
@@ -114,13 +117,13 @@ internal sealed class ShellMouseLaunchObserver(
         nint root = RootAt(data.Point);
         if (SearchAt(root) is { } found)
         {
-            SearchButton(message, data, found);
-            return true;
+            MenuInput = true;
+            return SearchButton(message, data, found);
         }
         if (StartAt(root, data.Point) is { } menu)
         {
-            StartButton(message, data, menu);
-            return true;
+            MenuInput = true;
+            return StartButton(message, data, menu);
         }
         var sample = CurrentHit(root);
         return message switch
@@ -155,52 +158,44 @@ internal sealed class ShellMouseLaunchObserver(
         return root == menu.Root ? menu : null;
     }
 
-    private void StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
+    private bool StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
     {
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
-        {
-            PressLaunchItem(data, sample);
-            return;
-        }
+            return PressLaunchItem(data, sample);
         if (message == WM_LBUTTONUP)
         {
             if (click.PressedItem?.Route == StandardAppLaunchRoute.StartClick)
-            {
-                ReleaseLaunchItem(data, sample, menu.Root);
-                return;
-            }
+                return ReleaseLaunchItem(data, sample, menu.Root);
             if (click.StartResultPending)
-                return;
+                return false;
         }
         // A non-launch click can expand a folder or switch views. Invalidate
         // on both edges so reads begun while it was down cannot be reused.
         InvalidateStart();
         click.Reset();
+        return false;
     }
 
-    private void SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
+    private bool SearchButton(nint message, MouseData data, ShellSearchLaunchObserver menu)
     {
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
         {
             searchPressRevision = menu.Revision;
-            PressLaunchItem(data, sample);
-            return;
+            return PressLaunchItem(data, sample);
         }
         if (message == WM_LBUTTONUP && PressedSearch())
-        {
-            ReleaseLaunchItem(data, CurrentSearchHit(menu, sample), menu.Root);
-            return;
-        }
+            return ReleaseLaunchItem(data, CurrentSearchHit(menu, sample), menu.Root);
         if (message == WM_LBUTTONUP && click.SearchResultPending)
-            return;
+            return false;
         if (message == WM_LBUTTONDOWN)
             Diagnostic?.Invoke(WindowDiagnosticReason.SearchPressWithoutView);
         // Filter clicks and wheel input may change a row before UIA publishes
         // its new position or identity.
         menu.Invalidate();
         click.Reset();
+        return false;
     }
 
     private ShellLaunchHit? CurrentSearchHit(
@@ -472,9 +467,7 @@ internal sealed class ShellMouseLaunchObserver(
     private void ConfirmTaskbarLaunch(ShellTaskbarLaunch launch)
     {
         uint time = unchecked((uint)clock());
-        // Also runs the shared click expiry logic when no window was activated.
-        click.Foreground(0, null, time, Diagnostic);
-        if (click.Waiting && taskbarLaunch?.Confirm(launch, time) is { } proof)
+        if (!click.Expire(time, Diagnostic) && taskbarLaunch?.Confirm(launch, time) is { } proof)
             Publish(proof, launch.Date);
     }
 

@@ -93,7 +93,12 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     internal EventWaitHandle? Permit(nint host, Point point) =>
         SearchClickPermit.Issue(scope, host, point.X, point.Y);
 
-    internal async Task<Point?> Locate(nint host, string app, int section, bool taskbar = false)
+    internal sealed record TargetApp(string AppId, int Section, bool Taskbar = false);
+
+    internal Task<Point?> Locate(nint host, string app, int section) =>
+        Locate(host, new TargetApp(app, section));
+
+    internal async Task<Point?> Locate(nint host, TargetApp target)
     {
         changed ??= new EventWaitHandle(
             false,
@@ -110,13 +115,16 @@ internal sealed class SearchLaunchAcceptance : IDisposable
             {
                 _ = changed.WaitOne(0);
                 resultsChanged = false;
-                var mode = taskbar ? " generic" : "";
+                var mode = target.Taskbar ? " generic" : "";
                 await scanner.StandardInput.WriteLineAsync($"{host.ToInt64()} {scannerId:N}{mode}");
                 var line = await scanner.StandardOutput.ReadLineAsync(deadline.Token);
                 if (line is null || line.Length > 32768)
                     return null;
                 using var response = JsonDocument.Parse(line);
-                if (Target(response.RootElement, app, section) is { } match && Current())
+                if (
+                    Target(response.RootElement, target.AppId, target.Section) is { } match
+                    && Current()
+                )
                     return match;
                 await Task.Delay(100, deadline.Token);
             }

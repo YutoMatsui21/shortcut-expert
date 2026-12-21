@@ -6,7 +6,7 @@ internal static class TaskbarLaunchWindows
 {
     internal static TaskbarWindowBaseline? Capture() => Capture(null);
 
-    internal static TaskbarWindowBaseline? Capture(Func<nint, bool>? match)
+    internal static TaskbarWindowBaseline? Capture(Func<nint, bool?>? match)
     {
         nint foreground = GetForegroundWindow();
         if (foreground == 0)
@@ -14,12 +14,17 @@ internal static class TaskbarLaunchWindows
         var windows = new HashSet<TaskbarWindow>();
         var hidden = new HashSet<TaskbarWindow>();
         long deadline = Environment.TickCount64 + 35;
+        bool? Filter(nint window) => match is null ? true : match(window);
+        bool OverBudget() => match is not null && Environment.TickCount64 > deadline;
         bool complete = EnumWindows(
             (window, _) =>
             {
-                if (match is not null && Environment.TickCount64 > deadline)
+                if (OverBudget())
                     return false;
-                if ((match?.Invoke(window) ?? true) && Identity(window) is { } identity)
+                var eligible = Filter(window);
+                if (eligible is null)
+                    return false;
+                if (eligible == true && Identity(window) is { } identity)
                 {
                     var target = WasPresented(window) ? windows : hidden;
                     target.Add(identity);

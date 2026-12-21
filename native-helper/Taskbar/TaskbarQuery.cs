@@ -36,6 +36,9 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
                 {
                     "snapshot" => WorkerSnapshot(Read, fixture, delay: false),
                     "standard-launch-pins" when !fixture => PinnedTaskbarLaunch.Verify(),
+                    _ when !fixture
+                            && command.StartsWith("verify-pin ", StringComparison.Ordinal) =>
+                        DesktopLaunchLinks.VerifyPin(command[11..]),
                     "delay" when fixture => WorkerSnapshot(Read, fixture, delay: true),
                     _ => null,
                 },

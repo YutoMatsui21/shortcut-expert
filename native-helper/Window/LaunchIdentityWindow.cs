@@ -6,7 +6,8 @@ namespace ShortcutExpert.Detection;
 
 internal static class LaunchIdentityWindow
 {
-    internal static bool Matches(nint window, LaunchIdentity identity, bool requireVisible = true)
+    // Unknown desktop grouping for the same executable invalidates a cold-start baseline.
+    internal static bool? Matches(nint window, LaunchIdentity identity, bool requireVisible = true)
     {
         if (
             (requireVisible && !StandardAppWindow.IsVisibleRoot(window))
@@ -15,10 +16,21 @@ internal static class LaunchIdentityWindow
             return false;
         string? image = StandardAppWindow.Image(window);
         if (!identity.Packaged)
-            return string.Equals(image, identity.Value, StringComparison.OrdinalIgnoreCase);
+            return MatchesDesktop(window, identity, image);
         if (!StandardAppWindow.Matches(image, @"System32\ApplicationFrameHost.exe"))
             return MatchesProcess(window, identity.Value);
         return MatchesFrame(window, identity.Value, requireVisible);
+    }
+
+    private static bool? MatchesDesktop(nint window, LaunchIdentity identity, string? image)
+    {
+        if (!LaunchShellLink.Same(image, identity.Value))
+            return false;
+        if (!WindowLaunchRegistration.TryRead(window, out var registered))
+            return null;
+        if (registered is not null)
+            return LaunchShellLink.Same(registered, identity.AppId);
+        return MatchesProcess(window, identity.AppId) ? true : null;
     }
 
     private static bool MatchesFrame(nint window, string id, bool requireVisible)
