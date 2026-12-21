@@ -17,6 +17,8 @@ internal readonly record struct StartMenuOverlap(int Left, int Top, int Right, i
         point.X >= Left && point.X < Right && point.Y >= Top && point.Y < Bottom;
 }
 
+internal sealed record StartMenuActionStamp(string Fingerprint, StartMenuOverlap Bounds);
+
 internal sealed record StartMenuLaunchView(
     long Root,
     ShellLaunchItem[] Items,
@@ -24,11 +26,26 @@ internal sealed record StartMenuLaunchView(
 )
 {
     public string? Layout { get; init; }
+    public StartMenuActionStamp[] Actions { get; init; } = [];
 
     internal ShellLaunchItem? At(Point point) =>
-        Overlaps?.Any(overlap => overlap.Contains(point)) == true
-            ? null
-            : Array.Find(Items, item => item.Contains(point));
+        Obstructed(point) ? null : Array.Find(Items, item => item.Contains(point));
+
+    internal bool SharesAction(StartMenuLaunchView other) =>
+        Layout == other.Layout || Actions.Intersect(other.Actions).Any();
+
+    internal bool SameActionAt(StartMenuLaunchView other, Point point) =>
+        !Obstructed(point)
+        && !other.Obstructed(point)
+        && (
+            Layout == other.Layout || StampAt(point) is { } action && action == other.StampAt(point)
+        );
+
+    private bool Obstructed(Point point) =>
+        Overlaps?.Any(overlap => overlap.Contains(point)) == true;
+
+    private StartMenuActionStamp? StampAt(Point point) =>
+        Array.Find(Actions, action => action.Bounds.Contains(point));
 }
 
 internal enum StartMenuChange
@@ -169,11 +186,15 @@ internal sealed class StartMenuLaunchObserver(
     private ShellLaunchItem? OtherAppAt(Point point)
     {
         var other = supplemental?.AtRevision(layoutRevision);
-        return other?.At(point) is { Identity: not null } item ? item : null;
+        return
+            other?.At(point) is { Identity: not null } item
+            && view?.SameActionAt(other, point) == true
+            ? item
+            : null;
     }
 
     private bool MatchesLayout(StartMenuLaunchView other) =>
-        view is not null && other.Root == view.Root && other.Layout == view.Layout;
+        view is not null && other.Root == view.Root && view.SharesAction(other);
 
     internal void Open(nint root)
     {
@@ -314,7 +335,7 @@ internal sealed class StartMenuLaunchObserver(
                 Root.ToInt64(),
                 apps,
                 includeOtherApps,
-                CandidateAppIds: includeOtherApps && eligibleApps != null ? candidateAppIds : null
+                CandidateAppIds: eligibleApps != null ? candidateAppIds : null
             )
         );
 

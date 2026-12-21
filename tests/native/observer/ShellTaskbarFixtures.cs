@@ -33,11 +33,84 @@ internal static partial class Program
                 GroupSampleCannotSurviveWindowRecreation(app);
                 StartScrollDoesNotWaitForSupersededReads(app);
                 SupplementalStartLayout(app);
+                SupplementalStartUsesOnlyMatchingTarget(app);
                 SupplementalWarmupDoesNotPublishAView();
             }
             finally
             {
                 FixtureNewAppWindow(0);
+            }
+        }
+
+        private static void SupplementalStartUsesOnlyMatchingTarget(LaunchIdentity app)
+        {
+            var target = new StartMenuActionStamp("target", new(120, 0, 160, 40));
+            var moved = new StartMenuActionStamp("viewport-change", new(160, 0, 200, 40));
+            var standard = StartView() with { Layout = "first-layout", Actions = [target, moved] };
+            var observation = new StartMenuLaunchView(
+                StartSurface,
+                [
+                    new(
+                        StartSurface,
+                        714,
+                        120,
+                        0,
+                        160,
+                        40,
+                        null,
+                        StandardAppLaunchRoute.StartClick,
+                        false
+                    )
+                    {
+                        Identity = app,
+                    },
+                ]
+            )
+            {
+                Layout = "second-layout",
+                Actions = [target, moved],
+            };
+            long clock = 0;
+            var menu = new StartMenuLaunchObserver(
+                _ => Task.FromResult<StartMenuLaunchView?>(standard),
+                () => clock,
+                null,
+                _ => Task.FromResult<StartMenuLaunchView?>(observation)
+            );
+            menu.Start();
+            try
+            {
+                menu.Open(StartSurface);
+                clock = 100;
+                menu.Poll();
+                menu.Poll();
+                var point = new Point { X = 130, Y = 10 };
+                Equal<LaunchIdentity?>(app, menu.Hit(StartSurface, point)?.Item?.Identity);
+
+                observation = observation with
+                {
+                    Actions = [target with { Fingerprint = "different-item" }, moved],
+                };
+                menu.Invalidate();
+                clock = 200;
+                menu.Poll();
+                menu.Poll();
+                Equal<ShellLaunchHit?>(null, menu.Hit(StartSurface, point));
+
+                observation = observation with
+                {
+                    Actions = [target, moved],
+                    Overlaps = [target.Bounds],
+                };
+                menu.Invalidate();
+                clock = 300;
+                menu.Poll();
+                menu.Poll();
+                Equal<ShellLaunchHit?>(null, menu.Hit(StartSurface, point));
+            }
+            finally
+            {
+                menu.Stop();
             }
         }
 

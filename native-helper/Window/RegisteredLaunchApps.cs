@@ -23,15 +23,20 @@ internal sealed class RegisteredLaunchApps(
         IReadOnlySet<string>? candidateAppIds = null
     )
     {
+        if (StartRegistration(automationId) is not { } registration)
+            return null;
+        if (candidateAppIds?.Contains(registration.Id) == false)
+            return null;
+        var identity = ReadIdentity(registration.Id, label => StartLabel(label, caption));
+        return identity?.Packaged == registration.Packaged ? identity : null;
+    }
+
+    internal static (string Id, bool Packaged)? StartRegistration(string automationId)
+    {
         string id = automationId.StartsWith("tile-", StringComparison.Ordinal)
             ? automationId[5..]
             : automationId;
-        if (id.Length <= 2 || id[..2] is not ("P~" or "W~"))
-            return null;
-        if (candidateAppIds?.Contains(id[2..]) == false)
-            return null;
-        var identity = ReadIdentity(id[2..], label => StartLabel(label, caption));
-        return identity?.Packaged == (id[0] == 'P') ? identity : null;
+        return id.Length > 2 && id[..2] is "P~" or "W~" ? (id[2..], id[0] == 'P') : null;
     }
 
     internal LaunchIdentity? Search(string title)

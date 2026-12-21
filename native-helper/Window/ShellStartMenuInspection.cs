@@ -51,17 +51,20 @@ internal sealed class ShellStartMenuInspection
         Func<string, string, LaunchIdentity?>? identity = registrations is null
             ? null
             : (id, caption) => registrations.Start(id, caption, candidates);
-        return BuildView((root, owner), entries, request.Apps, identity);
+        return BuildView((root, owner), entries, request.Apps, identity, candidates);
     }
 
     internal static StartMenuLaunchView BuildView(
         (nint Root, uint Process) surface,
         Entry[] entries,
         Dictionary<string, StandardApp> apps,
-        Func<string, string, LaunchIdentity?>? findIdentity = null
+        Func<string, string, LaunchIdentity?>? findIdentity = null,
+        IReadOnlySet<string>? candidateAppIds = null
     )
     {
-        var actions = entries.Select(entry => Action(entry, apps, findIdentity)).ToArray();
+        var actions = entries
+            .Select(entry => Action(entry, apps, findIdentity, candidateAppIds))
+            .ToArray();
         var items = actions
             .Where(action => action.App is not null || action.Identity is not null)
             .Select(action => Item(surface, action))
@@ -69,6 +72,10 @@ internal sealed class ShellStartMenuInspection
         return new(surface.Root.ToInt64(), items, FindOverlaps(actions))
         {
             Layout = LayoutSignature(entries),
+            Actions = actions
+                .Select(action => action.Stamp)
+                .OfType<StartMenuActionStamp>()
+                .ToArray(),
         };
     }
 
@@ -88,13 +95,15 @@ internal sealed class ShellStartMenuInspection
     private readonly record struct StartAction(
         Rectangle Bounds,
         StandardApp? App,
-        LaunchIdentity? Identity
+        LaunchIdentity? Identity,
+        StartMenuActionStamp? Stamp
     );
 
     private static StartAction Action(
         Entry entry,
         Dictionary<string, StandardApp> apps,
-        Func<string, string, LaunchIdentity?>? findIdentity
+        Func<string, string, LaunchIdentity?>? findIdentity,
+        IReadOnlySet<string>? candidateAppIds
     )
     {
         var standard = Identify(entry, apps);
@@ -102,28 +111,35 @@ internal sealed class ShellStartMenuInspection
             standard is null && entry.IsListItem
                 ? findIdentity?.Invoke(entry.Id, entry.Caption)
                 : null;
-        return new(ToScreenRectangle(entry.Bounds), standard, identity);
+        var bounds = ToScreenRectangle(entry.Bounds);
+        var stamp =
+            entry.IsListItem
+            && RegisteredLaunchApps.StartRegistration(entry.Id) is { } registration
+            && candidateAppIds?.Contains(registration.Id) == true
+                ? new StartMenuActionStamp(LayoutSignature([entry]), Area(bounds))
+                : null;
+        return new(bounds, standard, identity, stamp);
     }
 
     private static StartMenuOverlap[] FindOverlaps(StartAction[] actions) =>
         actions
             .SelectMany(
                 (action, index) =>
-                    action.App is not null || action.Identity is not null
+                    action.App is not null
+                    || action.Identity is not null
+                    || action.Stamp is not null
                         ? actions
                             .Where((_, other) => other != index)
                             .Select(other => Rectangle.Intersect(action.Bounds, other.Bounds))
                         : []
             )
             .Where(bounds => bounds.Width > 0 && bounds.Height > 0)
-            .Select(bounds => new StartMenuOverlap(
-                bounds.Left,
-                bounds.Top,
-                bounds.Right,
-                bounds.Bottom
-            ))
+            .Select(Area)
             .Distinct()
             .ToArray();
+
+    private static StartMenuOverlap Area(Rectangle bounds) =>
+        new(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
 
     private static StandardApp? Identify(Entry entry, Dictionary<string, StandardApp> apps) =>
         ShellLaunchNames.DeclaredApp(entry.Id)
