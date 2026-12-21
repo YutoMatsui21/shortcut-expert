@@ -74,6 +74,10 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 
 `tests/`は自動回帰、`validation/probes/`は技術成立性の調査、`validation/evidence/`は実測原本。人工入力は通常の利用記録へ混ぜない。操作・リスクに応じたテスト選択は[テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)、実行方法は[開発ガイド](development.md)を参照。
 
+### プロパティベーステスト
+
+複雑な入力系列や状態遷移の不変条件は、必要に応じて `fast-check` で生成した隔離fixtureから検証する。既存のNode unitに含め、正規の実装を呼ぶ。通常の具体例テストと併用し、期待値は実装の複製ではなく受入条件や独立した単純な参照モデルから導く。実行回数・系列の長さに上限を設け、失敗時は表示された `seed`・`path`（モデルベースコマンドでは必要に応じて `replayPath`）と最小反例で再現・回帰化する。人工系列の成功を実機入力精度の証拠にしない。
+
 <a id="storage-review"></a>
 
 ### 保存・移行の故障境界
