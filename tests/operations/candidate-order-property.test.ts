@@ -75,7 +75,7 @@ test("out-of-order and replayed transactions respect the session history", () =>
   );
 });
 
-test("exactly 4096 transactions behind is stale and reset permits reuse", () => {
+test("stale and duplicate transactions consume their sequence until reset", () => {
   fc.assert(
     fc.property(fc.integer({ min: 1, max: 10000 }), (first) => {
       const order = new CandidateOrder();
@@ -86,7 +86,9 @@ test("exactly 4096 transactions behind is stale and reset permits reuse", () => 
       assert.equal(at(1, first + 4096), true);
       assert.equal(at(2, first + 1), true);
       assert.equal(at(3, first), false);
+      assert.equal(at(3, first + 2), false);
       assert.equal(at(4, first + 1), false);
+      assert.equal(at(4, first + 3), false);
       order.reset();
       assert.equal(at(1, first), true);
     }),
