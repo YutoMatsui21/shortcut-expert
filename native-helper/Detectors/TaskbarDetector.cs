@@ -201,7 +201,7 @@ internal sealed class TaskbarDetector(
     {
         if (generation == 0)
             return;
-        if (facts.PrimaryTaskbar && facts.Message is WM_LBUTTONUP or 0x208)
+        if (PossibleTaskbarActivation(facts))
             BlockShellLaunch();
         if (facts.Injected)
         {
@@ -218,6 +218,9 @@ internal sealed class TaskbarDetector(
         else if (facts.Message != 0x200)
             mouse = null;
     }
+
+    private static bool PossibleTaskbarActivation(MouseFacts facts) =>
+        facts.PrimaryTaskbar && facts.Message is WM_LBUTTONUP or 0x208;
 
     private void BlockShellLaunch() =>
         shellLaunchBlockedUntil = now() + LaunchWindowResult.ResultDeadlineMs;

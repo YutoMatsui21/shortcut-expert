@@ -373,19 +373,27 @@ static const wchar_t *SearchLabel(enum ShellNode node) {
     }
 }
 
+static const wchar_t *GenericCardCaption(void) {
+    switch (shell_tree) {
+        case search_recent_settings_page: return L"Recent, Packaged, Settings";
+        case search_recent: return L"Recent, Packaged, App";
+        default: return L"Packaged, App";
+    }
+}
+
+static const wchar_t *GenericSearchCardLabel(enum ShellNode node) {
+    switch (node) {
+        case search_title_group: case search_title: return L"Packaged";
+        case shell_app: return GenericCardCaption();
+        default: return NULL;
+    }
+}
+
 static const wchar_t *GenericSearchLabel(enum ShellNode node) {
     static const wchar_t *const kinds[] = { L"App", L"Web" };
     static const wchar_t *const captions[] = { L"Packaged, App", L"Packaged, Web" };
+    if (SearchCards()) return GenericSearchCardLabel(node);
     const int content = !!IsNonAppSearchType(node);
-    if (SearchCards()) {
-        if (node == search_title_group || node == search_title) return L"Packaged";
-        if (node == shell_app) {
-            if (shell_tree == search_recent_settings_page) return L"Recent, Packaged, Settings";
-            if (shell_tree == search_recent) return L"Recent, Packaged, App";
-            return L"Packaged, App";
-        }
-        return NULL;
-    }
     switch (node) {
         case search_title: case search_other_title: return L"Packaged";
         case search_kind: case search_other_kind: return kinds[content];
