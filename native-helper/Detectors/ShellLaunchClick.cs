@@ -162,7 +162,8 @@ internal sealed class ShellTaskbarLaunch(
     private long releasedAt;
     internal LaunchIdentity Identity => identity;
     internal string Date => date;
-    internal bool NeedsPin => baseline.Windows.Count == 0 && baseline.Hidden.Count == 0;
+    internal bool NeedsPin => baseline.Windows.Count == 0;
+    internal bool WatchPin => NeedsPin || !Identity.Packaged;
     internal long ReleasedAt => releasedAt;
 
     internal void Release(uint time, long at)
@@ -190,13 +191,21 @@ internal sealed class ShellTaskbarLaunch(
     {
         if (outcome.Result() is not { } result || result.Window != active)
             return null;
-        if (result.New ? !NeedsPin || !pinConfirmed : baseline.Windows.Count != 1)
+        if (!result.New)
+            return baseline.Windows.Count == 1
+                ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.ExistingWindow)
+                : null;
+        if (!NeedsPin || !pinConfirmed)
             return null;
-        return slot.Confirm(
-            layout,
-            (releasedAt, now),
-            route,
-            result.New ? ShellTaskbarResult.NewWindow : ShellTaskbarResult.ExistingWindow
-        );
+        if (baseline.Hidden.Count == 1 && baseline.Hidden.Contains(active))
+            return slot.Confirm(
+                layout,
+                (releasedAt, now),
+                route,
+                ShellTaskbarResult.ExistingWindow
+            );
+        return baseline.Hidden.Count == 0
+            ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.NewWindow)
+            : null;
     }
 }

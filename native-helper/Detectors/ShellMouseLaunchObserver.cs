@@ -59,6 +59,7 @@ internal sealed class ShellMouseLaunchObserver(
             eligibleApps: taskbarLaunch == null ? null : taskbarLaunch.StartCandidateIds
         );
         start.Start();
+        taskbarLaunch?.PollPins(active: true);
         search = new(clock, readSearch, Diagnostic);
         search.Foreground(GetForegroundWindow());
         if (GetPhysicalCursorPos(out Point point))
@@ -215,6 +216,7 @@ internal sealed class ShellMouseLaunchObserver(
     internal void WindowEvent(Observer.WindowEvent notification)
     {
         search?.WindowEvent(notification);
+        taskbarLaunch?.WindowChanged(notification);
         if (click.Taskbar is { } launch)
             ShellTaskbarLaunchObserver.WindowEvent(launch, notification);
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND && PendingShellResult())
@@ -416,7 +418,7 @@ internal sealed class ShellMouseLaunchObserver(
     private bool ShellMenuActive() =>
         start is { Root: not 0 }
         || search is { Root: not 0 }
-        || click.Taskbar is { NeedsPin: true };
+        || click.Taskbar is { WatchPin: true };
 
     private void PollShellReader(long now)
     {

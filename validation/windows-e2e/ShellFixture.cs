@@ -108,11 +108,9 @@ internal sealed class ShellFixture(Guid id)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         using var form = new Target(FixtureAction.Close) { Text = Label };
-        if (
-            !SetPropW(form.Handle, AppId, 1) || !ShellShortcut.SetWindowIdentity(form.Handle, AppId)
-        )
+        // The shell groups this process through its registration, without a window-level ID.
+        if (!SetPropW(form.Handle, AppId, 1))
             return 2;
-        form.FormClosing += (_, _) => ShellShortcut.SetWindowIdentity(form.Handle, null);
         long deadline = Environment.TickCount64 + 90_000;
         using var timer = new System.Windows.Forms.Timer { Interval = 100 };
         timer.Tick += (_, _) =>

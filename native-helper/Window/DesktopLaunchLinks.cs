@@ -183,6 +183,16 @@ internal sealed record TaskbarPinEntry(
 
 internal sealed record TaskbarPinInventory(TaskbarPinEntry[] Entries)
 {
+    public TaskbarWindowGroup[] WindowGroups { get; init; } = [];
+
+    internal string? Group(TaskbarWindow window) =>
+        Array.Find(WindowGroups, source => source.Matches(window))?.AppId;
+
+    internal bool HasPresentedCompetitor(TaskbarWindow window, string appId) =>
+        WindowGroups.Any(source =>
+            source.Presented && !source.Matches(window) && Same(source.AppId, appId)
+        );
+
     internal bool Verifies(LaunchIdentity app)
     {
         var pins = Entries

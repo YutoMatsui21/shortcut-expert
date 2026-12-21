@@ -16,6 +16,8 @@ internal sealed class ShellTaskbarLaunchObserver(
     private long readAt;
     private long nextRead;
     private long priorReleaseUntil;
+    private readonly Dictionary<nint, long> invalidatedGroups = new();
+    private long groupsInvalidatedAt = -1;
 
     internal string[]? StartCandidateIds()
     {
@@ -37,9 +39,15 @@ internal sealed class ShellTaskbarLaunchObserver(
             return null;
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;
+        var registration = CurrentRegistration();
         var baseline = TaskbarLaunchWindows.Capture(
             (window, allowPossibleHiddenMember) =>
-                LaunchIdentityWindow.BaselineMember(window, identity, allowPossibleHiddenMember)
+                LaunchIdentityWindow.BaselineMember(
+                    window,
+                    identity,
+                    allowPossibleHiddenMember,
+                    handle => Group(handle)
+                )
         );
         if (baseline is null)
             return null;
@@ -48,7 +56,7 @@ internal sealed class ShellTaskbarLaunchObserver(
                 ? IndependentTaskbarRoute.StartClick
                 : IndependentTaskbarRoute.SearchClick;
         var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route);
-        return !launch.NeedsPin || VerifiedPin(identity) ? launch : null;
+        return !launch.NeedsPin || registration?.Verifies(identity) == true ? launch : null;
     }
 
     internal void Release(ShellTaskbarLaunch launch, uint time)
@@ -56,7 +64,7 @@ internal sealed class ShellTaskbarLaunchObserver(
         long at = clock();
         launch.Release(time, at);
         CompetingShellClick();
-        if (launch.NeedsPin)
+        if (launch.WatchPin)
             nextRead = 0;
     }
 
@@ -89,11 +97,35 @@ internal sealed class ShellTaskbarLaunchObserver(
         return Task.Run(() => worker.Read<TaskbarPinInventory>("shell-launch-pins"));
     }
 
-    private bool VerifiedPin(LaunchIdentity app, long after = -1) =>
+    private TaskbarPinInventory? CurrentRegistration(long after = -1) =>
+        pins is { } sample && sample.At > after && clock() - sample.At is >= 0 and <= 750
+            ? sample.Inventory
+            : null;
+
+    internal string? Group(nint window, long after = -1) =>
         pins is { } sample
-        && sample.At > after
-        && clock() - sample.At is >= 0 and <= 750
-        && sample.Inventory.Verifies(app);
+        && sample.At
+            > Math.Max(groupsInvalidatedAt, invalidatedGroups.GetValueOrDefault(window, -1))
+        && CurrentRegistration(after) is { } registration
+        && TaskbarLaunchWindows.Identity(window) is { } identity
+            ? registration.Group(identity)
+            : null;
+
+    internal void WindowChanged(Observer.WindowEvent notification)
+    {
+        if (
+            !notification.IsWindow
+            || notification.Kind is not (EVENT_OBJECT_CREATE or EVENT_OBJECT_DESTROY)
+        )
+            return;
+        long at = clock();
+        if (invalidatedGroups.Count >= 1024)
+        {
+            invalidatedGroups.Clear();
+            groupsInvalidatedAt = at;
+        }
+        invalidatedGroups[notification.Window] = at;
+    }
 
     internal static void WindowEvent(ShellTaskbarLaunch launch, Observer.WindowEvent notification)
     {
@@ -125,13 +157,20 @@ internal sealed class ShellTaskbarLaunchObserver(
         nint target = GetForegroundWindow();
         if (TaskbarLaunchWindows.Identity(target) is not { } window)
             return null;
+        var registration = CurrentRegistration(launch.ReleasedAt);
+        if (registration?.HasPresentedCompetitor(window, launch.Identity.AppId) == true)
+            return null;
         var matches =
-            LaunchIdentityWindow.Matches(target, launch.Identity) == true
+            LaunchIdentityWindow.Matches(
+                target,
+                launch.Identity,
+                shellGroup: hwnd => Group(hwnd, launch.ReleasedAt)
+            ) == true
             && StandardAppWindow.Identify(target) is null;
         if (GetForegroundWindow() != target || TaskbarLaunchWindows.Identity(target) != window)
             return null;
         launch.Visibility(window, matches, time);
-        bool currentPin = launch.NeedsPin && VerifiedPin(launch.Identity, launch.ReleasedAt);
+        bool currentPin = launch.NeedsPin && registration?.Verifies(launch.Identity) == true;
         var proof = launch.Confirm(window, after, clock(), currentPin);
         if (proof is not null)
             priorReleaseUntil = 0;
@@ -146,5 +185,7 @@ internal sealed class ShellTaskbarLaunchObserver(
         pins = null;
         nextRead = 0;
         priorReleaseUntil = 0;
+        invalidatedGroups.Clear();
+        groupsInvalidatedAt = -1;
     }
 }

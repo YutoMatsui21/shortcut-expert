@@ -131,40 +131,6 @@ internal sealed class ShellShortcut(ShellFixture app)
         }
     }
 
-    internal static bool SetWindowIdentity(nint window, string? appId)
-    {
-        var iid = typeof(IPropertyStore).GUID;
-        if (SHGetPropertyStoreForWindow(window, ref iid, out var store) != 0 || store is null)
-            return false;
-        var value = new PropVariant
-        {
-            Type = appId is null ? (ushort)0 : (ushort)31,
-            Text = Marshal.StringToCoTaskMemUni(appId),
-        };
-        try
-        {
-            var key = new PropertyKey
-            {
-                Format = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
-                Id = 5,
-            };
-            store.SetValue(ref key, ref value);
-            return true;
-        }
-        finally
-        {
-            Marshal.FreeCoTaskMem(value.Text);
-            Marshal.ReleaseComObject(store);
-        }
-    }
-
-    [DllImport("shell32.dll")]
-    private static extern int SHGetPropertyStoreForWindow(
-        nint window,
-        ref Guid iid,
-        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore? store
-    );
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern void SHChangeNotify(int kind, uint flags, string path, nint unused);
 

@@ -29,6 +29,8 @@ internal static partial class Program
                 Observe(app, existing: false, eligibleBefore: true, changedPin: false);
                 Observe(app, existing: false, eligibleBefore: true, changedPin: true);
                 Observe(app, existing: false, eligibleBefore: false, changedPin: false);
+                HiddenWindowActivation(app);
+                GroupSampleCannotSurviveWindowRecreation(app);
                 SupplementalStartLayout(app);
                 SupplementalWarmupDoesNotPublishAView();
             }
@@ -36,6 +38,85 @@ internal static partial class Program
             {
                 FixtureNewAppWindow(0);
             }
+        }
+
+        private static void GroupSampleCannotSurviveWindowRecreation(LaunchIdentity app)
+        {
+            FixtureNewAppWindow(1);
+            var owner = TaskbarLaunchWindows.Identity(AppWindow)!.Value;
+            var observed = new TaskbarPinInventory([])
+            {
+                WindowGroups = [new(AppWindow.ToInt64(), owner.Process, owner.Thread, app.AppId)],
+            };
+            long clock = 100;
+            using var observer = new ShellTaskbarLaunchObserver(
+                () => null,
+                () => clock,
+                () => Task.FromResult<TaskbarPinInventory?>(observed)
+            );
+            observer.PollPins(active: true);
+            observer.PollPins(active: true);
+            Equal(app.AppId, observer.Group(AppWindow));
+
+            clock = 200;
+            observer.WindowChanged(new(EVENT_OBJECT_DESTROY, AppWindow, (0, 0), (1, 200)));
+            observer.WindowChanged(new(EVENT_OBJECT_CREATE, AppWindow, (0, 0), (1, 201)));
+            Equal<string?>(null, observer.Group(AppWindow));
+
+            clock = 500;
+            observer.PollPins(active: true);
+            observer.PollPins(active: true);
+            Equal(app.AppId, observer.Group(AppWindow));
+            Equal<string?>(null, observer.Group(AppWindow, after: 500));
+        }
+
+        private static void HiddenWindowActivation(LaunchIdentity app)
+        {
+            var hidden = new TaskbarWindow(AppWindow, (uint)AppWindow, 1);
+            var other = hidden with { Handle = 724 };
+            Equal(
+                ShellTaskbarResult.ExistingWindow,
+                ClassifyHiddenActivation(app, hidden, hidden, true)
+            );
+            Equal<ShellTaskbarResult?>(null, ClassifyHiddenActivation(app, hidden, hidden, false));
+            Equal<ShellTaskbarResult?>(null, ClassifyHiddenActivation(app, hidden, other, true));
+        }
+
+        private static ShellTaskbarResult? ClassifyHiddenActivation(
+            LaunchIdentity app,
+            TaskbarWindow hidden,
+            TaskbarWindow active,
+            bool pinConfirmed
+        )
+        {
+            var snapshot = new TaskbarSnapshot(
+                null,
+                TaskbarSurface,
+                0,
+                0,
+                100,
+                40,
+                [new("Appid: " + app.AppId, 0, 0, 40, 40)]
+            );
+            var layout = new TaskbarLaunchLayout(snapshot, 100, 1, 2, null);
+            var slot = ShellTaskbarSlot.Bind(layout, app.AppId, at: 200)!;
+            var baseline = new TaskbarWindowBaseline(StartSurface, []) { Hidden = [hidden] };
+            var launch = new ShellTaskbarLaunch(
+                app,
+                slot,
+                baseline,
+                200,
+                "2026-01-01",
+                IndependentTaskbarRoute.StartClick
+            );
+            launch.Release(210, 210);
+            if (active != hidden)
+                launch.Created(active, 220);
+            launch.Foreground(active, 230);
+            launch.Visibility(active, true, 230);
+            return launch
+                .Confirm(active, layout with { ObservedAt = 240 }, 250, pinConfirmed)
+                ?.result;
         }
 
         private static void SupplementalWarmupDoesNotPublishAView()

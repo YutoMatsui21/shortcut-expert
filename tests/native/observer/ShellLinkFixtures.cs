@@ -224,6 +224,78 @@ internal static partial class ShellLinkFixtures
         }
     }
 
+    internal static void CheckUnregisteredDesktopWindow()
+    {
+        var window = new System.Windows.Forms.NativeWindow();
+        window.CreateHandle(new() { Style = unchecked((int)0x80000000) });
+        try
+        {
+            var image =
+                StandardAppWindow.Image(window.Handle) ?? throw new InvalidOperationException();
+            var app = new LaunchIdentity(image, Packaged: false, "fixture.program.group");
+            Require(WindowLaunchRegistration.TryRead(window.Handle, out var registered));
+            Require(registered is null);
+            Require(
+                LaunchIdentityWindow.Matches(window.Handle, app, requireVisible: false) is null
+            );
+            Require(
+                LaunchIdentityWindow.Matches(
+                    window.Handle,
+                    app,
+                    requireVisible: false,
+                    _ => app.AppId
+                ) == true
+            );
+            Require(
+                LaunchIdentityWindow.BaselineMember(window.Handle, app, false, _ => app.AppId)
+                    == true
+            );
+            Require(
+                LaunchIdentityWindow.BaselineMember(window.Handle, app, false, _ => "other.group")
+                    == false
+            );
+            var other = app with { Value = image + ".other" };
+            Require(
+                LaunchIdentityWindow.Matches(
+                    window.Handle,
+                    other,
+                    requireVisible: false,
+                    _ => app.AppId
+                ) == false
+            );
+            var owner = TaskbarLaunchWindows.Identity(window.Handle)!.Value;
+            Require(
+                LaunchIdentityWindow.BaselineMember(window.Handle, other, false, _ => app.AppId)
+                    is null
+            );
+            var inventory = new TaskbarPinInventory([])
+            {
+                WindowGroups =
+                [
+                    new(owner.Handle.ToInt64(), owner.Process, owner.Thread, app.AppId),
+                ],
+            };
+            Require(inventory.Group(owner) == app.AppId);
+            Require(inventory.Group(owner with { Thread = owner.Thread + 1 }) is null);
+            var otherGroup = inventory.WindowGroups[0] with
+            {
+                Handle = owner.Handle.ToInt64() + 1,
+                Presented = true,
+            };
+            Require(!inventory.HasPresentedCompetitor(owner, app.AppId));
+            Require(
+                (inventory with { WindowGroups = [otherGroup] }).HasPresentedCompetitor(
+                    owner,
+                    app.AppId
+                )
+            );
+        }
+        finally
+        {
+            window.DestroyHandle();
+        }
+    }
+
     [DllImport("shell32.dll")]
     private static extern int SHGetPropertyStoreForWindow(
         nint window,
