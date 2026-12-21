@@ -63,7 +63,7 @@ node $runner @shell '--case=settings' --repeat=2
 
 経路を変える場合は `search-recent-`（新着順）、`search-top-`（トップ アプリ）、`start-pinned-`（ピン留め済み）、`start-all-`（すべて）のいずれかに `settings-click`、`explorer-click`、`task-manager-click` を続けて指定する。検索の2領域に同じアプリがある場合は指定した領域で座標を解決する。Windowsが対象を表示していない試行は読み取り段階で止まる。
 
-スタートの汎用アプリは、`start-pinned-` または `start-all-` に `taskbar-cold-click` または `taskbar-existing-click` を続けて指定する。最初は `os-` をケース名の先頭に付け、製品ヘルパーを起動せず、マウス入力と新規ウィンドウまたは同じ既存ウィンドウの前面化を各2回確認する。製品検証では `os-` を外し、タスクバー番号、W12のSQLite記録1件、`Win + 数字` の通知要求1件を確認する。ピン留め経路では試験アプリだけを一時的にスタートへ固定し、解除を確認する。#235 では検索結果・トップ アプリ・新着順の実機検証を保留できる。
+スタートの汎用アプリは、`start-pinned-` または `start-all-` に `taskbar-cold-click` または `taskbar-existing-click` を続けて指定する。マウスを送る前に、対象項目の登録IDと表示位置が連続するUIA取得で一致することを確認する。最初は `os-` をケース名の先頭に付け、製品ヘルパーを起動せず、マウス入力と新規ウィンドウまたは同じ既存ウィンドウの前面化を各2回確認する。製品検証では `os-` を外し、タスクバー番号、W12のSQLite記録1件、`Win + 数字` の通知要求1件を確認する。ピン留め経路では試験アプリだけを一時的にスタートへ固定し、解除を確認する。#235 では検索結果・トップ アプリ・新着順の実機検証を保留できる。
 
 [ケース定義](../scripts/acceptance/windows-e2e-result.mjs)と[既存の受入条件](../src/main/final-input-cases.ts)で期待値を確認する。`--run-consented` の無指定は最大化・閉鎖と試験版の右／ダブルクリック。複数の代表経路は `--regression`、必要な操作だけ試す場合は `--case` を使う。E2E経路は入力回数や WinEvent などの観測条件を定義し、記録する操作と入力種別は既存の受入ケースを参照する。
 

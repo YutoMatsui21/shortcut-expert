@@ -147,6 +147,8 @@ internal sealed partial class LaunchMenu(ShellTrial trial, string route)
             ? await FindVisiblePinnedFixture()
             : await ResolveItem(search: false);
         Require(item is not null);
+        item = await WaitForStableStartTile(item!);
+        Require(item is not null);
         var surface = IsPinnedStart
             ? ShellPoint.RegisteredStartPinned
             : ShellPoint.RegisteredStartAll;
@@ -157,6 +159,33 @@ internal sealed partial class LaunchMenu(ShellTrial trial, string route)
         trial.Stage = "start-click";
         await trial.Input(foreground, click);
     }
+
+    private async Task<ShellNode?> WaitForStableStartTile(ShellNode item)
+    {
+        trial.Stage = "start-tile-settle";
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            await Task.Delay(750);
+            trial.Guard(foreground);
+            var nodes = await ReadStartTree();
+            trial.Guard(foreground);
+            var current = nodes.SingleOrDefault(node =>
+                node.AutomationId == item.AutomationId && node.InWindow(host)
+            );
+            if (current is null)
+                continue;
+            if (SameStartTile(item, current))
+                return current;
+            item = current;
+        }
+        return null;
+    }
+
+    private static bool SameStartTile(ShellNode first, ShellNode second) =>
+        first.Name == second.Name
+        && first.Center == second.Center
+        && first.Width == second.Width
+        && first.Height == second.Height;
 
     private FixtureGesture PrepareFixtureClick(ShellNode row, TaskbarPointReader reader, bool right)
     {
