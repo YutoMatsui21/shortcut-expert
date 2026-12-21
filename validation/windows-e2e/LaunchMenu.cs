@@ -116,35 +116,41 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         await tool.ClickSearch(foreground, click);
     }
 
-    internal async Task ClickTaskbarApp(SearchLaunchAcceptance acceptance)
+    internal async Task ClickTaskbarApp(SearchLaunchAcceptance acceptance, Func<Task> readSlot)
     {
         bool search = route.StartsWith("search", StringComparison.Ordinal);
         int section = SearchLaunchAcceptance.Section(route);
         await OpenMenu(search, typeQuery: section == 0);
         trial.Stage = "shell-taskbar-item";
         if (search)
-            await ClickTaskbarSearch(acceptance, section);
+            await ClickTaskbarSearch(acceptance, section, readSlot);
         else
-            await ClickTaskbarStart(acceptance);
+            await ClickTaskbarStart(acceptance, readSlot);
     }
 
-    private async Task ClickTaskbarStart(SearchLaunchAcceptance acceptance)
+    private async Task ClickTaskbarStart(SearchLaunchAcceptance acceptance, Func<Task> readSlot)
     {
         var item = await ResolveItem(search: false);
         Require(item is not null);
+        await readSlot();
         await ClickMenuItem(item!, ShellPoint.Start, acceptance: acceptance);
     }
 
-    private async Task ClickTaskbarSearch(SearchLaunchAcceptance acceptance, int section)
+    private async Task ClickTaskbarSearch(
+        SearchLaunchAcceptance acceptance,
+        int section,
+        Func<Task> readSlot
+    )
     {
         var target = new SearchLaunchAcceptance.TargetApp(trial.App.AppId, section, Taskbar: true);
         var found = await acceptance.Locate(host, target);
         if (found is not { } point)
         {
             Require(section == 0);
-            await ClickSearchResult(acceptance);
+            await ClickSearchResult(acceptance, readSlot);
             return;
         }
+        await readSlot();
         Require(GetAncestor(WindowFromPhysicalPoint(point), 2) == host);
         using var permit = acceptance.Permit(host, point);
         Require(permit is not null);
@@ -154,13 +160,14 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         );
     }
 
-    private async Task ClickSearchResult(SearchLaunchAcceptance acceptance)
+    private async Task ClickSearchResult(SearchLaunchAcceptance acceptance, Func<Task> readSlot)
     {
         var row = await ResolveItem(search: true);
         Require(row is not null);
         var spot = await Task.Run(() => SearchResult.ClickablePoint(host, row!, Label))
             .WaitAsync(TimeSpan.FromSeconds(4));
         Require(spot.HasValue);
+        await readSlot();
         await ClickMenuItem(row!, ShellPoint.Search, spot.GetValueOrDefault(), acceptance);
     }
 

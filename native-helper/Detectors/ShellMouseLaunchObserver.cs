@@ -189,6 +189,8 @@ internal sealed class ShellMouseLaunchObserver(
             return ReleaseLaunchItem(data, CurrentSearchHit(menu, sample), menu.Root);
         if (message == WM_LBUTTONUP && click.SearchResultPending)
             return false;
+        if (message == WM_LBUTTONUP)
+            taskbarLaunch?.CompetingShellClick();
         if (message == WM_LBUTTONDOWN)
             Diagnostic?.Invoke(WindowDiagnosticReason.SearchPressWithoutView);
         // Filter clicks and wheel input may change a row before UIA publishes

@@ -126,6 +126,41 @@ internal static partial class Program
             ShellTaskbarOutcomes
         );
         Check("taskbar input can compete before a W12 proof is possible", UnconfirmedTaskbarInput);
+        Check("known Start and Search buttons do not imply another app launch", TaskbarMenuOpeners);
+    }
+
+    private static void TaskbarMenuOpeners()
+    {
+        foreach (
+            var (blocked, age, root, x) in new (bool, int, nint, int)[]
+            {
+                (false, 100, 11, 55), // Start
+                (false, 100, 11, 75), // Search
+                (true, 751, 11, 55), // stale opener location
+                (true, 100, 19, 55), // secondary taskbar
+                (true, 100, 11, 10), // app button
+            }
+        )
+        {
+            var replay = new TaskbarReplay("mouse", "unknown");
+            var snapshot = replay.Layout with
+            {
+                MenuOpeners =
+                [
+                    new("StartButton", 50, 0, 20, 40),
+                    new("SearchButton", 70, 0, 20, 40),
+                ],
+            };
+            replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), snapshot, 7, null);
+            replay.At += age;
+            replay.Detector.Mouse(
+                new(WM_LBUTTONUP, new() { X = x, Y = 10 }, root, false, false)
+                {
+                    TaskbarSurface = true,
+                }
+            );
+            Equal(blocked, replay.Detector.ShellLayout() is null);
+        }
     }
 
     private static void UnconfirmedTaskbarInput()
@@ -137,7 +172,7 @@ internal static partial class Program
                 replay.Detector.Key(new(0x31, true, false, false) { WinDown = true });
             else
                 replay.Detector.Mouse(
-                    new(WM_LBUTTONUP, new(), 11, false, false) { PrimaryTaskbar = true }
+                    new(WM_LBUTTONUP, new(), 11, false, false) { TaskbarSurface = true }
                 );
             replay.At += 100;
             replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), replay.Layout, 7, null);

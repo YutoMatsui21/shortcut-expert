@@ -32,7 +32,7 @@ internal sealed class TaskbarDetector(
     )
     {
         internal uint Time { get; init; }
-        internal bool PrimaryTaskbar { get; init; }
+        internal bool TaskbarSurface { get; init; }
     }
 
     internal sealed record Admission(
@@ -219,8 +219,14 @@ internal sealed class TaskbarDetector(
             mouse = null;
     }
 
-    private static bool PossibleTaskbarActivation(MouseFacts facts) =>
-        facts.PrimaryTaskbar && facts.Message is WM_LBUTTONUP or 0x208;
+    private bool PossibleTaskbarActivation(MouseFacts facts) =>
+        facts.TaskbarSurface && (facts.Message is WM_LBUTTONUP or 0x208) && !KnownMenuOpener(facts);
+
+    private bool KnownMenuOpener(MouseFacts input) =>
+        input.Message == WM_LBUTTONUP
+        && snapshot.Root == (long)input.Root
+        && now() - snapshotAt is >= 0 and <= 750
+        && snapshot.IsMenuOpener(input.Point);
 
     private void BlockShellLaunch() =>
         shellLaunchBlockedUntil = now() + LaunchWindowResult.ResultDeadlineMs;

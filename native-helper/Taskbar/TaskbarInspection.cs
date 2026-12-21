@@ -17,7 +17,9 @@ internal static class TaskbarInspection
         if (!ValidTaskbarBounds(bar, bounds))
             return TaskbarSnapshot.Unknown;
         var buttons = NativeTaskbarButtons.Find(client, root.Value);
-        return Snapshot(bar, bounds, ReadItems(buttons, bounds));
+        var openers = new List<TaskbarItem>();
+        var items = ReadItems(buttons, bounds, openers);
+        return Snapshot(bar, bounds, items) with { MenuOpeners = openers.ToArray() };
     }
 
     private static bool IsVisibleTaskbar(nint bar) => bar != 0 && IsWindowVisible(bar);
@@ -46,7 +48,11 @@ internal static class TaskbarInspection
         && bounds.Width > bounds.Height
         && (GetWindowStyle(bar, -20).ToInt64() & 0x00400000) == 0;
 
-    private static List<TaskbarItem>? ReadItems(IEnumerable<nint> buttons, Rect bounds)
+    private static List<TaskbarItem>? ReadItems(
+        IEnumerable<nint> buttons,
+        Rect bounds,
+        List<TaskbarItem> openers
+    )
     {
         var items = new List<TaskbarItem>();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -55,12 +61,28 @@ internal static class TaskbarInspection
             var item = ReadItem(button, bounds);
             if (!item.Valid)
                 return null;
-            if (item.Value is not { } value)
-                continue;
-            if (!TryAddItem(items, ids, value))
+            if (item.Value is { } value && !TryAddItem(items, ids, value))
                 return null;
+            if (item.Value is null && ReadMenuOpener(button, bounds) is { } opener)
+                openers.Add(opener);
         }
         return items;
+    }
+
+    private static TaskbarItem? ReadMenuOpener(nint element, Rect bounds)
+    {
+        string id = Text(element, CachedId);
+        if (
+            id is not ("StartButton" or "SearchButton")
+            || Text(element, CachedClass) != "ToggleButton"
+        )
+            return null;
+        if (Int(element, CachedOffscreen) != 0 || Int(element, CachedEnabled) == 0)
+            return null;
+        var rect = NativeTaskbarButtons.Bounds(element, cached: true);
+        return InsideTaskbar(rect, bounds)
+            ? new(id, rect.X, rect.Y, rect.Width, rect.Height)
+            : null;
     }
 
     private static bool TryAddItem(List<TaskbarItem> items, HashSet<string> ids, TaskbarItem item)

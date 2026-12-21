@@ -57,6 +57,8 @@ internal sealed class ShellTaskbarLaunchObserver(
                 completed.IsCompletedSuccessfully && completed.Result is { } result
                     ? (readAt, result)
                     : null;
+            if (pins is null)
+                nextRead = clock() + 1000;
             readingPins = null;
         }
         long at = clock();

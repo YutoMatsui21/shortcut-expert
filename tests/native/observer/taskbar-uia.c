@@ -3,7 +3,7 @@
 #define CINTERFACE
 #include <UIAutomationClient.h>
 
-enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow, invalid_rect, wrong_class, bad_array, no_buttons, hidden_tray, vertical_tray };
+enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow, invalid_rect, wrong_class, bad_array, no_buttons, hidden_tray, vertical_tray, search_opener, hidden_opener };
 enum { fixture_tray = 620 };
 static enum Layout layout;
 static unsigned cache_properties;
@@ -88,6 +88,10 @@ static HRESULT NumberArray(VARIANT *output, const double *values, ULONG count) {
 }
 
 static HRESULT ButtonBounds(IUIAutomationElement *self, VARIANT *output) {
+    if (self == &order[2]) {
+        double rect[] = { 12, 12, 20, 32 };
+        return NumberArray(output, rect, 4);
+    }
     if (self == &order[0]) {
         double rect[] = { layout == overlap ? 45 : 99.5, 12, 30, 32 };
         return NumberArray(output, rect, 4);
@@ -103,9 +107,17 @@ static HRESULT STDMETHODCALLTYPE Bounds(IUIAutomationElement *self, PROPERTYID i
     return NumberArray(output, rect, 4);
 }
 
+static const wchar_t *MenuButtonId(void) {
+    switch (layout) {
+        case overflow: return L"Overflow";
+        case search_opener: return L"SearchButton";
+        default: return L"StartButton";
+    }
+}
+
 static HRESULT STDMETHODCALLTYPE ButtonId(IUIAutomationElement *self, BSTR *output) {
-    *output = SysAllocString(self == &order[2] ? (layout == overflow ? L"Overflow" : L"Start") :
-        self == &order[1] || layout == duplicate ? L"Appid: fixture-a" : L"Appid: fixture-b");
+    const wchar_t *id = self == &order[1] || layout == duplicate ? L"Appid: fixture-a" : L"Appid: fixture-b";
+    *output = SysAllocString(self == &order[2] ? MenuButtonId() : id);
     return *output ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -115,7 +127,7 @@ static HRESULT STDMETHODCALLTYPE ButtonClass(IUIAutomationElement *self, BSTR *o
 }
 
 static HRESULT STDMETHODCALLTYPE Offscreen(IUIAutomationElement *self, BOOL *value) {
-    *value = self == &order[1] && layout == offscreen;
+    *value = (self == &order[1] && layout == offscreen) || (self == &order[2] && layout == hidden_opener);
     return S_OK;
 }
 

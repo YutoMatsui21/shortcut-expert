@@ -41,10 +41,18 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
-    internal static TaskbarPinInventory ReadPinInventory(string? directory = null)
+    internal static TaskbarPinInventory? ReadPinInventory(string? directory = null)
     {
         using var links = new DesktopLaunchLinks();
-        return new(links.ReadPins(directory));
+        try
+        {
+            return new(links.ReadPins(directory));
+        }
+        catch (Exception error)
+            when (error is IOException or UnauthorizedAccessException or COMException)
+        {
+            return null;
+        }
     }
 
     private TaskbarPinEntry[] ReadPins(string? directory)

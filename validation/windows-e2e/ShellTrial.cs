@@ -185,14 +185,19 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             {
                 await Register(shortcut, taskbarIdentity: true);
                 await pin.Prepare(keepRunning: existing);
-                slot = await pin.Slot();
                 nint expected = App.Window;
                 // AppsFolder registration precedes publication by Start and Search.
                 await Task.Delay(20000);
                 await acceptance.Start();
                 try
                 {
-                    await menu.ClickTaskbarApp(acceptance);
+                    await menu.ClickTaskbarApp(
+                        acceptance,
+                        async () =>
+                        {
+                            slot = await pin.Slot();
+                        }
+                    );
                     Stage = "shell-taskbar-foreground";
                     await Until(() =>
                         App.Owns(GetForegroundWindow()) && (!existing || App.Window == expected)

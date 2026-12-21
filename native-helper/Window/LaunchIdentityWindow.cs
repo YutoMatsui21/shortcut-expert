@@ -24,10 +24,10 @@ internal static class LaunchIdentityWindow
 
     internal static bool? BaselineMember(nint window, LaunchIdentity identity)
     {
-        if (identity.Packaged)
-            return Matches(window, identity, requireVisible: false);
+        if (identity.Packaged && Matches(window, identity, requireVisible: false) == true)
+            return true;
         string? image = StandardAppWindow.Image(window);
-        if (LaunchShellLink.Same(image, identity.Value))
+        if (!identity.Packaged && LaunchShellLink.Same(image, identity.Value))
             return MatchesDesktop(window, identity, image);
         // An explicitly shared group can contain windows from a different executable.
         if (

@@ -113,12 +113,17 @@ internal sealed class TaskbarInputObserver(
             new(message, point, root, injected, Modifiers() || WinDown())
             {
                 Time = time,
-                PrimaryTaskbar = root != 0 && root == FindWindowW("Shell_TrayWnd", null),
+                TaskbarSurface = IsTaskbarSurface(root),
             }
         );
         if (message == WM_LBUTTONUP)
             nextQuery = now();
     }
+
+    private static bool IsTaskbarSurface(nint root) =>
+        root != 0
+        && (StandardAppWindow.WindowClass(root) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+        && StandardAppWindow.ShellLaunchSurface(root);
 
     internal void WindowEvent(uint kind, nint window, uint time)
     {

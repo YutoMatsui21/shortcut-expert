@@ -147,16 +147,27 @@ internal static partial class ShellLinkFixtures
             Require(LaunchShellLink.Same(links.DirectTarget("Direct", appId, image), image));
             Require(links.DirectTarget("Direct", appId, @"C:\Different.exe") is null);
             Require(links.DirectTarget("Missing", appId, image) is null);
-            Require(DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            Require(
+                DesktopLaunchLinks.ReadPinInventory(directory.FullName)?.Verifies(identity) == true
+            );
             ApplyPinProperties(direct, appId, null);
-            Require(DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            Require(
+                DesktopLaunchLinks.ReadPinInventory(directory.FullName)?.Verifies(identity) == true
+            );
             ApplyPinProperties(direct, "fixture.different", null);
-            Require(!DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            Require(
+                DesktopLaunchLinks.ReadPinInventory(directory.FullName)?.Verifies(identity) == false
+            );
 
             ApplyPinProperties(direct, appId, null);
             WriteProgramLink(content, scripts, image, "document.txt");
             Require(links.DirectTarget("Content", appId, image) is null);
-            Require(!DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            Require(
+                DesktopLaunchLinks.ReadPinInventory(directory.FullName)?.Verifies(identity) == false
+            );
+            Require(
+                DesktopLaunchLinks.ReadPinInventory(Path.Join(directory.FullName, "absent")) is null
+            );
             var conflicting = new TaskbarPinInventory([
                 new(appId, image, true, CustomRelaunch: true),
             ]);
