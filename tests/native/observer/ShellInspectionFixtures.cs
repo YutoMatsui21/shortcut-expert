@@ -94,6 +94,21 @@ internal static partial class ShellInspectionFixtures
             Check(reader.Read(target, includeOtherApps: true).Item is null);
             FixtureShellTree(ShellTree.SearchExternalOverlap);
             Check(reader.Read(target, includeOtherApps: true).Item is null);
+            foreach (var card in new[] { ShellTree.SearchRecent, ShellTree.SearchTop })
+            {
+                FixtureShellTree(card);
+                Check(
+                    reader.Read(target, includeOtherApps: true).Item
+                        is { Identity.AppId: FixturePackage, Right: 60 }
+                );
+                var outside = target with
+                {
+                    Point = new() { X = 70, Y = 20 },
+                };
+                Check(reader.Read(outside, includeOtherApps: true).Item is null);
+            }
+            FixtureShellTree(ShellTree.SearchRecentSettingsPage);
+            Check(reader.Read(target, includeOtherApps: true).Item is null);
         }
         finally
         {
@@ -116,6 +131,21 @@ internal static partial class ShellInspectionFixtures
                 == "Packaged"
         );
         Check(ShellSearchApp.GenericCardTitle("Packaged, Web", ShellSearchSection.TopApps) is null);
+        using var changes = new ShellSearchChanges();
+        string signal = Guid.NewGuid().ToString("N");
+        foreach (
+            string command in new[]
+            {
+                "1",
+                "1 invalid",
+                $"x {signal} generic",
+                $"1 {signal} other",
+                $"1 {signal} supplement",
+                $"1 {signal} generic",
+                $"0 {signal}",
+            }
+        )
+            Check(reader.ReadCommand(command, changes).View is null);
     }
 
     public sealed class CatalogFixture

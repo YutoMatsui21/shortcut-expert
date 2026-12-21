@@ -31,6 +31,7 @@ internal static partial class Program
             StartViewInvalidation();
             StartViewDeadlineAndIdentity();
             SearchViewLaunch();
+            ShellTaskbarFixtures.Run();
             SearchViewInvalidation();
             SearchViewRetriesAreBounded();
             StaleAndCompetingInput();

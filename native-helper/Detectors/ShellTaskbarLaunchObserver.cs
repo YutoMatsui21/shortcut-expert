@@ -5,7 +5,8 @@ namespace ShortcutExpert.Detection;
 // Collects the extra evidence needed when a Shell item has no dedicated shortcut.
 internal sealed class ShellTaskbarLaunchObserver(
     Func<TaskbarLaunchLayout?> layout,
-    Func<long> clock
+    Func<long> clock,
+    Func<Task<TaskbarPinInventory?>>? readPins = null
 ) : IDisposable
 {
     private UiaWorker? pinWorker;
@@ -24,7 +25,7 @@ internal sealed class ShellTaskbarLaunchObserver(
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;
         var baseline = TaskbarLaunchWindows.Capture(window =>
-            LaunchIdentityWindow.Matches(window, identity, requireVisible: false)
+            LaunchIdentityWindow.BaselineMember(window, identity)
         );
         if (baseline is null)
             return null;
@@ -40,10 +41,13 @@ internal sealed class ShellTaskbarLaunchObserver(
     {
         long at = clock();
         launch.Release(time, at);
-        priorReleaseUntil = at + LaunchWindowResult.ResultDeadlineMs;
+        CompetingShellClick();
         if (launch.NeedsPin)
             nextRead = 0;
     }
+
+    internal void CompetingShellClick() =>
+        priorReleaseUntil = clock() + LaunchWindowResult.ResultDeadlineMs;
 
     internal void PollPins(bool active)
     {
@@ -58,10 +62,15 @@ internal sealed class ShellTaskbarLaunchObserver(
         long at = clock();
         if (!active || readingPins is not null || at < nextRead)
             return;
-        var worker = pinWorker ??= new("--taskbar-worker", 262144);
         readAt = at;
         nextRead = at + 350;
-        readingPins = Task.Run(() => worker.Read<TaskbarPinInventory>("shell-launch-pins"));
+        readingPins = readPins?.Invoke() ?? ReadPins();
+    }
+
+    private Task<TaskbarPinInventory?> ReadPins()
+    {
+        var worker = pinWorker ??= new("--taskbar-worker", 262144);
+        return Task.Run(() => worker.Read<TaskbarPinInventory>("shell-launch-pins"));
     }
 
     private bool VerifiedPin(LaunchIdentity app, long after = -1) =>

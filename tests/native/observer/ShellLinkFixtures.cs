@@ -38,6 +38,8 @@ internal static partial class ShellLinkFixtures
             scripts = LaunchShellLink.Create("WScript.Shell");
             CheckInternetLinks(directory.FullName, scripts);
             CheckProgramLinks(directory.FullName, scripts);
+            CheckGenericLinks(scripts);
+            CheckWindowRegistration();
             CheckPinnedLinks(scripts);
             CheckQuickLinkCatalog(scripts);
             CheckDesktopCatalog(scripts);
@@ -129,6 +131,94 @@ internal static partial class ShellLinkFixtures
         AssertApp(desktop, LaunchShellLink.Identify(path, scripts));
         AssertApp(quickLink, LaunchShellLink.Identify(path, scripts, quickLink: true));
     }
+
+    private static void CheckGenericLinks(object scripts)
+    {
+        const string appId = "fixture.desktop";
+        var directory = Directory.CreateTempSubdirectory("shortcut-expert-generic-link-");
+        string image = Environment.ProcessPath!;
+        string direct = Path.Join(directory.FullName, "Direct.lnk");
+        string content = Path.Join(directory.FullName, "Content.lnk");
+        var identity = new LaunchIdentity(image, false, appId);
+        try
+        {
+            WriteProgramLink(direct, scripts, image, "");
+            using var links = new DesktopLaunchLinks([directory.FullName]);
+            Require(LaunchShellLink.Same(links.DirectTarget("Direct", appId, image), image));
+            Require(links.DirectTarget("Direct", appId, @"C:\Different.exe") is null);
+            Require(links.DirectTarget("Missing", appId, image) is null);
+            Require(DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            ApplyPinProperties(direct, appId, null);
+            Require(DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            ApplyPinProperties(direct, "fixture.different", null);
+            Require(!DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+
+            ApplyPinProperties(direct, appId, null);
+            WriteProgramLink(content, scripts, image, "document.txt");
+            Require(links.DirectTarget("Content", appId, image) is null);
+            Require(!DesktopLaunchLinks.ReadPinInventory(directory.FullName).Verifies(identity));
+            var conflicting = new TaskbarPinInventory([
+                new(appId, image, true, CustomRelaunch: true),
+            ]);
+            Require(!conflicting.Verifies(identity));
+        }
+        finally
+        {
+            File.Delete(direct);
+            File.Delete(content);
+            directory.Delete();
+        }
+    }
+
+    private static void Require(
+        bool condition,
+        [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(condition))]
+            string? expression = null
+    )
+    {
+        if (!condition)
+            throw new InvalidOperationException(expression);
+    }
+
+    private static void CheckWindowRegistration()
+    {
+        const string appId = "fixture.window.group";
+        var window = new System.Windows.Forms.NativeWindow();
+        window.CreateHandle(new() { Style = unchecked((int)0x80000000) });
+        try
+        {
+            var iid = typeof(IPropertyStore).GUID;
+            Require(SHGetPropertyStoreForWindow(window.Handle, ref iid, out var store) == 0);
+            try
+            {
+                SetProperty(store, 5, appId);
+                Require(WindowLaunchRegistration.TryRead(window.Handle, out var observed));
+                Require(observed == appId);
+            }
+            finally
+            {
+                var key = new PropertyKey
+                {
+                    Format = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+                    Id = 5,
+                };
+                var value = new PropVariant();
+                store.SetValue(ref key, ref value);
+                Marshal.ReleaseComObject(store);
+            }
+        }
+        finally
+        {
+            window.DestroyHandle();
+        }
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(
+        nint window,
+        ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store
+    );
 
     private static void WriteProgramLink(
         string path,

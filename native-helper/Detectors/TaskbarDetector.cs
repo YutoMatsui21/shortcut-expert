@@ -157,7 +157,7 @@ internal sealed class TaskbarDetector(
     {
         if (generation == 0)
             return;
-        if (facts.IsDigitPress && facts.IsWinChord)
+        if (facts.IsDigitPress && facts.WinDown)
             BlockShellLaunch();
         if (facts.Down)
         {
@@ -201,7 +201,7 @@ internal sealed class TaskbarDetector(
     {
         if (generation == 0)
             return;
-        if (CouldActivateTaskbar(facts))
+        if (facts.PrimaryTaskbar && facts.Message is WM_LBUTTONUP or 0x208)
             BlockShellLaunch();
         if (facts.Injected)
         {
@@ -217,13 +217,6 @@ internal sealed class TaskbarDetector(
             Click(facts);
         else if (facts.Message != 0x200)
             mouse = null;
-    }
-
-    private bool CouldActivateTaskbar(MouseFacts input)
-    {
-        if (input.Message != WM_LBUTTONUP || !input.PrimaryTaskbar || input.Modifiers)
-            return false;
-        return snapshot.Error is not null || snapshot.Hit(input.Point) > 0;
     }
 
     private void BlockShellLaunch() =>

@@ -284,6 +284,7 @@ internal sealed class ShellMouseLaunchObserver(
         var launch = taskbarLaunch?.Begin(item, data.Time, date);
         if (item.Identity is not null && launch is null)
         {
+            taskbarLaunch?.CompetingShellClick();
             click.Down(null);
             return false;
         }

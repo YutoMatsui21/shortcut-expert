@@ -98,16 +98,6 @@ internal sealed record IndependentTaskbarProof(
     public ShellTaskbarResult? result { get; init; }
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter<ShellTaskbarResult>))]
-internal enum ShellTaskbarResult
-{
-    [JsonStringEnumMemberName("new-window")]
-    NewWindow,
-
-    [JsonStringEnumMemberName("existing-window")]
-    ExistingWindow,
-}
-
 [JsonConverter(typeof(JsonStringEnumConverter<IndependentSwitchRoute>))]
 internal enum IndependentSwitchRoute
 {
@@ -393,6 +383,16 @@ internal sealed record CandidateState(string state, bool? arranged = null);
 
 namespace ShortcutExpert.Detection
 {
+    [JsonConverter(typeof(JsonStringEnumConverter<ShellTaskbarResult>))]
+    internal enum ShellTaskbarResult
+    {
+        [JsonStringEnumMemberName("new-window")]
+        NewWindow,
+
+        [JsonStringEnumMemberName("existing-window")]
+        ExistingWindow,
+    }
+
     internal sealed record StandardAppLaunchProof(
         StandardApp app,
         StandardAppLaunchRoute route,

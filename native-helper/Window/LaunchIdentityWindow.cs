@@ -22,6 +22,22 @@ internal static class LaunchIdentityWindow
         return MatchesFrame(window, identity.Value, requireVisible);
     }
 
+    internal static bool? BaselineMember(nint window, LaunchIdentity identity)
+    {
+        if (identity.Packaged)
+            return Matches(window, identity, requireVisible: false);
+        string? image = StandardAppWindow.Image(window);
+        if (LaunchShellLink.Same(image, identity.Value))
+            return MatchesDesktop(window, identity, image);
+        // An explicitly shared group can contain windows from a different executable.
+        if (
+            WindowLaunchRegistration.TryRead(window, out var group)
+            && LaunchShellLink.Same(group, identity.AppId)
+        )
+            return null;
+        return false;
+    }
+
     private static bool? MatchesDesktop(nint window, LaunchIdentity identity, string? image)
     {
         if (!LaunchShellLink.Same(image, identity.Value))

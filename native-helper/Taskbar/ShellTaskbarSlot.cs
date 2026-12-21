@@ -1,4 +1,4 @@
-using ShortcutExpert.Detection;
+namespace ShortcutExpert.Detection;
 
 internal sealed record TaskbarLaunchLayout(
     TaskbarSnapshot Snapshot,

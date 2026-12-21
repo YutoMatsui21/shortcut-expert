@@ -41,18 +41,20 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
-    internal static TaskbarPinInventory ReadPinInventory()
+    internal static TaskbarPinInventory ReadPinInventory(string? directory = null)
     {
         using var links = new DesktopLaunchLinks();
-        return new(links.ReadPins());
+        return new(links.ReadPins(directory));
     }
 
-    private TaskbarPinEntry[] ReadPins()
+    private TaskbarPinEntry[] ReadPins(string? directory)
     {
-        string root = Path.Join(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
-        );
+        string root =
+            directory
+            ?? Path.Join(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+            );
         var links = Directory.EnumerateFiles(root, "*.lnk").Take(257).ToArray();
         if (links.Length > 256)
             throw new IOException("Pin inventory exceeds inspection limit");
