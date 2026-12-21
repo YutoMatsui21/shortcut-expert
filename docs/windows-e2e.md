@@ -6,6 +6,8 @@ WinApp CLI で試験ウィンドウを操作し、低レベル入力フックと
 
 ## 調査から回帰テストへ
 
+新規操作・未確認経路の成立性調査では[Windows操作調査Skill](../.agents/skills/windows-operation-investigation/SKILL.md)を使い、製品実装前にOS単独で再現・照合できる検証を整える。定型回帰のみの場合は以下の手順を使う。
+
 1. **技術調査・不具合調査**は公式プラグインの `winapp-ui-automation`、`winapp-find-api`、`winapp-ask` を優先する。汎用コマンドと探索手順は公式 Skill を参照する。プラグインの版と `winapp --version` を別々に確認し、コマンドの利用可否は実行するバイナリのヘルプで確かめる。公式プラグイン 0.8.1 の手順のうち、公開 CLI v0.8.0 では UI 探索・Invoke・状態待機を利用できる。`ask` が使えない版で公開仕様を確認する場合は Microsoft Learn を参照する。外部検索には公開 API 名と一般化した条件だけを渡す。 [公式プラグイン](https://learn.microsoft.com/windows/apps/develop/ai-assisted/winui-agent-plugin) · [CLI リリース](https://github.com/microsoft/winappCli/releases)
 2. **実機で再現**するときは、同意の範囲・対象 fixture・終了条件を固定する。対象 UI の前後状態と失敗した境界を確認し、結果は版・操作名・合否・固定の失敗理由で残す。画面画像、ウィンドウタイトル、入力内容は保存・外部送信しない。プラグインのデスクトップ調整が利用できる場合も、試験側で対象確認・競合検知・中断時の復旧を行う。
 3. **定型E2E・回帰テスト**は下記のランナーに再現条件を移し、試験版と通常版を実行する。通常版の疑似入力除外、試験用データの分離、低レベルフックと WinEvent、製品結果と終了後の SQLite を照合する。プラグインの導入は任意で、ランナーには CLI のパスを渡す。OS の対象確認が成立しない試行は合格から除く。

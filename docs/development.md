@@ -27,7 +27,7 @@ W02/W03/W07は既定で独立Detectorを使用する。比較・切戻しでは�
 ## 2. 標準開発フロー
 
 1. `git status --short --branch`、`git worktree list`で作業先を確認し、Issueの受入条件と影響範囲を読む。
-2. [テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)で必要な検証を選び、実装する。動作変更・バグ修正は原則テストファースト。
+2. Windows固有操作の成立性が未確認の場合は、[Windows操作調査Skill](../.agents/skills/windows-operation-investigation/SKILL.md)で技術調査・OS単独の再現・検証スクリプトの整備を先に行う。[テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)で必要な検証を選び、実装する。動作変更・バグ修正は原則テストファースト。
 3. 関連するunit・native、影響層の結合・smoke、必要な同梱版smokeの順に実行する。
 4. 変更範囲に応じて実機で調査・検証する。[Windows 11 自動操作 E2E](windows-e2e.md)に従い、探索・再現と定型の回帰試験を使い分ける。
 5. lintと必要なローカルレビュー・品質確認を行う。レビューとCodeSceneの要否は[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)に従う。
