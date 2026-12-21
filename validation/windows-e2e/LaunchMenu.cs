@@ -163,6 +163,8 @@ internal sealed partial class LaunchMenu(ShellTrial trial, string route)
     private async Task<ShellNode?> WaitForStableStartTile(ShellNode item)
     {
         trial.Stage = "start-tile-settle";
+        string? id = item.AutomationId;
+        ShellNode? previous = item;
         for (int attempt = 0; attempt < 3; attempt++)
         {
             await Task.Delay(750);
@@ -170,13 +172,11 @@ internal sealed partial class LaunchMenu(ShellTrial trial, string route)
             var nodes = await ReadStartTree();
             trial.Guard(foreground);
             var current = nodes.SingleOrDefault(node =>
-                node.AutomationId == item.AutomationId && node.InWindow(host)
+                node.AutomationId == id && node.InWindow(host)
             );
-            if (current is null)
-                continue;
-            if (SameStartTile(item, current))
+            if (previous is not null && current is not null && SameStartTile(previous, current))
                 return current;
-            item = current;
+            previous = current;
         }
         return null;
     }

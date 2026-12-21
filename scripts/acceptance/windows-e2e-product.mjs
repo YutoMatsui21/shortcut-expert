@@ -330,7 +330,13 @@ export async function runShell(config, shellRoute, report, measure) {
     await driver.expect("awaiting-activation");
     const activation = await config.grant(driver.pid);
     if (!measure) {
-      await driver.expect("shell-passed", activation, 90_000);
+      // The pinned Start routes register and remove a fixture in two shell surfaces.
+      const pinnedStart = /^(?:os-)?start-pinned-taskbar-/.test(shellRoute);
+      await driver.expect(
+        "shell-passed",
+        activation,
+        pinnedStart ? 150_000 : 90_000,
+      );
     } else {
       const { token } = await driver.expect("pinned", activation, 35_000);
       reason = await measure({
