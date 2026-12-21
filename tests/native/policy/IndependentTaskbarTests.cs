@@ -125,6 +125,28 @@ internal static partial class Program
             "shell launches distinguish cold, existing, and additional windows",
             ShellTaskbarOutcomes
         );
+        Check("taskbar input can compete before a W12 proof is possible", UnconfirmedTaskbarInput);
+    }
+
+    private static void UnconfirmedTaskbarInput()
+    {
+        foreach (var origin in new[] { "key", "mouse" })
+        {
+            var replay = new TaskbarReplay(origin, "unknown");
+            if (origin == "key")
+                replay.Detector.Key(new(0x31, true, false, false) { WinDown = true });
+            else
+                replay.Detector.Mouse(
+                    new(WM_LBUTTONUP, new(), 11, false, false) { PrimaryTaskbar = true }
+                );
+            replay.At += 100;
+            replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), replay.Layout, 7, null);
+            Equal<TaskbarLaunchLayout?>(null, replay.Detector.ShellLayout());
+            Equal(0, replay.Output.Count);
+            replay.At += LaunchWindowResult.ResultDeadlineMs;
+            replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), replay.Layout, 7, null);
+            Equal(true, replay.Detector.ShellLayout() is not null);
+        }
     }
 
     private static TaskbarLaunchLayout ShellLayout()
@@ -228,8 +250,6 @@ internal static partial class Program
                 "2026-12-21",
                 IndependentTaskbarRoute.SearchClick
             );
-            launch.PinAtPress = Task.FromResult(true);
-            launch.PinCheck = Task.FromResult(item.Direct);
             if (item.Created)
                 launch.Created(target, 225);
             if (item.Released)
@@ -238,7 +258,7 @@ internal static partial class Program
             launch.Visibility(target, item.Match, 245);
             if (item.Destroyed)
                 launch.Destroyed(target.Handle, 246);
-            var result = launch.Confirm(target, layout with { ObservedAt = 240 }, 250);
+            var result = launch.Confirm(target, layout with { ObservedAt = 240 }, 250, item.Direct);
             Equal(item.Result, result?.result);
         }
     }

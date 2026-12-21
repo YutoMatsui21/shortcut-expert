@@ -163,8 +163,7 @@ internal sealed class ShellTaskbarLaunch(
     internal LaunchIdentity Identity => identity;
     internal string Date => date;
     internal bool NeedsPin => baseline.Windows.Count == 0 && baseline.Hidden.Count == 0;
-    internal Task<bool>? PinAtPress { get; set; }
-    internal Task<bool>? PinCheck { get; set; }
+    internal long ReleasedAt => releasedAt;
 
     internal void Release(uint time, long at)
     {
@@ -185,12 +184,13 @@ internal sealed class ShellTaskbarLaunch(
     internal IndependentTaskbarProof? Confirm(
         TaskbarWindow active,
         TaskbarLaunchLayout layout,
-        long now
+        long now,
+        bool pinConfirmed
     )
     {
         if (outcome.Result() is not { } result || result.Window != active)
             return null;
-        if (result.New ? !ColdLaunch() : baseline.Windows.Count != 1)
+        if (result.New ? !NeedsPin || !pinConfirmed : baseline.Windows.Count != 1)
             return null;
         return slot.Confirm(
             layout,
@@ -199,9 +199,4 @@ internal sealed class ShellTaskbarLaunch(
             result.New ? ShellTaskbarResult.NewWindow : ShellTaskbarResult.ExistingWindow
         );
     }
-
-    private bool ColdLaunch() =>
-        NeedsPin
-        && PinAtPress is { IsCompletedSuccessfully: true, Result: true }
-        && PinCheck is { IsCompletedSuccessfully: true, Result: true };
 }

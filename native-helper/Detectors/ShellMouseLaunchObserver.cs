@@ -390,6 +390,7 @@ internal sealed class ShellMouseLaunchObserver(
         long now = clock();
         start?.Poll();
         search?.Poll();
+        taskbarLaunch?.PollPins(ShellMenuActive());
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
@@ -397,6 +398,11 @@ internal sealed class ShellMouseLaunchObserver(
             ConfirmActive();
         PollShellReader(now);
     }
+
+    private bool ShellMenuActive() =>
+        start is { Root: not 0 }
+        || search is { Root: not 0 }
+        || click.Taskbar is { NeedsPin: true };
 
     private void PollShellReader(long now)
     {

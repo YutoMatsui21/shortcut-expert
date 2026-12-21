@@ -32,6 +32,7 @@ internal sealed class TaskbarDetector(
     )
     {
         internal uint Time { get; init; }
+        internal bool PrimaryTaskbar { get; init; }
     }
 
     internal sealed record Admission(
@@ -156,6 +157,8 @@ internal sealed class TaskbarDetector(
     {
         if (generation == 0)
             return;
+        if (facts.IsDigitPress && facts.IsWinChord)
+            BlockShellLaunch();
         if (facts.Down)
         {
             CancelAppClick();
@@ -198,6 +201,8 @@ internal sealed class TaskbarDetector(
     {
         if (generation == 0)
             return;
+        if (CouldActivateTaskbar(facts))
+            BlockShellLaunch();
         if (facts.Injected)
         {
             Cancel();
@@ -213,6 +218,16 @@ internal sealed class TaskbarDetector(
         else if (facts.Message != 0x200)
             mouse = null;
     }
+
+    private bool CouldActivateTaskbar(MouseFacts input)
+    {
+        if (input.Message != WM_LBUTTONUP || !input.PrimaryTaskbar || input.Modifiers)
+            return false;
+        return snapshot.Error is not null || snapshot.Hit(input.Point) > 0;
+    }
+
+    private void BlockShellLaunch() =>
+        shellLaunchBlockedUntil = now() + LaunchWindowResult.ResultDeadlineMs;
 
     private void Click(MouseFacts facts)
     {
@@ -304,8 +319,6 @@ internal sealed class TaskbarDetector(
         }
         if (admission.Origin == "mouse" && !AppPaired(admission))
             return;
-        // A previously admitted activation may open its window after a Shell click.
-        shellLaunchBlockedUntil = fact.At + LaunchWindowResult.ResultDeadlineMs;
         if (admission.Origin == "key" && AppButton(admission) is { } keyApp)
             DelayAppRetry(keyApp, fact.At + 2500);
         if (pending.Count >= 16)

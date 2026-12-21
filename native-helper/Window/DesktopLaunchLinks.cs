@@ -1,6 +1,5 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using static ShortcutExpert.Detection.LaunchShellLink;
 
 namespace ShortcutExpert.Detection;
@@ -19,10 +18,6 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
     private Dictionary<string, string?>? paths;
     private object? scripts;
 
-    private record Link(string? Id, string? Image, string? Arguments, string? Relaunch = null);
-
-    private Link[]? pins;
-
     internal string? DirectTarget(string label, string appId, string? expectedImage)
     {
         try
@@ -33,7 +28,7 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
                 return null;
             scripts ??= Create("WScript.Shell");
             var link = ReadLink(scripts, path);
-            if (link is not { Image: { } image, Arguments: "" })
+            if (link is not { Image: { } image, ArgumentFree: true })
                 return null;
             if (Same(expectedImage, image) || Same(ReadRegistration(path), appId))
                 return image;
@@ -46,36 +41,13 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
-    internal bool HasDirectPin(LaunchIdentity app)
+    internal static TaskbarPinInventory ReadPinInventory()
     {
-        try
-        {
-            pins ??= ReadPins();
-            var matching = pins.Where(pin => Same(pin.Id, app.AppId) || Same(pin.Image, app.Value))
-                .Take(2)
-                .ToArray();
-            if (app.Packaged)
-                return matching.Length == 0;
-            return matching is [var pin]
-                && (string.IsNullOrEmpty(pin.Id) || Same(pin.Id, app.AppId))
-                && string.IsNullOrEmpty(pin.Relaunch)
-                && IsDirect(pin.Image, pin.Arguments, app.Value);
-        }
-        catch (Exception error)
-            when (error is IOException or UnauthorizedAccessException or COMException)
-        {
-            return false;
-        }
-    }
-
-    internal static bool VerifyPin(string json)
-    {
-        var app = JsonSerializer.Deserialize<LaunchIdentity>(json);
         using var links = new DesktopLaunchLinks();
-        return links.HasDirectPin(app);
+        return new(links.ReadPins());
     }
 
-    private Link[] ReadPins()
+    private TaskbarPinEntry[] ReadPins()
     {
         string root = Path.Join(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -103,7 +75,7 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
-    private Link ReadPin(object folder, string path)
+    private TaskbarPinEntry ReadPin(object folder, string path)
     {
         object? entry = ((dynamic)folder).ParseName(Path.GetFileName(path));
         try
@@ -115,7 +87,9 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
             return link with
             {
                 Id = item.ExtendedProperty("System.AppUserModel.ID") as string,
-                Relaunch = item.ExtendedProperty("System.AppUserModel.RelaunchCommand") as string,
+                CustomRelaunch = !string.IsNullOrEmpty(
+                    item.ExtendedProperty("System.AppUserModel.RelaunchCommand") as string
+                ),
             };
         }
         finally
@@ -171,7 +145,7 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
-    private static Link? ReadLink(dynamic scripts, string path)
+    private static TaskbarPinEntry? ReadLink(dynamic scripts, string path)
     {
         object? link = scripts.CreateShortcut(path);
         try
@@ -179,7 +153,7 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
             if (link is null)
                 return null;
             dynamic shortcut = link;
-            return new(null, shortcut.TargetPath as string, shortcut.Arguments as string);
+            return new(null, shortcut.TargetPath as string, shortcut.Arguments is "");
         }
         finally
         {
@@ -187,8 +161,32 @@ internal sealed class DesktopLaunchLinks(IEnumerable<string>? programs = null) :
         }
     }
 
-    internal static bool IsDirect(string? target, string? arguments, string image) =>
-        Same(target, image) && arguments == "";
-
     public void Dispose() => Release(scripts);
+}
+
+internal sealed record TaskbarPinEntry(
+    string? Id,
+    string? Image,
+    bool ArgumentFree,
+    bool CustomRelaunch = false
+);
+
+internal sealed record TaskbarPinInventory(TaskbarPinEntry[] Entries)
+{
+    internal bool Verifies(LaunchIdentity app)
+    {
+        var pins = Entries
+            .Where(pin => Same(pin.Id, app.AppId) || Same(pin.Image, app.Value))
+            .Take(2)
+            .ToArray();
+        if (app.Packaged)
+            return pins.Length == 0;
+        return pins is [var pin] && DirectDestination(pin, app);
+    }
+
+    private static bool DirectDestination(TaskbarPinEntry pin, LaunchIdentity app) =>
+        Same(pin.Image, app.Value)
+        && pin.ArgumentFree
+        && (string.IsNullOrEmpty(pin.Id) || Same(pin.Id, app.AppId))
+        && !pin.CustomRelaunch;
 }
