@@ -420,8 +420,23 @@ function launchPassed(route, proof) {
   );
 }
 
+function startOsPassed(route, { launch, taskbar }) {
+  return (
+    launch?.via === route &&
+    launch.activated === true &&
+    launch.existing === route.endsWith("-existing-click") &&
+    taskbar?.restored === true &&
+    (!route.startsWith("os-start-pinned-") || launch.startPinRestored === true)
+  );
+}
+
+function systemToolPassed(route, tool) {
+  return tool?.route === route && confirmed(tool, "opened", "closed");
+}
+
 export function shellPassed(route, proof) {
   if (proof?.code !== 0 || !returnedSafely(proof)) return false;
+  if (route.startsWith("os-start-")) return startOsPassed(route, proof);
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
   if (route === "search-settings-read")
     return (
@@ -430,10 +445,7 @@ export function shellPassed(route, proof) {
     );
   if (route in searchLaunchCodes) return searchLaunchPassed(route, proof);
   if (["settings", "explorer", "task-manager"].includes(route))
-    return (
-      proof.systemTool?.route === route &&
-      confirmed(proof.systemTool, "opened", "closed")
-    );
+    return systemToolPassed(route, proof.systemTool);
   return launchPassed(route, proof);
 }
 

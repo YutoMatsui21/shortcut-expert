@@ -17,6 +17,18 @@ internal sealed class ShellTaskbarLaunchObserver(
     private long nextRead;
     private long priorReleaseUntil;
 
+    internal string[]? StartCandidateIds()
+    {
+        var current = (readAtPress ?? layout)();
+        if (current?.Fresh(clock()) != true || current.Snapshot is not { Error: null, Root: not 0 })
+            return null;
+        return current
+            .Snapshot.Items.Take(10)
+            .Select(item => ShellTaskbarSlot.AppId(item.Id))
+            .OfType<string>()
+            .ToArray();
+    }
+
     internal ShellTaskbarLaunch? Begin(ShellLaunchItem item, uint time, string date)
     {
         if (clock() < priorReleaseUntil)
@@ -25,8 +37,9 @@ internal sealed class ShellTaskbarLaunchObserver(
             return null;
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;
-        var baseline = TaskbarLaunchWindows.Capture(window =>
-            LaunchIdentityWindow.BaselineMember(window, identity)
+        var baseline = TaskbarLaunchWindows.Capture(
+            (window, allowPossibleHiddenMember) =>
+                LaunchIdentityWindow.BaselineMember(window, identity, allowPossibleHiddenMember)
         );
         if (baseline is null)
             return null;

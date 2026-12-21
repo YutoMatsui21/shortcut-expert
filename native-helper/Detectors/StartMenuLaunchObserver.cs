@@ -7,7 +7,8 @@ namespace ShortcutExpert.Detection;
 internal sealed record StartMenuLaunchRequest(
     long Root,
     Dictionary<string, StandardApp> Apps,
-    bool IncludeOtherApps = false
+    bool IncludeOtherApps = false,
+    string[]? CandidateAppIds = null
 );
 
 internal readonly record struct StartMenuOverlap(int Left, int Top, int Right, int Bottom)
@@ -44,7 +45,8 @@ internal sealed class StartMenuLaunchObserver(
     Func<nint, Task<StartMenuLaunchView?>>? read,
     Func<long> clock,
     Action<WindowDiagnosticReason>? diagnostic,
-    Func<nint, Task<StartMenuLaunchView?>>? readSupplement = null
+    Func<nint, Task<StartMenuLaunchView?>>? readSupplement = null,
+    Func<string[]?>? eligibleApps = null
 )
 {
     private const int ReadDeadlineMs = 1000;
@@ -68,6 +70,7 @@ internal sealed class StartMenuLaunchObserver(
     private UiaWorker? catalogWorker;
     private Task<Dictionary<string, StandardApp>?>? readingCatalog;
     private Dictionary<string, StandardApp> apps = new();
+    private string[] candidateAppIds = [];
 
     internal nint Root { get; private set; }
 
@@ -81,6 +84,7 @@ internal sealed class StartMenuLaunchObserver(
         }
         worker = new("--start-launch-worker", 32768);
         supplemental = new("--start-launch-worker", MatchesLayout);
+        supplemental.Warm("ready");
         warming = worker.Read<StartMenuLaunchView>("ready");
         RequestCatalog();
     }
@@ -219,6 +223,7 @@ internal sealed class StartMenuLaunchObserver(
     internal void Poll()
     {
         TakeCatalog();
+        UpdateCandidates();
         if (warming is { IsCompleted: false })
             return;
         warming = null;
@@ -242,6 +247,16 @@ internal sealed class StartMenuLaunchObserver(
         }
     }
 
+    private void UpdateCandidates()
+    {
+        if (Root == 0 || eligibleApps?.Invoke() is not { } ids)
+            return;
+        if (candidateAppIds.SequenceEqual(ids, StringComparer.OrdinalIgnoreCase))
+            return;
+        candidateAppIds = ids;
+        layoutRevision++;
+    }
+
     private void PollSupplement()
     {
         if (supplemental is not { } other)
@@ -260,7 +275,12 @@ internal sealed class StartMenuLaunchObserver(
 
     private string ViewRequest(bool includeOtherApps) =>
         JsonSerializer.Serialize(
-            new StartMenuLaunchRequest(Root.ToInt64(), apps, includeOtherApps)
+            new StartMenuLaunchRequest(
+                Root.ToInt64(),
+                apps,
+                includeOtherApps,
+                CandidateAppIds: includeOtherApps && eligibleApps != null ? candidateAppIds : null
+            )
         );
 
     private void RequestCatalog()

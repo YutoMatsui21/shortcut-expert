@@ -100,3 +100,45 @@ void test("a shell W12 fixture requires the expected outcome, slot and restorati
     false,
   );
 });
+
+void test("Start pinned validation requires the temporary Start pin to be removed", () => {
+  const base = {
+    code: 0,
+    interrupted: false,
+    releaseUnconfirmed: false,
+    foregroundRestored: true,
+    shellRestored: true,
+    taskbar: { pinned: true, restored: true },
+  };
+  for (const via of [
+    "os-start-pinned-taskbar-cold-click",
+    "start-pinned-taskbar-cold-click",
+  ]) {
+    for (const startPinRestored of [false, true]) {
+      const launch = {
+        via,
+        activated: true,
+        existing: false,
+        slot: 8,
+        startPinRestored,
+        candidates: via.startsWith("os-")
+          ? []
+          : [
+              {
+                evidence: {
+                  results: [
+                    {
+                      kind: "taskbar",
+                      route: "start-click",
+                      slot: 8,
+                      result: "new-window",
+                    },
+                  ],
+                },
+              },
+            ],
+      };
+      assert.equal(shellPassed(via, { ...base, launch }), startPinRestored);
+    }
+  }
+});

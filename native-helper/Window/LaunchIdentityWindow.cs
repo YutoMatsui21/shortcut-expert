@@ -22,13 +22,19 @@ internal static class LaunchIdentityWindow
         return MatchesFrame(window, identity.Value, requireVisible);
     }
 
-    internal static bool? BaselineMember(nint window, LaunchIdentity identity)
+    internal static bool? BaselineMember(
+        nint window,
+        LaunchIdentity identity,
+        bool allowPossibleHiddenMember
+    )
     {
         if (identity.Packaged && Matches(window, identity, requireVisible: false) == true)
             return true;
         string? image = StandardAppWindow.Image(window);
         if (!identity.Packaged && LaunchShellLink.Same(image, identity.Value))
-            return MatchesDesktop(window, identity, image);
+            // In a switch baseline a possible hidden member cannot establish a new launch.
+            return MatchesDesktop(window, identity, image)
+                ?? (allowPossibleHiddenMember ? true : null);
         // An explicitly shared group can contain windows from a different executable.
         if (
             WindowLaunchRegistration.TryRead(window, out var group)

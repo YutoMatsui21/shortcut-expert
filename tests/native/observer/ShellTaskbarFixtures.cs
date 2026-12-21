@@ -30,11 +30,36 @@ internal static partial class Program
                 Observe(app, existing: false, eligibleBefore: true, changedPin: true);
                 Observe(app, existing: false, eligibleBefore: false, changedPin: false);
                 SupplementalStartLayout(app);
+                SupplementalWarmupDoesNotPublishAView();
             }
             finally
             {
                 FixtureNewAppWindow(0);
             }
+        }
+
+        private static void SupplementalWarmupDoesNotPublishAView()
+        {
+            var warmup = new TaskCompletionSource<StartMenuLaunchView?>();
+            var view = StartView();
+            var commands = new List<string>();
+            using var supplemental = new SupplementalLaunchView<StartMenuLaunchView>(command =>
+            {
+                commands.Add(command);
+                return command == "ready"
+                    ? warmup.Task
+                    : Task.FromResult<StartMenuLaunchView?>(view);
+            });
+            supplemental.Warm("ready");
+            supplemental.Poll(1, () => "menu");
+            Equal(1, commands.Count);
+            Equal<StartMenuLaunchView?>(null, supplemental.AtRevision(1));
+            warmup.SetResult(view);
+            Equal<StartMenuLaunchView?>(null, supplemental.AtRevision(1));
+            supplemental.Poll(1, () => "menu");
+            Equal(2, commands.Count);
+            Equal("menu", commands[1]);
+            Equal<StartMenuLaunchView?>(view, supplemental.AtRevision(1));
         }
 
         private static void SupplementalStartLayout(LaunchIdentity app)
@@ -152,13 +177,18 @@ internal static partial class Program
             layout = layout with { ObservedAt = 490 };
             detector.Poll();
             detector.Poll();
-            if (!eligibleBefore || changedPin)
+            VerifyProof(capture.Output, eligibleBefore && !changedPin, existing);
+        }
+
+        private static void VerifyProof(List<object> output, bool expected, bool existing)
+        {
+            if (!expected)
             {
-                Equal(0, capture.Output.Count);
+                Equal(0, output.Count);
                 return;
             }
             var evidence = (IndependentResultsEvidence)
-                ((CandidateEnvelope)capture.Output.Single()).evidence;
+                ((CandidateEnvelope)output.Single()).evidence;
             var proof = (IndependentTaskbarProof)evidence.results.Single();
             Equal(IndependentTaskbarRoute.SearchClick, proof.route);
             Equal(1, proof.slot);

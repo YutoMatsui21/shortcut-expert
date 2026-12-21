@@ -52,7 +52,12 @@ internal sealed class ShellMouseLaunchObserver(
         Stop();
         generation = epoch;
         worker = new("--shell-launch-worker", 512);
-        start = new(readStart, clock, Diagnostic);
+        start = new(
+            readStart,
+            clock,
+            Diagnostic,
+            eligibleApps: taskbarLaunch == null ? null : taskbarLaunch.StartCandidateIds
+        );
         start.Start();
         search = new(clock, readSearch, Diagnostic);
         search.Foreground(GetForegroundWindow());

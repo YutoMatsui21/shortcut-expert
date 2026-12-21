@@ -2,7 +2,7 @@ using System.Globalization;
 using static E2EWin32;
 using static ShellTrial;
 
-internal sealed class LaunchMenu(ShellTrial trial, string route)
+internal sealed partial class LaunchMenu(ShellTrial trial, string route)
 {
     internal object? Report { get; private set; }
     private bool reopened,
@@ -17,6 +17,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         matchingTextChild;
     private readonly HashSet<string> matchingStartShapes = new(StringComparer.Ordinal);
     private bool allAppsButton;
+    private bool matchingRegisteredStartId;
     private SearchResult.BoxState? searchBox;
     internal object Availability =>
         new
@@ -33,12 +34,13 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             matchingTextChild,
             matchingStartShapes,
             allAppsButton,
+            matchingRegisteredStartId,
             searchBox,
         };
     private nint host;
     private nint foreground;
     private bool FixtureReady =>
-        route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal)
+        !preparingStartPin && route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal)
             ? trial.App.Owns(trial.App.Window)
             : trial.App.Stopped;
     private string Label =>
@@ -117,12 +119,15 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
     }
 
     private sealed record ShellTaskbarClick(
-        SearchLaunchAcceptance Acceptance,
+        SearchLaunchAcceptance? Acceptance,
         TaskbarPointReader SlotReader,
         Func<Task<int>> ReadSlot
     );
 
-    internal async Task ClickTaskbarApp(SearchLaunchAcceptance acceptance, Func<Task<int>> readSlot)
+    internal async Task ClickTaskbarApp(
+        SearchLaunchAcceptance? acceptance,
+        Func<Task<int>> readSlot
+    )
     {
         using var slotReader = new TaskbarPointReader(trial.App.AppId);
         var validation = new ShellTaskbarClick(acceptance, slotReader, readSlot);
@@ -138,14 +143,62 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
 
     private async Task ClickTaskbarStart(ShellTaskbarClick validation)
     {
-        var item = await ResolveItem(search: false);
+        var item = IsPinnedStart
+            ? await FindVisiblePinnedFixture()
+            : await ResolveItem(search: false);
         Require(item is not null);
-        await ClickMenuItem(item!, ShellPoint.Start, taskbar: validation);
+        var surface = IsPinnedStart
+            ? ShellPoint.RegisteredStartPinned
+            : ShellPoint.RegisteredStartAll;
+        using var reader = new TaskbarPointReader(trial.App.AppId, surface);
+        var click = PrepareFixtureClick(item!, reader, right: false);
+        await PrepareShellSlot(click, validation);
+        using var permit = PermitMenuClick(validation.Acceptance, click.Start!.Value);
+        trial.Stage = "start-click";
+        await trial.Input(foreground, click);
+    }
+
+    private FixtureGesture PrepareFixtureClick(ShellNode row, TaskbarPointReader reader, bool right)
+    {
+        trial.Guard(foreground);
+        foreach (var point in StartPoints(row).Distinct())
+        {
+            if (GetAncestor(WindowFromPhysicalPoint(point), 2) != host)
+                continue;
+            if (reader.Prepare(host, point) is { } problem)
+            {
+                trial.Stage = problem;
+                continue;
+            }
+            var click = right
+                ? new FixtureGesture(
+                    $"click --at {point.X},{point.Y} --right",
+                    [0x204, 0x205],
+                    point
+                )
+                {
+                    PointerWindow = host,
+                }
+                : FixtureGesture.ClickOther(point, host);
+            click.TaskbarPoint = reader;
+            return click;
+        }
+        throw new InvalidOperationException();
+    }
+
+    private IEnumerable<E2EWin32.Point> StartPoints(ShellNode item)
+    {
+        yield return item.Center;
+        var labels = item.Tree().Where(node => node.VisibleText && node.Name == Label);
+        foreach (var text in labels.Where(node => node.InWindow(host)))
+            yield return text.Center;
+        yield return new((int)(item.X + item.Width / 4), item.Center.Y);
+        yield return new((int)(item.X + item.Width * 3 / 4), item.Center.Y);
     }
 
     private async Task ClickTaskbarSearch(ShellTaskbarClick validation, int section)
     {
-        var acceptance = validation.Acceptance;
+        var acceptance = validation.Acceptance ?? throw new InvalidOperationException();
         var target = new SearchLaunchAcceptance.TargetApp(trial.App.AppId, section, Taskbar: true);
         var found = await acceptance.Locate(host, target);
         if (found is not { } point)
@@ -307,10 +360,10 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         return await ResolveItem(false);
     }
 
-    private async Task OpenMenu(bool search, bool typeQuery = true)
+    private async Task OpenMenu(bool search, bool typeQuery = true, bool fixtureCleanup = false)
     {
         trial.Stage = "menu-open";
-        Require(ShellSurface.MenusClosed() && FixtureReady);
+        Require(ShellSurface.MenusClosed() && FixtureAllowsMenu(fixtureCleanup));
         await trial.Input(
             trial.Anchor.Handle,
             search
@@ -326,6 +379,9 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         if (search && typeQuery)
             await TypeQuery();
     }
+
+    private bool FixtureAllowsMenu(bool cleanup) =>
+        FixtureReady || cleanup && (trial.App.Stopped || trial.App.Owns(trial.App.Window));
 
     private async Task LaunchItem(bool search, ShellNode item)
     {
@@ -487,7 +543,7 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         trial.Stage = "item-guard";
         trial.Guard(foreground);
         trial.Stage = "item-read";
-        var nodes = await trial.Controls.Read(host);
+        var nodes = search ? await trial.Controls.Read(host) : await ReadStartTree();
         trial.Stage = search ? "search-item" : "start-item";
         matchingName |= nodes.Any(n =>
             n.Name?.Contains(Label, StringComparison.OrdinalIgnoreCase) == true
@@ -496,6 +552,28 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             DescribeStartItems(nodes);
         clipped |= nodes.Any(n => n.HasMoreChildren);
         return nodes;
+    }
+
+    private async Task<ShellNode[]> ReadStartTree(int depth = 12)
+    {
+        try
+        {
+            return await trial.Controls.Read(host, depth);
+        }
+        catch (Exception failure)
+            when (failure
+                    is InvalidOperationException
+                        or OperationCanceledException
+                        or System.Text.Json.JsonException
+            )
+        {
+            trial.Stage = "start-tree-read-retry";
+            trial.Guard(foreground);
+            Require(ShellSurface.Menu(ShellSurface.Start) == host);
+            await Task.Delay(250);
+            trial.Guard(foreground);
+            return await trial.Controls.Read(host, depth);
+        }
     }
 
     private void DescribeStartItems(ShellNode[] nodes)
@@ -527,38 +605,83 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
             matchingListItem = true;
             matchingInvokableListItem |= entry.IsInvokable;
             matchingTextChild |= entry.Tree().Any(node => node.VisibleText && node.Name == Label);
+            matchingRegisteredStartId |= IsRegisteredStartItem(entry, Label, trial.App.AppId);
         }
     }
 
-    private async Task<ShellNode?> ResolveItem(bool search)
+    private Task<ShellNode?> ResolveItem(bool search) =>
+        search ? ResolveSearchItem() : ResolveStartItem();
+
+    private async Task<ShellNode?> ResolveSearchItem()
+    {
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            if (FindSearch(await ReadItems(search: true), Label) is { } item)
+                return item;
+            await Task.Delay(600);
+        }
+        return null;
+    }
+
+    private async Task<ShellNode?> ResolveStartItem()
     {
         // Reopening Start closes the category. Only scope the lookup to a
         // ListView if this particular menu was expanded by us.
         bool expanded = false;
-        for (int attempt = 0; attempt < 6; attempt++)
+        string? registeredId = SearchLaunchAcceptance.TaskbarRoute(route) ? trial.App.AppId : null;
+        for (int attempt = 0; attempt < 12; attempt++)
         {
-            var nodes = await ReadItems(search);
-            var item = search ? FindSearch(nodes, Label) : FindStart(nodes, Label, expanded);
-            if (item != null)
+            var nodes = await ReadItems(search: false);
+            if (
+                FindStartItem(nodes, node => MatchesFixture(node, registeredId), expanded) is
+                { } item
+            )
                 return item;
-            if (!search && !scrollAttempted && FindOffscreenFixture(nodes, Label) is { } hidden)
-                await ScrollToFixture(hidden);
-            if (!search && attempt == 1)
+            if (FindOffscreenFixture(nodes, Label, registeredId) is { } hidden)
+                await RevealStartFixture(nodes, hidden, expanded);
+            else if (attempt == 1)
                 expanded = await OpenOther(nodes);
             await Task.Delay(600);
         }
         return null;
     }
 
-    private static ShellNode? FindOffscreenFixture(ShellNode[] nodes, string label)
+    private bool MatchesFixture(ShellNode node, string? registeredId) =>
+        registeredId == null
+            ? node.IsStartItem(Label)
+            : IsRegisteredStartItem(node, Label, registeredId);
+
+    private Task RevealStartFixture(ShellNode[] nodes, ShellNode hidden, bool expanded) =>
+        scrollAttempted ? ScrollStartViewport(nodes, expanded) : ScrollToFixture(hidden);
+
+    private async Task ScrollStartViewport(ShellNode[] nodes, bool expanded)
+    {
+        var list = nodes.SingleOrDefault(n =>
+            (
+                expanded
+                    ? n.Type == "List" && n.ClassName == "ListView"
+                    : n.AutomationId == "AppsList"
+            ) && n.InWindow(host)
+        );
+        if (list == null)
+            return;
+        trial.Stage = "start-scroll-viewport";
+        await trial.Input(foreground, FixtureGesture.ScrollStart(list.Center, host, -120));
+    }
+
+    private static ShellNode? FindOffscreenFixture(ShellNode[] nodes, string label, string? appId)
     {
         var entries = nodes
             .Where(node =>
                 node.Type == "ListItem"
                 && node.IsEnabled
                 && node.IsInvokable
-                && node.Name?.Contains(label, StringComparison.Ordinal) == true
-                && node.Tree().Any(child => child.Type == "Text" && child.Name == label)
+                && node.Name?.Split([',', '、', '，'], 2)[0].Trim() == label
+                && (
+                    appId == null
+                    || node.AutomationId?.Equals("W~" + appId, StringComparison.OrdinalIgnoreCase)
+                        == true
+                )
             )
             .Take(2)
             .ToArray();
@@ -591,7 +714,14 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         return button != null && nodes.Count(n => n.IsOtherCategory) == 1 ? button : null;
     }
 
-    internal static ShellNode? FindStart(ShellNode[] nodes, string label, bool expanded = false)
+    internal static ShellNode? FindStart(ShellNode[] nodes, string label, bool expanded = false) =>
+        FindStartItem(nodes, node => node.IsStartItem(label), expanded);
+
+    private static ShellNode? FindStartItem(
+        ShellNode[] nodes,
+        Func<ShellNode, bool> matches,
+        bool expanded
+    )
     {
         // An expanded category replaces the AppsList grid with a ListView.
         bool InScope(ShellNode n) =>
@@ -601,15 +731,16 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
                     ? n.Type == "List" && n.ClassName == "ListView"
                     : n.AutomationId == "AppsList"
             );
-        var items = nodes
-            .Where(InScope)
-            .SelectMany(n => n.Tree())
-            .Where(n => n.IsStartItem(label))
-            .ToArray();
+        var items = nodes.Where(InScope).SelectMany(n => n.Tree()).Where(matches).ToArray();
         if (items is not [var hit])
             return null;
         return nodes.Count(n => n.Type == hit.Type && n.Name == hit.Name) == 1 ? hit : null;
     }
+
+    private static bool IsRegisteredStartItem(ShellNode node, string label, string appId) =>
+        node is { Type: "ListItem", Visible: true, IsEnabled: true, IsInvokable: true }
+        && node.AutomationId?.Equals("W~" + appId, StringComparison.OrdinalIgnoreCase) == true
+        && node.Name?.Split([',', '、', '，'], 2)[0].Trim() == label;
 
     internal static ShellNode? FindSearch(ShellNode[] nodes, string label)
     {

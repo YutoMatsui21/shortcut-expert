@@ -56,7 +56,12 @@ internal sealed class SearchLaunchAcceptance : IDisposable
             route.EndsWith("-taskbar-cold-click", StringComparison.Ordinal) ? route[..^19]
             : route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal) ? route[..^23]
             : "";
-        return surface is "search" or "search-recent" or "search-top" or "start-all";
+        return surface
+            is "search"
+                or "search-recent"
+                or "search-top"
+                or "start-all"
+                or "start-pinned";
     }
 
     internal SearchLaunchAcceptance()

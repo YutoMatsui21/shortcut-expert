@@ -24,13 +24,15 @@ internal sealed record ShellTaskbarSlot(TaskbarLaunchLayout Before, int Slot, lo
         var matching = items
             .Select((item, index) => (item.Id, Slot: index + 1))
             .Where(item =>
-                item.Id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase)
-                && item.Id.AsSpan(6).TrimStart().Equals(appId, StringComparison.OrdinalIgnoreCase)
+                AppId(item.Id)?.Equals(appId, StringComparison.OrdinalIgnoreCase) == true
             )
             .Take(2)
             .ToArray();
         return matching is [{ Slot: <= 10 } item] ? new(layout, item.Slot, at) : null;
     }
+
+    internal static string? AppId(string id) =>
+        id.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) ? id[6..].TrimStart() : null;
 
     internal IndependentTaskbarProof? Confirm(
         TaskbarLaunchLayout after,

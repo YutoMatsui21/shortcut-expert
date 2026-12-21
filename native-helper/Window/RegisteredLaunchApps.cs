@@ -17,12 +17,18 @@ internal sealed class RegisteredLaunchApps(
     private bool initialized;
     private readonly DesktopLaunchLinks desktop = desktopLinks ?? new();
 
-    internal LaunchIdentity? Start(string automationId, string caption)
+    internal LaunchIdentity? Start(
+        string automationId,
+        string caption,
+        IReadOnlySet<string>? candidateAppIds = null
+    )
     {
         string id = automationId.StartsWith("tile-", StringComparison.Ordinal)
             ? automationId[5..]
             : automationId;
         if (id.Length <= 2 || id[..2] is not ("P~" or "W~"))
+            return null;
+        if (candidateAppIds?.Contains(id[2..]) == false)
             return null;
         var identity = ReadIdentity(id[2..], label => StartLabel(label, caption));
         return identity?.Packaged == (id[0] == 'P') ? identity : null;
@@ -40,6 +46,7 @@ internal sealed class RegisteredLaunchApps(
 
     private static bool StartLabel(string label, string caption) =>
         caption == label
+        || caption == label + ", 新規"
         || caption.StartsWith(label, StringComparison.Ordinal)
             && caption[label.Length..].TrimStart(',', '、', '，', ' ') is "App" or "アプリ";
 

@@ -205,8 +205,8 @@ internal sealed class FixtureGesture(
             [.. keys, .. keys.Reverse().Select(key => -key)]
         );
 
-    internal static FixtureGesture ScrollStart(Point point, nint window) =>
-        new("", [(int)MouseMessage.Wheel], point) { WheelDelta = -480, PointerWindow = window };
+    internal static FixtureGesture ScrollStart(Point point, nint window, short delta = -480) =>
+        new("", [(int)MouseMessage.Wheel], point) { WheelDelta = delta, PointerWindow = window };
 
     internal static FixtureGesture Click(FixtureAction action, Point point)
     {

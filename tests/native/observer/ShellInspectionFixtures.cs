@@ -69,6 +69,7 @@ internal static partial class ShellInspectionFixtures
         StartSystemRows();
         SearchTree();
         GenericSearchTree();
+        GenericStartRegistration();
         PointSources();
     }
 
@@ -115,9 +116,6 @@ internal static partial class ShellInspectionFixtures
             FixtureGenericSearchApp(0);
         }
 
-        Check(registration.Start("tile-P~" + FixturePackage, "Packaged")?.AppId == FixturePackage);
-        Check(registration.Start("W~" + FixturePackage, "Packaged") is null);
-        Check(registration.Start("P~" + FixturePackage, "Wrong caption") is null);
         Check(
             ShellSearchApp.GenericCardTitle("Recent, Packaged, App", ShellSearchSection.Recent)
                 == "Packaged"
@@ -146,6 +144,22 @@ internal static partial class ShellInspectionFixtures
             }
         )
             Check(reader.ReadCommand(command, changes).View is null);
+    }
+
+    private static void GenericStartRegistration()
+    {
+        using var registration = new RegisteredLaunchApps(() => new CatalogFixture());
+        var id = "P~" + FixturePackage;
+        const string markedCaption = "Packaged, 新規";
+        var taskbarApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { FixturePackage };
+        Check(registration.Start("tile-" + id, "Packaged")?.AppId == FixturePackage);
+        Check(registration.Start(id, markedCaption)?.AppId == FixturePackage);
+        Check(registration.Start(id, markedCaption, taskbarApps)?.AppId == FixturePackage);
+        Check(registration.Start(id, markedCaption, new HashSet<string>()) is null);
+        Check(registration.Start("", markedCaption) is null);
+        Check(registration.Start(id, "Packaged, 新規 その他") is null);
+        Check(registration.Start("W~" + FixturePackage, "Packaged") is null);
+        Check(registration.Start(id, "Wrong caption") is null);
     }
 
     public sealed class CatalogFixture

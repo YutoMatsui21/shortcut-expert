@@ -47,9 +47,10 @@ internal sealed class ShellStartMenuInspection
         if (entries is null || !IsWindowVisible(root))
             return null;
         using var registrations = request.IncludeOtherApps ? new RegisteredLaunchApps() : null;
+        var candidates = request.CandidateAppIds?.ToHashSet(StringComparer.OrdinalIgnoreCase);
         Func<string, string, LaunchIdentity?>? identity = registrations is null
             ? null
-            : registrations.Start;
+            : (id, caption) => registrations.Start(id, caption, candidates);
         return BuildView((root, owner), entries, request.Apps, identity);
     }
 

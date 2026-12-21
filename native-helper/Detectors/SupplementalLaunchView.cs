@@ -10,6 +10,7 @@ internal sealed class SupplementalLaunchView<T>(
     where T : class
 {
     private Task<T?>? read;
+    private Task<T?>? warming;
     private long revision = -1;
     private int attempts;
 
@@ -19,10 +20,13 @@ internal sealed class SupplementalLaunchView<T>(
     private SupplementalLaunchView(UiaWorker worker, Func<T, bool> usable)
         : this(command => worker.Read<T>(command), usable, worker) { }
 
+    internal void Warm(string command) => warming ??= query(command);
+
     internal void Poll(long current, Func<string> command, bool firstOnly = false)
     {
-        if (read is { IsCompleted: false })
+        if (warming is { IsCompleted: false } || read is { IsCompleted: false })
             return;
+        warming = null;
         if (revision != current)
         {
             revision = current;

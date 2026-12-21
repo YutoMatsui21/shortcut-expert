@@ -4,27 +4,23 @@ namespace ShortcutExpert.Detection;
 
 internal static class TaskbarLaunchWindows
 {
-    internal static TaskbarWindowBaseline? Capture() => Capture(null);
+    private const int ShellBaselineBudgetMs = 100;
 
-    internal static TaskbarWindowBaseline? Capture(Func<nint, bool?>? match)
+    internal static TaskbarWindowBaseline? Capture() => CaptureCore(null);
+
+    private static TaskbarWindowBaseline? CaptureCore(long? deadline)
     {
         nint foreground = GetForegroundWindow();
         if (foreground == 0)
             return null;
         var windows = new HashSet<TaskbarWindow>();
         var hidden = new HashSet<TaskbarWindow>();
-        long deadline = Environment.TickCount64 + 35;
-        bool? Filter(nint window) => match is null ? true : match(window);
-        bool OverBudget() => match is not null && Environment.TickCount64 > deadline;
         bool complete = EnumWindows(
             (window, _) =>
             {
-                if (OverBudget())
+                if (Environment.TickCount64 > deadline)
                     return false;
-                var eligible = Filter(window);
-                if (eligible is null)
-                    return false;
-                if (eligible == true && Identity(window) is { } identity)
+                if (Identity(window) is { } identity)
                 {
                     var target = WasPresented(window) ? windows : hidden;
                     target.Add(identity);
@@ -36,6 +32,53 @@ internal static class TaskbarLaunchWindows
         return complete && GetForegroundWindow() == foreground
             ? new(foreground, windows) { Hidden = hidden }
             : null;
+    }
+
+    internal static TaskbarWindowBaseline? Capture(Func<nint, bool, bool?> match)
+    {
+        long deadline = Environment.TickCount64 + ShellBaselineBudgetMs;
+        if (
+            CaptureCore(deadline) is not { } raw
+            || Filter(raw.Windows, match, deadline, allowPossibleHiddenMember: false)
+                is not { } visible
+        )
+            return null;
+        if (visible.Count > 1)
+            return null;
+        var hidden = Filter(
+            raw.Hidden,
+            match,
+            deadline,
+            allowPossibleHiddenMember: visible.Count == 1
+        );
+        if (
+            hidden is null
+            || Environment.TickCount64 > deadline
+            || GetForegroundWindow() != raw.Foreground
+        )
+            return null;
+        return new(raw.Foreground, visible) { Hidden = hidden };
+    }
+
+    private static HashSet<TaskbarWindow>? Filter(
+        HashSet<TaskbarWindow> windows,
+        Func<nint, bool, bool?> match,
+        long deadline,
+        bool allowPossibleHiddenMember
+    )
+    {
+        var matches = new HashSet<TaskbarWindow>();
+        foreach (var window in windows)
+        {
+            if (Environment.TickCount64 > deadline)
+                return null;
+            var eligible = match(window.Handle, allowPossibleHiddenMember);
+            if (eligible is null || eligible == true && Identity(window.Handle) != window)
+                return null;
+            if (eligible == true)
+                matches.Add(window);
+        }
+        return matches;
     }
 
     private static bool WasPresented(nint window)

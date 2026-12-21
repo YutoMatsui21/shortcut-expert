@@ -24,7 +24,7 @@ export const searchLaunchCodes = Object.fromEntries(
     ]),
   ),
 );
-for (const surface of surfaces.filter((value) => value !== "start-pinned"))
+for (const surface of surfaces)
   for (const result of ["cold", "existing"])
     searchLaunchCodes[`${surface}-taskbar-${result}-click`] = "W12";
 
@@ -36,6 +36,7 @@ function shellTaskbarLaunchPassed(route, { launch, taskbar }, results) {
     launch.existing === existing &&
     taskbar?.pinned === true &&
     taskbar.restored === true &&
+    (!route.startsWith("start-pinned-") || launch.startPinRestored === true) &&
     results.length === 1 &&
     matchingTaskbarResult(proof, launch.slot, shellProofRoute(route), existing)
   );
