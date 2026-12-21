@@ -14,10 +14,9 @@ internal static class LaunchIdentityWindow
         Func<nint, string?>? shellGroup = null
     )
     {
-        if (
-            (requireVisible && !StandardAppWindow.IsVisibleRoot(window))
-            || StandardAppWindow.ShellLaunchSurface(window)
-        )
+        if (requireVisible && !StandardAppWindow.IsVisibleRoot(window))
+            return false;
+        if (StandardAppWindow.ShellLaunchSurface(window))
             return false;
         string? image = StandardAppWindow.Image(window);
         if (!identity.Packaged)
@@ -31,7 +30,8 @@ internal static class LaunchIdentityWindow
         nint window,
         LaunchIdentity identity,
         bool allowPossibleHiddenMember,
-        Func<nint, string?>? shellGroup = null
+        Func<nint, string?>? shellGroup = null,
+        Action? usedShellGroup = null
     )
     {
         if (identity.Packaged && Matches(window, identity, requireVisible: false) == true)
@@ -39,22 +39,24 @@ internal static class LaunchIdentityWindow
         string? image = StandardAppWindow.Image(window);
         if (!identity.Packaged && LaunchShellLink.Same(image, identity.Value))
             // In a switch baseline a possible hidden member cannot establish a new launch.
-            return MatchesDesktop(window, identity, image, shellGroup)
+            return MatchesDesktop(window, identity, image, shellGroup, usedShellGroup)
                 ?? (allowPossibleHiddenMember ? true : null);
         // An explicitly shared group can contain windows from a different executable.
-        if (
-            WindowLaunchRegistration.TryRead(window, out var group)
-            && LaunchShellLink.Same(group, identity.AppId)
-        )
-            return null;
-        return LaunchShellLink.Same(shellGroup?.Invoke(window), identity.AppId) ? null : false;
+        return SharesGroup(window, identity.AppId, shellGroup) ? null : false;
     }
+
+    private static bool SharesGroup(nint window, string appId, Func<nint, string?>? shellGroup) =>
+        (
+            WindowLaunchRegistration.TryRead(window, out var group)
+            && LaunchShellLink.Same(group, appId)
+        ) || LaunchShellLink.Same(shellGroup?.Invoke(window), appId);
 
     private static bool? MatchesDesktop(
         nint window,
         LaunchIdentity identity,
         string? image,
-        Func<nint, string?>? shellGroup
+        Func<nint, string?>? shellGroup,
+        Action? usedShellGroup = null
     )
     {
         if (!LaunchShellLink.Same(image, identity.Value))
@@ -67,10 +69,27 @@ internal static class LaunchIdentityWindow
         {
             Registration.Match => true,
             Registration.Different => false,
-            Registration.Absent when shellGroup?.Invoke(window) is { } group =>
-                LaunchShellLink.Same(group, identity.AppId),
+            Registration.Absent => MatchShellGroup(
+                window,
+                identity.AppId,
+                shellGroup,
+                usedShellGroup
+            ),
             _ => null,
         };
+    }
+
+    private static bool? MatchShellGroup(
+        nint window,
+        string appId,
+        Func<nint, string?>? shellGroup,
+        Action? used
+    )
+    {
+        if (shellGroup?.Invoke(window) is not { } group)
+            return null;
+        used?.Invoke();
+        return LaunchShellLink.Same(group, appId);
     }
 
     private static bool MatchesFrame(nint window, string id, bool requireVisible)

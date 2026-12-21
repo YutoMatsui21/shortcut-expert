@@ -51,19 +51,18 @@ internal sealed class ShellStartMenuInspection
         Func<string, string, LaunchIdentity?>? identity = registrations is null
             ? null
             : (id, caption) => registrations.Start(id, caption, candidates);
-        return BuildView((root, owner), entries, request.Apps, identity, candidates);
+        return BuildView((root, owner), entries, (request.Apps, candidates), identity);
     }
 
     internal static StartMenuLaunchView BuildView(
         (nint Root, uint Process) surface,
         Entry[] entries,
-        Dictionary<string, StandardApp> apps,
-        Func<string, string, LaunchIdentity?>? findIdentity = null,
-        IReadOnlySet<string>? candidateAppIds = null
+        (Dictionary<string, StandardApp> Apps, IReadOnlySet<string>? CandidateAppIds) catalog,
+        Func<string, string, LaunchIdentity?>? findIdentity = null
     )
     {
         var actions = entries
-            .Select(entry => Action(entry, apps, findIdentity, candidateAppIds))
+            .Select(entry => Action(entry, catalog.Apps, findIdentity, catalog.CandidateAppIds))
             .ToArray();
         var items = actions
             .Where(action => action.App is not null || action.Identity is not null)

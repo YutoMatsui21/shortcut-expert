@@ -250,10 +250,17 @@ internal static partial class ShellLinkFixtures
                 LaunchIdentityWindow.BaselineMember(window.Handle, app, false, _ => app.AppId)
                     == true
             );
+            bool usedGroupForExclusion = false;
             Require(
-                LaunchIdentityWindow.BaselineMember(window.Handle, app, false, _ => "other.group")
-                    == false
+                LaunchIdentityWindow.BaselineMember(
+                    window.Handle,
+                    app,
+                    false,
+                    _ => "other.group",
+                    () => usedGroupForExclusion = true
+                ) == false
             );
+            Require(usedGroupForExclusion);
             var other = app with { Value = image + ".other" };
             Require(
                 LaunchIdentityWindow.Matches(
@@ -270,16 +277,13 @@ internal static partial class ShellLinkFixtures
             );
             var inventory = new TaskbarPinInventory([])
             {
-                WindowGroups =
-                [
-                    new(owner.Handle.ToInt64(), owner.Process, owner.Thread, app.AppId),
-                ],
+                WindowGroups = [new(new(owner), app.AppId)],
             };
             Require(inventory.Group(owner) == app.AppId);
             Require(inventory.Group(owner with { Thread = owner.Thread + 1 }) is null);
             var otherGroup = inventory.WindowGroups[0] with
             {
-                Handle = owner.Handle.ToInt64() + 1,
+                Key = new(owner with { Handle = owner.Handle + 1 }),
                 Presented = true,
             };
             Require(!inventory.HasPresentedCompetitor(owner, app.AppId));

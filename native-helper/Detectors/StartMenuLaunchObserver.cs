@@ -266,7 +266,7 @@ internal sealed class StartMenuLaunchObserver(
         RestartSupersededScrollReads();
         if (view is not null)
             PollSupplement();
-        if (pending is null && requested && clock() >= requestedAt)
+        if (pending is null && ReadyToRead())
         {
             requested = false;
             pending = (ReadView(), Root, revision, clock());
@@ -279,9 +279,11 @@ internal sealed class StartMenuLaunchObserver(
         }
     }
 
+    private bool ReadyToRead() => requested && clock() >= requestedAt;
+
     private void RestartSupersededScrollReads()
     {
-        if (!scrolled || !requested || clock() < requestedAt)
+        if (!scrolled || !ReadyToRead())
             return;
         scrolled = false;
         // A virtualized list can keep the old view's provider call busy long

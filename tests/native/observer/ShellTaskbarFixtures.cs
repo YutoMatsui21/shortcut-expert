@@ -185,7 +185,7 @@ internal static partial class Program
             var owner = TaskbarLaunchWindows.Identity(AppWindow)!.Value;
             var observed = new TaskbarPinInventory([])
             {
-                WindowGroups = [new(AppWindow.ToInt64(), owner.Process, owner.Thread, app.AppId)],
+                WindowGroups = [new(new(owner), app.AppId)],
                 PresentedGroupsComplete = true,
             };
             long clock = 100;

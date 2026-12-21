@@ -444,7 +444,7 @@ internal static partial class ShellInspectionFixtures
                 new("P~" + SettingsId, "設定、システム", new Rect(280, 0, 40, 40)),
                 new("P~" + SettingsId, "設定", new Rect(320, 0, 40, 40), IsListItem: true),
             ],
-            new()
+            (new(), null)
         );
         Check(view.At(new() { X = 5, Y = 5 })?.App == StandardApp.Settings);
         Check(view.At(new() { X = 45, Y = 5 })?.App == StandardApp.Explorer);

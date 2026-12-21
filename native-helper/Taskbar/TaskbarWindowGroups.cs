@@ -3,10 +3,15 @@ using static NativeMethods;
 
 namespace ShortcutExpert.Detection;
 
-internal sealed record TaskbarWindowGroup(long Handle, uint Process, uint Thread, string AppId)
+internal readonly record struct TaskbarWindowKey(long Handle, uint Process, uint Thread)
 {
-    internal bool Matches(TaskbarWindow window) =>
-        Handle == window.Handle.ToInt64() && Process == window.Process && Thread == window.Thread;
+    internal TaskbarWindowKey(TaskbarWindow window)
+        : this(window.Handle.ToInt64(), window.Process, window.Thread) { }
+}
+
+internal sealed record TaskbarWindowGroup(TaskbarWindowKey Key, string AppId)
+{
+    internal bool Matches(TaskbarWindow window) => Key == new TaskbarWindowKey(window);
 
     public bool Presented { get; init; }
 }
@@ -31,26 +36,30 @@ internal sealed class TaskbarWindowGroups : IDisposable
             return pins;
         // Other executables can share a button, so check all presented windows.
         // Hidden-window lookups are limited to potential pinned executables.
-        var hidden = windows
-            .Hidden.Concat(windows.Windows.Where(window => !IsWindowVisible(window.Handle)))
-            .Where(window =>
-                StandardAppWindow.Image(window.Handle) is { } image && images.Contains(image)
-            );
+        var hidden = windows.Hidden.Where(window =>
+            StandardAppWindow.Image(window.Handle) is { } image && images.Contains(image)
+        );
         var presented = windows
-            .Windows.Where(window =>
-                IsWindowVisible(window.Handle)
-                && !StandardAppWindow.ShellLaunchSurface(window.Handle)
+            .Windows.Where(window => !StandardAppWindow.ShellLaunchSurface(window.Handle))
+            .Select(window =>
+                (
+                    Visible: IsWindowVisible(window.Handle),
+                    Group: ReadWindow(window, presented: true)
+                )
             )
-            .Select(window => ReadWindow(window, presented: true))
             .ToArray();
         var groups = presented
+            .Select(entry => entry.Group)
             .Concat(hidden.Select(window => ReadWindow(window, presented: false)))
             .OfType<TaskbarWindowGroup>()
             .ToArray();
         return pins with
         {
             WindowGroups = groups,
-            PresentedGroupsComplete = presented.All(group => group is not null),
+            // Keep known minimized or cloaked competitors even without WS_VISIBLE.
+            PresentedGroupsComplete = presented.All(entry =>
+                !entry.Visible || entry.Group is not null
+            ),
         };
     }
 
@@ -58,10 +67,7 @@ internal sealed class TaskbarWindowGroups : IDisposable
     {
         var group = ReadGroup(window.Handle);
         return group is not null && TaskbarLaunchWindows.Identity(window.Handle) == window
-            ? new(window.Handle.ToInt64(), window.Process, window.Thread, group)
-            {
-                Presented = presented,
-            }
+            ? new(new(window), group) { Presented = presented }
             : null;
     }
 

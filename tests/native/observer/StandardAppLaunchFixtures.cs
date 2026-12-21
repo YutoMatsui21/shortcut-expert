@@ -606,7 +606,7 @@ internal static partial class Program
                 new("", "Other", new System.Windows.Rect(10, 10, 20, 20)),
                 new("", "Settings", new System.Windows.Rect(40, 0, 20, 20)),
             ],
-            catalog
+            (catalog, null)
         );
         Equal<ShellLaunchItem?>(null, view.At(point));
         Equal<StandardApp?>(StandardApp.Settings, view.At(new() { X = 5, Y = 5 })?.App);
