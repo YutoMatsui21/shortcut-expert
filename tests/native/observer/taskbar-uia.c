@@ -3,7 +3,7 @@
 #define CINTERFACE
 #include <UIAutomationClient.h>
 
-enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow, invalid_rect, wrong_class, bad_array, no_buttons, hidden_tray, vertical_tray };
+enum Layout { normal, fractional_shift, duplicate, overlap, offscreen, overflow, invalid_rect, wrong_class, bad_array, no_buttons, hidden_tray, vertical_tray, search_opener, hidden_opener, invalid_opener };
 enum { fixture_tray = 620 };
 static enum Layout layout;
 static unsigned cache_properties;
@@ -88,6 +88,11 @@ static HRESULT NumberArray(VARIANT *output, const double *values, ULONG count) {
 }
 
 static HRESULT ButtonBounds(IUIAutomationElement *self, VARIANT *output) {
+    if (self == &order[2]) {
+        if (layout == invalid_opener) return E_FAIL;
+        double rect[] = { 12, 12, 20, 32 };
+        return NumberArray(output, rect, 4);
+    }
     if (self == &order[0]) {
         double rect[] = { layout == overlap ? 45 : 99.5, 12, 30, 32 };
         return NumberArray(output, rect, 4);
@@ -103,9 +108,17 @@ static HRESULT STDMETHODCALLTYPE Bounds(IUIAutomationElement *self, PROPERTYID i
     return NumberArray(output, rect, 4);
 }
 
+static const wchar_t *MenuButtonId(void) {
+    switch (layout) {
+        case overflow: return L"Overflow";
+        case search_opener: return L"SearchButton";
+        default: return L"StartButton";
+    }
+}
+
 static HRESULT STDMETHODCALLTYPE ButtonId(IUIAutomationElement *self, BSTR *output) {
-    *output = SysAllocString(self == &order[2] ? (layout == overflow ? L"Overflow" : L"Start") :
-        self == &order[1] || layout == duplicate ? L"Appid: fixture-a" : L"Appid: fixture-b");
+    const wchar_t *id = self == &order[1] || layout == duplicate ? L"Appid: fixture-a" : L"Appid: fixture-b";
+    *output = SysAllocString(self == &order[2] ? MenuButtonId() : id);
     return *output ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -115,7 +128,7 @@ static HRESULT STDMETHODCALLTYPE ButtonClass(IUIAutomationElement *self, BSTR *o
 }
 
 static HRESULT STDMETHODCALLTYPE Offscreen(IUIAutomationElement *self, BOOL *value) {
-    *value = self == &order[1] && layout == offscreen;
+    *value = (self == &order[1] && layout == offscreen) || (self == &order[2] && layout == hidden_opener);
     return S_OK;
 }
 
@@ -356,6 +369,9 @@ static const wchar_t *SearchCardLabel(enum ShellNode node) {
     }
 }
 
+static int generic_search_app;
+__declspec(dllexport) void FixtureGenericSearchApp(int enabled) { generic_search_app = enabled; }
+
 static const wchar_t *SearchLabel(enum ShellNode node) {
     const wchar_t *card = SearchCards() ? SearchCardLabel(node) : NULL;
     if (card) return card;
@@ -370,8 +386,42 @@ static const wchar_t *SearchLabel(enum ShellNode node) {
     }
 }
 
+static const wchar_t *GenericCardCaption(void) {
+    switch (shell_tree) {
+        case search_recent_settings_page: return L"Recent, Packaged, Settings";
+        case search_recent: return L"Recent, Packaged, App";
+        default: return L"Packaged, App";
+    }
+}
+
+static const wchar_t *GenericSearchCardLabel(enum ShellNode node) {
+    switch (node) {
+        case search_title_group: case search_title: return L"Packaged";
+        case shell_app: return GenericCardCaption();
+        default: return NULL;
+    }
+}
+
+static const wchar_t *GenericSearchLabel(enum ShellNode node) {
+    static const wchar_t *const kinds[] = { L"App", L"Web" };
+    static const wchar_t *const captions[] = { L"Packaged, App", L"Packaged, Web" };
+    if (SearchCards()) return GenericSearchCardLabel(node);
+    const int content = !!IsNonAppSearchType(node);
+    switch (node) {
+        case search_title: case search_other_title: return L"Packaged";
+        case search_kind: case search_other_kind: return kinds[content];
+        case shell_app: case shell_other: return captions[content];
+        default: return NULL;
+    }
+}
+
+static const wchar_t *SearchFixtureLabel(enum ShellNode node) {
+    const wchar_t *generic = generic_search_app ? GenericSearchLabel(node) : NULL;
+    return generic ? generic : SearchLabel(node);
+}
+
 static HRESULT STDMETHODCALLTYPE ShellLabel(IUIAutomationElement *self, BSTR *output) {
-    const wchar_t *label = shell_tree <= search_broken ? SearchLabel(self - shell_nodes) : L"";
+    const wchar_t *label = shell_tree <= search_broken ? SearchFixtureLabel(self - shell_nodes) : L"";
     if (self == &shell_nodes[shell_app] || self == &shell_nodes[shell_other]) {
         if (shell_tree == taskbar_menu || shell_tree == taskbar_menu_without_settings)
             label = self == &shell_nodes[shell_other] ? L"Taskbar settings" : L"Task Manager";

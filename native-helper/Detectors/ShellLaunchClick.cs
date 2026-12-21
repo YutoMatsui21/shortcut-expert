@@ -1,5 +1,7 @@
 namespace ShortcutExpert.Detection;
 
+internal readonly record struct LaunchIdentity(string Value, bool Packaged, string AppId);
+
 internal sealed record ShellLaunchItem(
     long Root,
     uint Process,
@@ -7,11 +9,13 @@ internal sealed record ShellLaunchItem(
     int Top,
     int Right,
     int Bottom,
-    StandardApp App,
+    StandardApp? App,
     StandardAppLaunchRoute Route,
     bool DoubleClick
 )
 {
+    public LaunchIdentity? Identity { get; init; }
+
     internal bool Contains(NativeMethods.Point point) =>
         point.X >= Left && point.X < Right && point.Y >= Top && point.Y < Bottom;
 }
@@ -28,7 +32,8 @@ internal sealed class ShellLaunchClick
         nint Before,
         uint At,
         string Date,
-        NativeMethods.Point Point = default
+        NativeMethods.Point Point = default,
+        ShellTaskbarLaunch? Taskbar = null
     );
 
     internal sealed record Match(StandardAppLaunchProof Proof, string Date);
@@ -42,6 +47,7 @@ internal sealed class ShellLaunchClick
     internal bool SearchResultPending => released?.Item.Route == StandardAppLaunchRoute.SearchClick;
     internal bool Pressed => press is not null;
     internal ShellLaunchItem? PressedItem => press?.Item;
+    internal ShellTaskbarLaunch? Taskbar => (released ?? press)?.Taskbar;
 
     internal void Reset()
     {
@@ -103,26 +109,14 @@ internal sealed class ShellLaunchClick
         Action<WindowDiagnosticReason>? diagnostic = null
     )
     {
-        if (released is not { } pending)
+        if (Expire(at, diagnostic) || released is not { Item.App: { } expected } pending)
             return null;
-        uint deadline = (uint)(
-            StartResultPending || SearchResultPending ? MenuResultDeadlineMs : ResultDeadlineMs
-        );
-        if (!Within(at, pending.At, deadline))
-        {
-            if (StartResultPending)
-                diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);
-            if (SearchResultPending)
-                diagnostic?.Invoke(WindowDiagnosticReason.SearchResultExpired);
-            Reset();
-            return null;
-        }
-        if (pending.Item.App != app || target == 0 || target == pending.Before)
+        if (expected != app || !ChangedForeground(pending, target))
             return null;
         Reset();
         return new(
             new(
-                pending.Item.App,
+                expected,
                 pending.Item.Route,
                 StandardAppLaunchResult.ForegroundConfirmed,
                 unchecked((int)(at - pending.At))
@@ -131,6 +125,88 @@ internal sealed class ShellLaunchClick
         );
     }
 
+    private static bool ChangedForeground(Press pending, nint target) =>
+        target != 0 && target != pending.Before;
+
+    internal bool Expire(uint at, Action<WindowDiagnosticReason>? diagnostic)
+    {
+        if (released is not { } pending)
+            return false;
+        uint deadline = (uint)(
+            StartResultPending || SearchResultPending ? MenuResultDeadlineMs : ResultDeadlineMs
+        );
+        if (Within(at, pending.At, deadline))
+            return false;
+        if (StartResultPending)
+            diagnostic?.Invoke(WindowDiagnosticReason.StartMenuResultExpired);
+        if (SearchResultPending)
+            diagnostic?.Invoke(WindowDiagnosticReason.SearchResultExpired);
+        Reset();
+        return true;
+    }
+
     private static bool Within(uint time, uint start, uint limit) =>
         unchecked(time - start) <= limit;
+}
+
+internal sealed class ShellTaskbarLaunch(
+    LaunchIdentity identity,
+    ShellTaskbarSlot slot,
+    TaskbarWindowBaseline baseline,
+    uint pressed,
+    string date,
+    IndependentTaskbarRoute route
+)
+{
+    private readonly LaunchWindowResult outcome = new(baseline, pressed);
+    private long releasedAt;
+    internal LaunchIdentity Identity => identity;
+    internal string Date => date;
+    internal bool BaselineUsedShellGroup { get; init; }
+    internal bool NeedsPin => baseline.Windows.Count == 0;
+    internal bool WatchPin => NeedsPin || !Identity.Packaged;
+    internal long ReleasedAt => releasedAt;
+
+    internal void Release(uint time, long at)
+    {
+        if (outcome.Release(time))
+            releasedAt = at;
+    }
+
+    internal void Created(TaskbarWindow window, uint time) => outcome.Created(window, time);
+
+    internal void Destroyed(nint window, uint time) => outcome.Destroyed(window, time);
+
+    internal void Foreground(TaskbarWindow window, uint time) =>
+        outcome.Foreground(window, false, time);
+
+    internal void Visibility(TaskbarWindow window, bool matches, uint time) =>
+        outcome.Visibility(window, matches, time);
+
+    internal IndependentTaskbarProof? Confirm(
+        TaskbarWindow active,
+        TaskbarLaunchLayout layout,
+        long now,
+        bool pinConfirmed
+    )
+    {
+        if (outcome.Result() is not { } result || result.Window != active)
+            return null;
+        if (!result.New)
+            return baseline.Windows.Count == 1
+                ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.ExistingWindow)
+                : null;
+        if (!NeedsPin || !pinConfirmed)
+            return null;
+        if (baseline.Hidden.Count == 1 && baseline.Hidden.Contains(active))
+            return slot.Confirm(
+                layout,
+                (releasedAt, now),
+                route,
+                ShellTaskbarResult.ExistingWindow
+            );
+        return baseline.Hidden.Count == 0
+            ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.NewWindow)
+            : null;
+    }
 }

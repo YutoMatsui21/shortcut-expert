@@ -69,6 +69,12 @@ internal static partial class Program
             Console.ReadLine();
             return;
         }
+        if (args is ["--desktop-group-fixture"])
+        {
+            ShellLinkFixtures.CheckUnregisteredDesktopWindow();
+            return;
+        }
+        RunDesktopGroupFixture();
         ShellLinkFixtures.Run();
         nint library = NativeLibrary.Load(Path.GetFullPath(args.Single()));
         // All P/Invokes made by the production code linked into this test assembly
@@ -90,6 +96,26 @@ internal static partial class Program
         ShellLinkFixtures.RunNativeMenu();
         ShellInspectionFixtures.Run();
         Console.WriteLine("Observer fixtures passed.");
+    }
+
+    private static void RunDesktopGroupFixture()
+    {
+        // A separate process keeps real Win32 P/Invoke bindings out of the native fake.
+        string executable = Path.ChangeExtension(typeof(Program).Assembly.Location, ".exe");
+        using var process =
+            Process.Start(
+                new ProcessStartInfo(executable, "--desktop-group-fixture")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                }
+            ) ?? throw new InvalidOperationException("Desktop group fixture did not start.");
+        if (!process.WaitForExit(10000))
+        {
+            process.Kill();
+            throw new InvalidOperationException("Desktop group fixture timed out.");
+        }
+        Equal(0, process.ExitCode);
     }
 
     private static void AccessibleCloseWindowEvents()

@@ -26,6 +26,9 @@ internal static partial class ShellInspectionFixtures
     [LibraryImport(Library)]
     private static partial int FixtureTaskbarReferences();
 
+    [LibraryImport(Library)]
+    private static partial void FixtureGenericSearchApp(int enabled);
+
     private enum ShellTree
     {
         SearchReady,
@@ -65,7 +68,117 @@ internal static partial class ShellInspectionFixtures
         StartCandidates();
         StartSystemRows();
         SearchTree();
+        GenericSearchTree();
+        GenericStartRegistration();
         PointSources();
+    }
+
+    private const string FixturePackage = "Fictional.Package_123456789abcd!App";
+
+    private static void GenericSearchTree()
+    {
+        var registration = new RegisteredLaunchApps(() => new CatalogFixture());
+        using var reader = new ShellSearchInspection(
+            () => new(FixtureShellAutomation()),
+            registration
+        );
+        FixtureGenericSearchApp(1);
+        try
+        {
+            FixtureShellTree(ShellTree.SearchReady);
+            var target = TestTarget();
+            Check(
+                reader.Read(target, includeOtherApps: true).Item?.Identity?.AppId == FixturePackage
+            );
+            Check(reader.Read(target).Item is null);
+            FixtureShellTree(ShellTree.SearchWrongCaption);
+            Check(reader.Read(target, includeOtherApps: true).Item is null);
+            FixtureShellTree(ShellTree.SearchExternalOverlap);
+            Check(reader.Read(target, includeOtherApps: true).Item is null);
+            foreach (var card in new[] { ShellTree.SearchRecent, ShellTree.SearchTop })
+            {
+                FixtureShellTree(card);
+                Check(
+                    reader.Read(target, includeOtherApps: true).Item
+                        is { Identity.AppId: FixturePackage, Right: 60 }
+                );
+                var outside = target with
+                {
+                    Point = new() { X = 70, Y = 20 },
+                };
+                Check(reader.Read(outside, includeOtherApps: true).Item is null);
+            }
+            FixtureShellTree(ShellTree.SearchRecentSettingsPage);
+            Check(reader.Read(target, includeOtherApps: true).Item is null);
+        }
+        finally
+        {
+            FixtureGenericSearchApp(0);
+        }
+
+        Check(
+            ShellSearchApp.GenericCardTitle("Recent, Packaged, App", ShellSearchSection.Recent)
+                == "Packaged"
+        );
+        Check(
+            ShellSearchApp.GenericCardTitle("Recent, Packaged, App", ShellSearchSection.TopApps)
+                is null
+        );
+        Check(
+            ShellSearchApp.GenericCardTitle("Packaged, App", ShellSearchSection.TopApps)
+                == "Packaged"
+        );
+        Check(ShellSearchApp.GenericCardTitle("Packaged, Web", ShellSearchSection.TopApps) is null);
+        using var changes = new ShellSearchChanges();
+        string signal = Guid.NewGuid().ToString("N");
+        foreach (
+            string command in new[]
+            {
+                "1",
+                "1 invalid",
+                $"x {signal} generic",
+                $"1 {signal} other",
+                $"1 {signal} supplement",
+                $"1 {signal} generic",
+                $"0 {signal}",
+            }
+        )
+            Check(reader.ReadCommand(command, changes).View is null);
+    }
+
+    private static void GenericStartRegistration()
+    {
+        using var registration = new RegisteredLaunchApps(() => new CatalogFixture());
+        var id = "P~" + FixturePackage;
+        const string markedCaption = "Packaged, 新規";
+        var taskbarApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { FixturePackage };
+        Check(registration.Start("tile-" + id, "Packaged")?.AppId == FixturePackage);
+        Check(registration.Start(id, markedCaption)?.AppId == FixturePackage);
+        Check(registration.Start(id, markedCaption, taskbarApps)?.AppId == FixturePackage);
+        Check(registration.Start(id, markedCaption, new HashSet<string>()) is null);
+        Check(registration.Start("", markedCaption) is null);
+        Check(registration.Start(id, "Packaged, 新規 その他") is null);
+        Check(registration.Start("W~" + FixturePackage, "Packaged") is null);
+        Check(registration.Start(id, "Wrong caption") is null);
+    }
+
+    public sealed class CatalogFixture
+    {
+        public CatalogFixture NameSpace(string _) => this;
+
+        public PackageEntry[] Items() => [new()];
+
+        public PackageEntry? ParseName(string id) => id == FixturePackage ? new() : null;
+    }
+
+    public sealed class PackageEntry
+    {
+        public string Name => "Packaged";
+        public string Path => FixturePackage;
+        public bool IsFolder => false;
+
+        public string? ExtendedProperty(string key) =>
+            key == "System.AppUserModel.ID" ? FixturePackage : null;
     }
 
     private static void Commands()
@@ -294,8 +407,7 @@ internal static partial class ShellInspectionFixtures
     {
         var bounds = new Rect(0, 0, 40, 40);
         var view = ShellStartMenuInspection.BuildView(
-            Window,
-            Owner,
+            (Window, Owner),
             [
                 new("P~" + SettingsId, "設定、システム", bounds, IsListItem: true),
                 new(
@@ -332,7 +444,7 @@ internal static partial class ShellInspectionFixtures
                 new("P~" + SettingsId, "設定、システム", new Rect(280, 0, 40, 40)),
                 new("P~" + SettingsId, "設定", new Rect(320, 0, 40, 40), IsListItem: true),
             ],
-            new()
+            (new(), null)
         );
         Check(view.At(new() { X = 5, Y = 5 })?.App == StandardApp.Settings);
         Check(view.At(new() { X = 45, Y = 5 })?.App == StandardApp.Explorer);

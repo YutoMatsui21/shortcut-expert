@@ -106,23 +106,24 @@ internal sealed class TaskbarInputObserver(
         if (generation == 0)
             return;
         bool injected = (flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
+        nint root = message is WM_LBUTTONDOWN or WM_LBUTTONUP or 0x208
+            ? GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT)
+            : 0;
         detector.Mouse(
-            new(
-                message,
-                point,
-                message is WM_LBUTTONDOWN or WM_LBUTTONUP
-                    ? GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT)
-                    : 0,
-                injected,
-                Modifiers() || WinDown()
-            )
+            new(message, point, root, injected, Modifiers() || WinDown())
             {
                 Time = time,
+                TaskbarSurface = IsTaskbarSurface(root),
             }
         );
         if (message == WM_LBUTTONUP)
             nextQuery = now();
     }
+
+    private static bool IsTaskbarSurface(nint root) =>
+        root != 0
+        && (StandardAppWindow.WindowClass(root) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+        && StandardAppWindow.ShellLaunchSurface(root);
 
     internal void WindowEvent(uint kind, nint window, uint time)
     {

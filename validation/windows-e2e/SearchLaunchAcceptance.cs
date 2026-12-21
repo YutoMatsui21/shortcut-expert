@@ -50,6 +50,20 @@ internal sealed class SearchLaunchAcceptance : IDisposable
             _ => 0,
         };
 
+    internal static bool TaskbarRoute(string route)
+    {
+        var surface =
+            route.EndsWith("-taskbar-cold-click", StringComparison.Ordinal) ? route[..^19]
+            : route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal) ? route[..^23]
+            : "";
+        return surface
+            is "search"
+                or "search-recent"
+                or "search-top"
+                or "start-all"
+                or "start-pinned";
+    }
+
     internal SearchLaunchAcceptance()
     {
         helper = Environment.GetEnvironmentVariable("COACH_E2E_SEARCH_HELPER") ?? "";
@@ -84,7 +98,12 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     internal EventWaitHandle? Permit(nint host, Point point) =>
         SearchClickPermit.Issue(scope, host, point.X, point.Y);
 
-    internal async Task<Point?> Locate(nint host, string app, int section)
+    internal sealed record TargetApp(string AppId, int Section, bool Taskbar = false);
+
+    internal Task<Point?> Locate(nint host, string app, int section) =>
+        Locate(host, new TargetApp(app, section));
+
+    internal async Task<Point?> Locate(nint host, TargetApp target)
     {
         changed ??= new EventWaitHandle(
             false,
@@ -101,12 +120,16 @@ internal sealed class SearchLaunchAcceptance : IDisposable
             {
                 _ = changed.WaitOne(0);
                 resultsChanged = false;
-                await scanner.StandardInput.WriteLineAsync($"{host.ToInt64()} {scannerId:N}");
+                var mode = target.Taskbar ? " generic" : "";
+                await scanner.StandardInput.WriteLineAsync($"{host.ToInt64()} {scannerId:N}{mode}");
                 var line = await scanner.StandardOutput.ReadLineAsync(deadline.Token);
                 if (line is null || line.Length > 32768)
                     return null;
                 using var response = JsonDocument.Parse(line);
-                if (Target(response.RootElement, app, section) is { } match && Current())
+                if (
+                    Target(response.RootElement, target.AppId, target.Section) is { } match
+                    && Current()
+                )
                     return match;
                 await Task.Delay(100, deadline.Token);
             }
@@ -140,7 +163,12 @@ internal sealed class SearchLaunchAcceptance : IDisposable
         if (view.ValueKind != JsonValueKind.Object)
             return null;
         var rows = view.GetProperty("Rows").EnumerateArray().Select(ReadRow).ToArray();
-        var wanted = rows.Where(row => row.App == app && row.Section == section).Take(2).ToArray();
+        var wanted = rows.Where(row =>
+                string.Equals(row.App, app, StringComparison.OrdinalIgnoreCase)
+                && row.Section == section
+            )
+            .Take(2)
+            .ToArray();
         if (wanted is not [var item])
             return null;
         var bounds = item.LaunchBounds ?? item.Bounds;
@@ -154,9 +182,15 @@ internal sealed class SearchLaunchAcceptance : IDisposable
     {
         var card = row.GetProperty("Card");
         bool hasCard = card.ValueKind == JsonValueKind.Object;
+        string? app = row.GetProperty("App").GetString();
+        if (
+            row.TryGetProperty("Identity", out var identity)
+            && identity.ValueKind == JsonValueKind.Object
+        )
+            app = identity.GetProperty("AppId").GetString();
         return (
             ReadBounds(row.GetProperty("Bounds")),
-            row.GetProperty("App").GetString(),
+            app,
             hasCard ? ReadBounds(card.GetProperty("Bounds")) : null,
             hasCard ? card.GetProperty("Section").GetInt32() : 0
         );

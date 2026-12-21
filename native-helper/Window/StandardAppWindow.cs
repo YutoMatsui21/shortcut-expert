@@ -13,17 +13,7 @@ internal static class StandardAppWindow
 
     internal static StandardApp? Identify(nint window)
     {
-        if (
-            window == 0
-            || GetAncestor(window, GA_ROOT) != window
-            || !IsWindowVisible(window)
-            || IsIconic(window)
-        )
-            return null;
-        if (
-            DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int cloaked, sizeof(int)) != 0
-            || cloaked != 0
-        )
+        if (!IsVisibleRoot(window))
             return null;
         var image = Image(window);
         if (Matches(image, "explorer.exe") && WindowClass(window) == "CabinetWClass")
@@ -32,6 +22,14 @@ internal static class StandardAppWindow
             return StandardApp.TaskManager;
         return SettingsWindow(window, image) ? StandardApp.Settings : null;
     }
+
+    internal static bool IsVisibleRoot(nint window) =>
+        window != 0
+        && GetAncestor(window, GA_ROOT) == window
+        && IsWindowVisible(window)
+        && !IsIconic(window)
+        && DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0
+        && cloaked == 0;
 
     internal static bool ShellLaunchSurface(nint window)
     {

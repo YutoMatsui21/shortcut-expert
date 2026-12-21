@@ -31,6 +31,7 @@ internal static partial class Program
             StartViewInvalidation();
             StartViewDeadlineAndIdentity();
             SearchViewLaunch();
+            ShellTaskbarFixtures.Run();
             SearchViewInvalidation();
             SearchViewRetriesAreBounded();
             StaleAndCompetingInput();
@@ -75,6 +76,30 @@ internal static partial class Program
         Equal(true, capture.Windows.Contains(new(720, 720, 1)));
         Equal(true, capture.Hidden.Contains(new(716, 716, 1)));
         Equal(true, capture.Hidden.Contains(new(718, 718, 1)));
+        var uncertainHidden = TaskbarLaunchWindows.Capture(
+            (window, possibleHidden) =>
+                window == 716
+                    ? possibleHidden
+                        ? true
+                        : null
+                    : window == ExplorerTarget
+        )!;
+        Equal(1, uncertainHidden.Windows.Count);
+        Equal(1, uncertainHidden.Hidden.Count);
+        Equal<TaskbarWindowBaseline?>(
+            null,
+            TaskbarLaunchWindows.Capture((window, _) => window == 716 ? null : false)
+        );
+        Equal<TaskbarWindowBaseline?>(
+            null,
+            TaskbarLaunchWindows.Capture(
+                (window, _) => window == 716 ? null : window == ExplorerTarget
+            )
+        );
+        Equal<TaskbarWindowBaseline?>(
+            null,
+            TaskbarLaunchWindows.Capture((window, _) => window == ExplorerTarget ? null : false)
+        );
         Equal<TaskbarWindow?>(null, TaskbarLaunchWindows.Identity(717));
         FixtureState(SW_SHOWMINIMIZED, 0);
         Equal(true, TaskbarLaunchWindows.Capture()!.Windows.Contains(new(718, 718, 1)));
@@ -575,14 +600,13 @@ internal static partial class Program
         Equal(false, catalog.ContainsKey("設定"));
         Equal(StandardApp.Settings, catalog["Settings"]);
         var view = ShellStartMenuInspection.BuildView(
-            StartSurface,
-            714,
+            (StartSurface, 714),
             [
                 new("", "Settings", new System.Windows.Rect(0, 0, 20, 20)),
                 new("", "Other", new System.Windows.Rect(10, 10, 20, 20)),
                 new("", "Settings", new System.Windows.Rect(40, 0, 20, 20)),
             ],
-            catalog
+            (catalog, null)
         );
         Equal<ShellLaunchItem?>(null, view.At(point));
         Equal<StandardApp?>(StandardApp.Settings, view.At(new() { X = 5, Y = 5 })?.App);

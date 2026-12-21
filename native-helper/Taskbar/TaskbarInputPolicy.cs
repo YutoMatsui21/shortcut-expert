@@ -17,6 +17,7 @@ internal sealed record TaskbarSnapshot(
 {
     internal int VerifiedLaunchPins { get; init; }
     internal long LaunchPinsAt { get; init; }
+    public TaskbarItem[] MenuOpeners { get; init; } = [];
 
     internal bool VerifiesLaunch(StandardApp app) => (VerifiedLaunchPins & PinFlag(app)) != 0;
 
@@ -48,6 +49,10 @@ internal sealed record TaskbarSnapshot(
         Error is null
         && Root == root
         && Items.Count(item => TaskbarAppClick.IdentifyButton(item.Id) == app) == 1;
+
+    internal bool IsMenuOpener(Point point) =>
+        MenuOpeners.Count(item => Contains(item, point)) == 1
+        && !Items.Any(item => Contains(item, point));
 
     private (long Root, double X, double Y, double Width, double Height) Geometry =>
         (Root, X, Y, W, H);

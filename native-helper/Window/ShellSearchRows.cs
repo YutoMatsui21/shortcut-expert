@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using static ShortcutExpert.Detection.NativeUia;
 using static ShortcutExpert.Detection.ShellAutomationTree;
 using Point = NativeMethods.Point;
@@ -23,9 +24,12 @@ internal sealed record ShellSearchCardAction(
 internal sealed record ShellSearchRow(
     Rectangle Bounds,
     StandardApp? App,
-    ShellSearchCardHit? Card = null
+    ShellSearchCardHit? Card = null,
+    LaunchIdentity? Identity = null
 )
 {
+    internal bool Launchable => App is not null || Identity is not null;
+
     internal bool Contains(Point point) => Bounds.Contains(point.X, point.Y);
 }
 
@@ -34,7 +38,7 @@ internal sealed record ShellSearchView(long Root, uint Process, ShellSearchRow[]
     internal ShellLaunchItem? At(Point point)
     {
         var matches = Rows.Where(row => row.Contains(point)).Take(2).ToArray();
-        if (matches is not [var row] || row.App is not { } app)
+        if (matches is not [{ Launchable: true } row])
             return null;
         var rect = row.Card?.Bounds ?? row.Bounds;
         return rect.Contains(point.X, point.Y)
@@ -45,20 +49,23 @@ internal sealed record ShellSearchView(long Root, uint Process, ShellSearchRow[]
                 rect.Top,
                 rect.Right,
                 rect.Bottom,
-                app,
+                row.App,
                 StandardAppLaunchRoute.SearchClick,
                 false
             )
+            {
+                Identity = row.Identity,
+            }
             : null;
     }
 }
 
-internal sealed class ShellSearchBudget
+internal sealed class ShellSearchBudget(int limit = 420, int durationMs = 800)
 {
     private readonly Stopwatch time = Stopwatch.StartNew();
-    private int remaining = 420;
+    private int remaining = limit;
 
-    internal bool Active => remaining > 0 && time.ElapsedMilliseconds < 800;
+    internal bool Active => remaining > 0 && time.ElapsedMilliseconds < durationMs;
 
     internal bool Take(int depth)
     {
@@ -69,14 +76,23 @@ internal sealed class ShellSearchBudget
     }
 }
 
-internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSearchBudget budget)
-    : IDisposable
+internal sealed class ShellSearchRows(
+    nint walker,
+    Rectangle viewport,
+    ShellSearchBudget budget,
+    RegisteredLaunchApps? registrations
+) : IDisposable
 {
-    private readonly record struct Branch(int Depth, int Group, int Parent);
+    private sealed record GenericRow(
+        Reference Element,
+        string Caption,
+        int Index,
+        ShellSearchSection Section
+    );
 
-    private readonly record struct RowText(string Value, Branch Branch);
+    private readonly List<GenericRow> genericRows = [];
 
-    private int group;
+    private readonly ShellSearchRowText titleReader = new(walker, budget);
     internal List<ShellSearchRow> Rows { get; } = [];
     internal List<ShellSearchCardAction> CardButtons { get; } = [];
 
@@ -96,22 +112,110 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
         if (bounds.IsEmpty)
             return true;
 
-        // Keep unrelated rows so their rectangles can rule out an overlapping hit.
         string caption = Label(row);
-        bool knownName = ShellSearchApp.HasTargetName(caption);
-        if (!knownName && ShellSearchApp.CardApp(caption, ShellSearchSection.Recent) is null)
+        if (!KnownCandidate(caption))
+            return TrackGeneric(row, parent, caption, bounds);
+        var section = ShellSearchApp.Section(parent);
+        return section == ShellSearchSection.Results
+            ? ReadDedicatedResult(row, caption, bounds)
+            : ReadCard(row, caption, bounds, section);
+    }
+
+    private static bool KnownCandidate(string caption) =>
+        ShellSearchApp.HasTargetName(caption)
+        || ShellSearchApp.CardApp(caption, ShellSearchSection.Recent) is not null;
+
+    private static bool Actionable(nint row) => Enabled(row) && Invokable(row);
+
+    private bool ReadDedicatedResult(nint row, string caption, Rectangle bounds)
+    {
+        if (!ShellSearchApp.HasTargetName(caption) || !Actionable(row))
+            return Unidentified(bounds);
+        if (!titleReader.Read(row, bounds, out var labels))
+            return false;
+        Rows.Add(new(bounds, labels is null ? null : ShellSearchApp.Identify(caption, labels)));
+        return true;
+    }
+
+    private bool TrackGeneric(nint row, nint parent, string caption, Rectangle bounds)
+    {
+        if (registrations is null || genericRows.Count >= 18)
             return Unidentified(bounds);
         var section = ShellSearchApp.Section(parent);
-        if (section != ShellSearchSection.Results)
-            return ReadCard(row, caption, bounds, section);
-        if (!knownName || !Enabled(row) || !Invokable(row))
-            return Unidentified(bounds);
-        var text = new List<RowText>(2);
-        if (!ReadText(row, bounds, text, new(0, 0, -1)))
-            return false;
-        var app = AppFromText(caption, text);
-        Rows.Add(new(bounds, app));
-        return true;
+        bool candidate =
+            section == ShellSearchSection.Results
+                ? ShellSearchApp.HasGenericAppType(caption)
+                : ShellSearchApp.GenericCardTitle(caption, section) is not null;
+        if (candidate)
+        {
+            Marshal.AddRef(row);
+            genericRows.Add(new(new(row), caption, Rows.Count, section));
+        }
+        return Unidentified(bounds);
+    }
+
+    internal void ReadGeneric()
+    {
+        // Refusing the generic read must not discard the dedicated rows.
+        var optional = new ShellSearchBudget(120, 175);
+        var reader = new ShellSearchRowText(walker, optional);
+        foreach (var item in genericRows)
+        {
+            if (!optional.Active)
+                break;
+            ReadGenericRow(item, reader, optional);
+        }
+    }
+
+    private void ReadGenericRow(
+        GenericRow item,
+        ShellSearchRowText reader,
+        ShellSearchBudget optional
+    )
+    {
+        var row = Rows[item.Index];
+        try
+        {
+            if (item.Section == ShellSearchSection.Results)
+            {
+                var title = ReadGenericTitle(item, row.Bounds, reader);
+                if (title is not null)
+                    Rows[item.Index] = row with { Identity = registrations?.Search(title) };
+            }
+            else
+                ReadGenericCard(item, row, optional);
+        }
+        catch (COMException) { }
+    }
+
+    private void ReadGenericCard(GenericRow item, ShellSearchRow row, ShellSearchBudget optional)
+    {
+        string? title = ShellSearchApp.GenericCardTitle(item.Caption, item.Section);
+        if (title is null)
+            return;
+        var card = new ShellSearchCard(walker, optional);
+        using var button = card.FindButton(
+            item.Element.Value,
+            row.Bounds,
+            label => label.Trim() == title
+        );
+        if (button.Value == 0 || registrations?.Search(title) is not { } identity)
+            return;
+        Rows[item.Index] = row with { Card = new(card.Bounds, item.Section), Identity = identity };
+        Marshal.AddRef(button.Value);
+        CardButtons.Add(new(button, card.ElementBounds, card.Bounds));
+    }
+
+    private static string? ReadGenericTitle(
+        GenericRow item,
+        Rectangle bounds,
+        ShellSearchRowText reader
+    )
+    {
+        nint row = item.Element.Value;
+        if (!Actionable(row) || !reader.Read(row, bounds, out var labels))
+            return null;
+        return labels is not null ? ShellSearchApp.GenericTitle(item.Caption, labels) : null;
     }
 
     private bool Unidentified(Rectangle bounds)
@@ -131,7 +235,7 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
             Rows.Add(
                 new(bounds, ShellSearchApp.CardApp(caption, section), new(card.Bounds, section))
             );
-            System.Runtime.InteropServices.Marshal.AddRef(button.Value);
+            Marshal.AddRef(button.Value);
             CardButtons.Add(new(button, card.ElementBounds, card.Bounds));
         }
         return budget.Active;
@@ -141,21 +245,12 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
     {
         foreach (var button in CardButtons)
             button.Element.Dispose();
+        foreach (var item in genericRows)
+            item.Element.Dispose();
     }
-
-    private static StandardApp? AppFromText(string caption, List<RowText> text)
-    {
-        // A title and snippet in the same group do not supply a separate type.
-        if (text is not [var title, var kind] || !SiblingGroups(title.Branch, kind.Branch))
-            return null;
-        return ShellSearchApp.Identify(caption, [title.Value, kind.Value]);
-    }
-
-    private static bool SiblingGroups(Branch title, Branch kind) =>
-        title.Group != kind.Group && title.Parent >= 0 && title.Parent == kind.Parent;
 
     internal Rectangle AppArea() =>
-        Rows.Where(row => row.App is not null)
+        Rows.Where(row => row.Launchable)
             .Select(row => row.Bounds)
             .Aggregate(System.Drawing.Rectangle.Empty, IncludeBounds);
 
@@ -168,37 +263,5 @@ internal sealed class ShellSearchRows(nint walker, Rectangle viewport, ShellSear
             return System.Drawing.Rectangle.Empty;
         var bounds = System.Drawing.Rectangle.Intersect(viewport, Rectangle(node));
         return bounds.Width > 0 && bounds.Height > 0 ? bounds : System.Drawing.Rectangle.Empty;
-    }
-
-    private bool ReadText(nint node, Rectangle bounds, List<RowText> text, Branch branch)
-    {
-        foreach (var child in Children(walker, node))
-        {
-            if (!budget.Take(branch.Depth))
-                return false;
-            if (!ReadTextChild(child, bounds, text, branch))
-                return false;
-            if (text.Count >= 2)
-                break;
-        }
-        return true;
-    }
-
-    private bool ReadTextChild(nint node, Rectangle bounds, List<RowText> text, Branch branch)
-    {
-        if (Offscreen(node))
-            return true;
-        switch (Type(node))
-        {
-            case ListItemType or ButtonType:
-                return true;
-            case 50020:
-                var rect = Rectangle(node);
-                if (!rect.IsEmpty && bounds.IntersectsWith(rect))
-                    text.Add(new(Label(node).Trim(), branch));
-                return true;
-            default:
-                return ReadText(node, bounds, text, new(branch.Depth + 1, ++group, branch.Group));
-        }
     }
 }

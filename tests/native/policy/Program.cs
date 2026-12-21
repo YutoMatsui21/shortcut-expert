@@ -155,6 +155,7 @@ internal static partial class Program
     private static void RunAdditionalPolicyTests()
     {
         IndependentTaskbarTests();
+        ShellTaskbarTests();
         var windowStateSamples = CheckWindowStates();
         var placementSamples = CheckPlacement();
         CheckMonitorMoves();

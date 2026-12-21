@@ -9,7 +9,8 @@ internal sealed class ShellMouseLaunchObserver(
     Func<string, Task<ShellLaunchHit?>>? readShell = null,
     Func<long>? now = null,
     Func<nint, Task<StartMenuLaunchView?>>? readStart = null,
-    Func<nint, Task<ShellSearchView?>>? readSearch = null
+    Func<nint, Task<ShellSearchView?>>? readSearch = null,
+    ShellTaskbarLaunchObserver? taskbarLaunch = null
 ) : IDisposable
 {
     private readonly Func<long> clock = now ?? (() => Environment.TickCount64);
@@ -43,14 +44,22 @@ internal sealed class ShellMouseLaunchObserver(
     private int generation;
     internal Action<WindowDiagnosticReason>? Diagnostic { get; init; }
     internal bool Waiting => click.Waiting;
+    internal bool WaitingForStandard => Waiting && click.Taskbar is null;
+    internal bool MenuInput { get; private set; }
 
     internal void Start(int epoch)
     {
         Stop();
         generation = epoch;
         worker = new("--shell-launch-worker", 512);
-        start = new(readStart, clock, Diagnostic);
+        start = new(
+            readStart,
+            clock,
+            Diagnostic,
+            eligibleApps: taskbarLaunch == null ? null : taskbarLaunch.StartCandidateIds
+        );
         start.Start();
+        taskbarLaunch?.PollPins(active: true);
         search = new(clock, readSearch, Diagnostic);
         search.Foreground(GetForegroundWindow());
         if (GetPhysicalCursorPos(out Point point))
@@ -69,6 +78,7 @@ internal sealed class ShellMouseLaunchObserver(
         start = null;
         search?.Dispose();
         search = null;
+        taskbarLaunch?.Dispose();
         reading = null;
         generation = 0;
         Reset();
@@ -92,6 +102,7 @@ internal sealed class ShellMouseLaunchObserver(
 
     internal bool Mouse(nint message, MouseData data)
     {
+        MenuInput = false;
         if (generation == 0)
             return false;
         if (message == MouseMove)
@@ -111,9 +122,15 @@ internal sealed class ShellMouseLaunchObserver(
     {
         nint root = RootAt(data.Point);
         if (SearchAt(root) is { } found)
+        {
+            MenuInput = true;
             return SearchButton(message, data, found);
+        }
         if (StartAt(root, data.Point) is { } menu)
+        {
+            MenuInput = true;
             return StartButton(message, data, menu);
+        }
         var sample = CurrentHit(root);
         return message switch
         {
@@ -149,6 +166,12 @@ internal sealed class ShellMouseLaunchObserver(
 
     private bool StartButton(nint message, MouseData data, StartMenuLaunchObserver menu)
     {
+        if (message == WM_MOUSEWHEEL)
+        {
+            menu.Scroll();
+            click.Reset();
+            return false;
+        }
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
             return PressLaunchItem(data, sample);
@@ -175,13 +198,11 @@ internal sealed class ShellMouseLaunchObserver(
             return PressLaunchItem(data, sample);
         }
         if (message == WM_LBUTTONUP && PressedSearch())
-            return ReleaseLaunchItem(
-                data,
-                menu.Revision == searchPressRevision ? sample : null,
-                menu.Root
-            );
+            return ReleaseLaunchItem(data, CurrentSearchHit(menu, sample), menu.Root);
         if (message == WM_LBUTTONUP && click.SearchResultPending)
             return false;
+        if (message == WM_LBUTTONUP)
+            taskbarLaunch?.CompetingShellClick();
         if (message == WM_LBUTTONDOWN)
             Diagnostic?.Invoke(WindowDiagnosticReason.SearchPressWithoutView);
         // Filter clicks and wheel input may change a row before UIA publishes
@@ -191,11 +212,19 @@ internal sealed class ShellMouseLaunchObserver(
         return false;
     }
 
+    private ShellLaunchHit? CurrentSearchHit(
+        ShellSearchLaunchObserver menu,
+        ShellLaunchHit? sample
+    ) => menu.Revision == searchPressRevision ? sample : null;
+
     private bool PressedSearch() => click.PressedItem?.Route == StandardAppLaunchRoute.SearchClick;
 
     internal void WindowEvent(Observer.WindowEvent notification)
     {
         search?.WindowEvent(notification);
+        taskbarLaunch?.WindowChanged(notification);
+        if (click.Taskbar is { } launch)
+            ShellTaskbarLaunchObserver.WindowEvent(launch, notification);
         if (notification.Kind == EVENT_SYSTEM_FOREGROUND && PendingShellResult())
             ConfirmActive();
         if (start is not { } menu)
@@ -266,43 +295,57 @@ internal sealed class ShellMouseLaunchObserver(
             click.Down(null);
             return false;
         }
+        string date = DateTime.Now.ToString("yyyy-MM-dd");
+        var launch = taskbarLaunch?.Begin(item, data.Time, date);
+        if (item.Identity is not null && launch is null)
+        {
+            taskbarLaunch?.CompetingShellClick();
+            click.Down(null);
+            return false;
+        }
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchItemMatched);
-        click.Down(
-            new(
-                item,
-                GetForegroundWindow(),
-                data.Time,
-                DateTime.Now.ToString("yyyy-MM-dd"),
-                data.Point
-            )
-        );
+        click.Down(new(item, GetForegroundWindow(), data.Time, date, data.Point, launch));
         return true;
     }
 
     private bool ReleaseLaunchItem(MouseData data, ShellLaunchHit? sample, nint root)
     {
         bool ownsPress = click.Pressed;
+        bool menuPress =
+            click.PressedItem?.Route
+            is StandardAppLaunchRoute.StartClick
+                or StandardAppLaunchRoute.SearchClick;
         if (!ownsPress && click.StartResultPending)
             return false;
-        var item = sample?.Item;
-        if (
-            sample is null
-            && click.PressedItem is { } pressed
-            && pressed.Root == (long)root
-            && pressed.Route
-                is not (StandardAppLaunchRoute.StartClick or StandardAppLaunchRoute.SearchClick)
-        )
-            item = pressed;
         click.Up(
-            HitItem(item, data.Point),
+            HitItem(ReleaseItem(sample, root), data.Point),
             data.Time,
             GetDoubleClickTime(),
             GetSystemMetrics(DoubleClickWidth),
             GetSystemMetrics(DoubleClickHeight)
         );
         if (click.Waiting)
+        {
+            if (click.Taskbar is { } launch)
+                taskbarLaunch?.Release(launch, data.Time);
             Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchInputReleased);
+        }
+        else if (menuPress)
+            taskbarLaunch?.CompetingShellClick();
         return ownsPress;
+    }
+
+    private ShellLaunchItem? ReleaseItem(ShellLaunchHit? sample, nint root)
+    {
+        if (sample is not null)
+            return sample.Item;
+        var item = click.PressedItem;
+        return
+            item?.Root == (long)root
+            && item.Route
+                is not (StandardAppLaunchRoute.StartClick or StandardAppLaunchRoute.SearchClick)
+            ? item
+            : null;
     }
 
     private void RecordStage(ShellReadStage? stage)
@@ -369,6 +412,7 @@ internal sealed class ShellMouseLaunchObserver(
         long now = clock();
         start?.Poll();
         search?.Poll();
+        taskbarLaunch?.PollPins(ShellMenuActive());
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
@@ -376,6 +420,11 @@ internal sealed class ShellMouseLaunchObserver(
             ConfirmActive();
         PollShellReader(now);
     }
+
+    private bool ShellMenuActive() =>
+        start is { Root: not 0 }
+        || search is { Root: not 0 }
+        || click.Taskbar is { WatchPin: true };
 
     private void PollShellReader(long now)
     {
@@ -428,6 +477,11 @@ internal sealed class ShellMouseLaunchObserver(
     {
         if (!click.Waiting)
             return;
+        if (click.Taskbar is { } launch)
+        {
+            ConfirmTaskbarLaunch(launch);
+            return;
+        }
         nint target = GetForegroundWindow();
         var actual = StandardAppWindow.Identify(target);
         if (GetForegroundWindow() != target)
@@ -435,6 +489,18 @@ internal sealed class ShellMouseLaunchObserver(
         uint time = unchecked((uint)clock());
         if (click.Foreground(target, actual, time, Diagnostic) is not { } match)
             return;
+        Publish(match.Proof, match.Date);
+    }
+
+    private void ConfirmTaskbarLaunch(ShellTaskbarLaunch launch)
+    {
+        uint time = unchecked((uint)clock());
+        if (!click.Expire(time, Diagnostic) && taskbarLaunch?.Confirm(launch, time) is { } proof)
+            Publish(proof, launch.Date);
+    }
+
+    private void Publish(IndependentProof proof, string date)
+    {
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchResultMatched);
         int transaction = session.Allocator(generation)();
         if (transaction != 0)
@@ -442,12 +508,12 @@ internal sealed class ShellMouseLaunchObserver(
                 new(
                     generation,
                     transaction,
-                    match.Date,
+                    date,
                     "mouse",
                     "independent-results",
                     false,
                     false,
-                    new IndependentResultsEvidence(true, true, true, [match.Proof])
+                    new IndependentResultsEvidence(true, true, true, [proof])
                 )
             );
         Reset();

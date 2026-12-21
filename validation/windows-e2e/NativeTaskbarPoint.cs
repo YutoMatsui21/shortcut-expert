@@ -153,14 +153,24 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
         return parent != 0 && matches(parent);
     }
 
-    private static bool IsStartItem(nint item, ShellFixture? fixture)
+    private static bool IsStartItem(nint item, ShellFixture? fixture, ShellPoint target)
     {
         if (Int(item, 28) == 0 || Int(item, 38) != 0)
             return false;
-        return fixture == null
-            ? Int(item, 21) == 50000 && ShellNode.OtherName(Text(item, 23))
-            : Int(item, 21) == 50007
-                && Text(item, 23).Contains(fixture.Label, StringComparison.Ordinal);
+        if (fixture == null)
+            return Int(item, 21) == 50000 && ShellNode.OtherName(Text(item, 23));
+        return Int(item, 21) == 50007 && MatchesStartFixture(item, fixture, target);
+    }
+
+    private static bool MatchesStartFixture(nint item, ShellFixture fixture, ShellPoint target)
+    {
+        if (target == ShellPoint.RegisteredStartPinned)
+            return Text(item, 29)
+                .Equals("tile-W~" + fixture.AppId, StringComparison.OrdinalIgnoreCase);
+        if (!Text(item, 23).Contains(fixture.Label, StringComparison.Ordinal))
+            return false;
+        return target != ShellPoint.RegisteredStartAll
+            || Text(item, 29).Equals("W~" + fixture.AppId, StringComparison.OrdinalIgnoreCase);
     }
 
     private Reference ElementAt(Point point)
@@ -219,8 +229,8 @@ internal sealed partial class NativeTaskbarPoint : IDisposable
             return "start-point-empty";
         if (!Available(element, hit.Position))
             return "start-point-unavailable";
-        var fixture = target == ShellPoint.Start ? hit.App : null;
-        if (!OwnsPoint(element, candidate => IsStartItem(candidate, fixture)))
+        var fixture = target == ShellPoint.OtherCategory ? null : hit.App;
+        if (!OwnsPoint(element, candidate => IsStartItem(candidate, fixture, target)))
             return Int(element, 21) == 50026
                 ? "start-group-unconfirmed"
                 : "start-point-wrong-parent";

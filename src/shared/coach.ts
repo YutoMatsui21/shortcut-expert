@@ -131,7 +131,8 @@ export type IndependentProof =
     ))
   | {
       kind: "taskbar";
-      route: "taskbar-click" | "win-digit";
+      route: "taskbar-click" | "win-digit" | "start-click" | "search-click";
+      result?: "new-window" | "existing-window";
       slot: number;
       mappingConfirmed: true;
       snapshotAgeMs: number;

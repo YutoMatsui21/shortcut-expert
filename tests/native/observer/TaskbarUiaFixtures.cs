@@ -19,6 +19,9 @@ internal static partial class Program
         NoButtons,
         HiddenTray,
         VerticalTray,
+        SearchOpener,
+        HiddenOpener,
+        InvalidOpener,
     }
 
     [LibraryImport(Library)]
@@ -42,6 +45,16 @@ internal static partial class Program
             Equal("Appid: fixture-a", baseline.Items[0].Id);
             Equal(35.25, baseline.Items[0].X);
             Equal("Appid: fixture-b", baseline.Items[1].Id);
+            Equal("StartButton", baseline.MenuOpeners.Single().Id);
+            Equal(true, baseline.IsMenuOpener(new() { X = 20, Y = 20 }));
+            Equal(false, baseline.IsMenuOpener(new() { X = 40, Y = 20 }));
+            var search = ReadTray(client.Value, TrayLayout.SearchOpener);
+            Equal("SearchButton", search.MenuOpeners.Single().Id);
+            Equal(true, baseline.Same(search));
+            Equal(0, ReadTray(client.Value, TrayLayout.HiddenOpener).MenuOpeners.Length);
+            var unusableOpener = ReadTray(client.Value, TrayLayout.InvalidOpener);
+            Equal(0, unusableOpener.MenuOpeners.Length);
+            Equal(true, baseline.Same(unusableOpener));
             Equal(99.5, baseline.Items[1].X);
             Equal(true, baseline.Same(ReadTray(client.Value, TrayLayout.Normal)));
             var shifted = ReadTray(client.Value, TrayLayout.FractionalShift);

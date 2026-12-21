@@ -34,6 +34,10 @@ const shellRoutes = [
   ...menuRoutes,
   "search-click",
   "search-settings-read",
+  "os-start-all-taskbar-cold-click",
+  "os-start-all-taskbar-existing-click",
+  "os-start-pinned-taskbar-cold-click",
+  "os-start-pinned-taskbar-existing-click",
   ...Object.keys(searchLaunchCodes),
   "settings",
   "explorer",
@@ -241,11 +245,18 @@ async function runShellTrials(desk, config, report) {
 
 async function runDesktop(driverPath, config, work, report) {
   const { mode, winapp } = config;
-  const searchHelper = config.routes?.some(
+  const shellHelperDir = config.routes?.some(
     (route) => route in searchLaunchCodes,
   )
-    ? join(await buildTestHelper(work, signal), "WindowObserver.exe")
+    ? await buildTestHelper(work, signal)
     : undefined;
+  const searchHelper = shellHelperDir
+    ? join(shellHelperDir, "WindowObserver.exe")
+    : undefined;
+  if (shellHelperDir)
+    report.shellHelperSha256 = createHash("sha256")
+      .update(await readFile(join(shellHelperDir, "WindowObserver.dll")))
+      .digest("hex");
   const desk = { driverPath, signal, winapp, searchHelper, work };
   await withStandby(desk, report, async (handoff) => {
     await preflight(driverPath, signal, true);
