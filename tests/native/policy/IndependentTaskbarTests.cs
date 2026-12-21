@@ -61,11 +61,6 @@ internal static partial class Program
         );
         TaskbarDisplayTests();
         TaskbarDiagnosticTests();
-        Check("shell launches validate the press-time taskbar number", ShellTaskbarMapping);
-        Check(
-            "shell launches distinguish cold, existing, and additional windows",
-            ShellTaskbarOutcomes
-        );
         Check(
             "a standard-app button requires a window result for mouse but not for Win+digit",
             () =>
@@ -122,6 +117,15 @@ internal static partial class Program
     }
 
     private const string ShellAppId = "fixture-app";
+
+    private static void ShellTaskbarTests()
+    {
+        Check("shell launches validate the press-time taskbar number", ShellTaskbarMapping);
+        Check(
+            "shell launches distinguish cold, existing, and additional windows",
+            ShellTaskbarOutcomes
+        );
+    }
 
     private static TaskbarLaunchLayout ShellLayout()
     {

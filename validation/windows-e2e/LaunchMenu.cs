@@ -37,7 +37,10 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         };
     private nint host;
     private nint foreground;
-    private bool FixtureReady => SearchLaunchAcceptance.TaskbarRoute(route) || trial.App.Stopped;
+    private bool FixtureReady =>
+        route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal)
+            ? trial.App.Owns(trial.App.Window)
+            : trial.App.Stopped;
     private string Label =>
         SearchLabel(
             route == "search-settings-read" ? "settings" : SearchLaunchAcceptance.Tool(route)
@@ -407,6 +410,14 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         Require(FixtureReady && node.InWindow(host));
         using var reader = new TaskbarPointReader(trial.App.AppId, target);
         var point = clickable ?? node.Center;
+        var click = PrepareMenuClick(reader, point);
+        using var permit = PermitMenuClick(acceptance, point);
+        trial.Stage = step + "-click";
+        await trial.Input(foreground, click);
+    }
+
+    private FixtureGesture PrepareMenuClick(TaskbarPointReader reader, E2EWin32.Point point)
+    {
         if (reader.Prepare(host, point) is { } issue)
         {
             trial.Stage = issue;
@@ -414,11 +425,16 @@ internal sealed class LaunchMenu(ShellTrial trial, string route)
         }
         var click = FixtureGesture.ClickOther(point, host);
         click.TaskbarPoint = reader;
-        using var permit = acceptance?.Permit(host, point);
-        Require(acceptance is null || permit is not null);
-        trial.Stage = step + "-click";
-        await trial.Input(foreground, click);
+        return click;
     }
+
+    private EventWaitHandle? PermitMenuClick(
+        SearchLaunchAcceptance? acceptance,
+        E2EWin32.Point point
+    ) =>
+        acceptance is null
+            ? null
+            : acceptance.Permit(host, point) ?? throw new InvalidOperationException();
 
     private async Task TypeQuery()
     {

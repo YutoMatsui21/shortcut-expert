@@ -89,15 +89,14 @@ internal sealed class RegisteredLaunchApps(
 
     private LaunchIdentity? ReadEntry(dynamic entry, string id, Func<string, bool> sameLabel)
     {
-        if (entry.IsFolder is true || entry.Name is not string label || !sameLabel(label))
+        string? label = entry.IsFolder is true ? null : entry.Name as string;
+        if (label is null || !sameLabel(label))
             return null;
         string? registeredId = entry.ExtendedProperty("System.AppUserModel.ID") as string;
         if (!id.Equals(registeredId, StringComparison.OrdinalIgnoreCase))
             return null;
         string? image = entry.ExtendedProperty("System.Link.TargetParsingPath") as string;
-        if (!PackageEntry(id))
-            image = desktop.DirectTarget(label, id, image);
-        return Identity(id, image);
+        return ResolveEntry(id, label, image);
     }
 
     public void Dispose()
@@ -107,25 +106,27 @@ internal sealed class RegisteredLaunchApps(
         Release(shell);
     }
 
-    internal static LaunchIdentity? Identity(string appId, string? image)
+    private LaunchIdentity? ResolveEntry(string appId, string label, string? image)
     {
         if (TaskbarAppClick.IdentifyAppId(appId) is not null)
             return null;
         if (PackageEntry(appId))
             return new(appId.ToUpperInvariant(), Packaged: true, appId);
-        if (
-            image is null
-            || !Path.IsPathFullyQualified(image)
-            || !Path.GetExtension(image).Equals(".exe", StringComparison.OrdinalIgnoreCase)
-        )
-            return null;
-        return new(image.ToUpperInvariant(), Packaged: false, appId);
+        string? target = desktop.DirectTarget(label, appId, image);
+        return target is not null && IsExecutable(target)
+            ? new(target.ToUpperInvariant(), Packaged: false, appId)
+            : null;
     }
 
-    private static bool PackageEntry(string appId)
+    private static bool IsExecutable(string path) =>
+        Path.IsPathFullyQualified(path)
+        && Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase);
+
+    private static bool PackageEntry(string appId) =>
+        appId.Split('!') is [var family, { Length: > 0 }] && ValidPackageFamily(family);
+
+    private static bool ValidPackageFamily(string family)
     {
-        if (appId.Split('!') is not [var family, var app] || app.Length == 0)
-            return false;
         int publisher = family.LastIndexOf('_');
         return publisher > 0
             && family.Length - publisher == 14
