@@ -6,7 +6,8 @@ namespace ShortcutExpert.Detection;
 internal sealed class ShellTaskbarLaunchObserver(
     Func<TaskbarLaunchLayout?> layout,
     Func<long> clock,
-    Func<Task<TaskbarPinInventory?>>? readPins = null
+    Func<Task<TaskbarPinInventory?>>? readPins = null,
+    Func<TaskbarLaunchLayout?>? readAtPress = null
 ) : IDisposable
 {
     private UiaWorker? pinWorker;
@@ -20,7 +21,7 @@ internal sealed class ShellTaskbarLaunchObserver(
     {
         if (clock() < priorReleaseUntil)
             return null;
-        if (item.Identity is not { } identity || layout() is not { } before)
+        if (item.Identity is not { } identity || (readAtPress ?? layout)() is not { } before)
             return null;
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;

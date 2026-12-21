@@ -76,7 +76,11 @@ internal sealed partial class Observer : IDisposable
         shellLaunch = new(
             session,
             protocol,
-            taskbarLaunch: new(taskbarDetector.ShellLayout, () => clock.ElapsedMilliseconds)
+            taskbarLaunch: new(
+                taskbarDetector.ShellLayout,
+                () => clock.ElapsedMilliseconds,
+                readAtPress: taskbarDetector.ShellLayoutAtPress
+            )
         )
         {
             Diagnostic = windowDiagnostic,

@@ -99,14 +99,13 @@ internal sealed class TaskbarDetector(
     private long revision;
     private long neutralAfterWinPress;
     private long shellLaunchBlockedUntil;
-    private MenuOpenerRelease? menuOpenerRelease;
+    private readonly List<MenuOpenerRelease> menuOpenerReleases = [];
 
     private sealed record MenuOpenerRelease(
         TaskbarSnapshot Before,
         Point Point,
         uint Process,
-        long At,
-        long PriorBlock
+        long At
     );
 
     internal Action<WindowDiagnosticReason>? Diagnostic { get; set; }
@@ -146,7 +145,9 @@ internal sealed class TaskbarDetector(
     internal void Cancel()
     {
         revision++;
-        menuOpenerRelease = null;
+        if (menuOpenerReleases.Count > 0)
+            RejectMenuOpener(menuOpenerReleases[^1].At);
+        menuOpenerReleases.Clear();
         foreach (var item in pending)
         {
             DelayAppRetry(item);
@@ -235,10 +236,12 @@ internal sealed class TaskbarDetector(
 
     private void NoteTaskbarRelease(MouseFacts input)
     {
-        long priorBlock = shellLaunchBlockedUntil;
-        BlockShellLaunch();
-        if (!input.Injected && KnownMenuOpener(input))
-            menuOpenerRelease = new(snapshot, input.Point, snapshotProcess, now(), priorBlock);
+        if (input.Injected || !KnownMenuOpener(input) || menuOpenerReleases.Count >= 8)
+        {
+            BlockShellLaunch();
+            return;
+        }
+        menuOpenerReleases.Add(new(snapshot, input.Point, snapshotProcess, now()));
     }
 
     private bool KnownMenuOpener(MouseFacts input) =>
@@ -249,7 +252,7 @@ internal sealed class TaskbarDetector(
 
     private void BlockShellLaunch()
     {
-        menuOpenerRelease = null;
+        menuOpenerReleases.Clear();
         shellLaunchBlockedUntil = now() + LaunchWindowResult.ResultDeadlineMs;
     }
 
@@ -321,6 +324,9 @@ internal sealed class TaskbarDetector(
         new(revision, at, session.Lease(generation), displayTopology());
 
     internal TaskbarLaunchLayout? ShellLayout() =>
+        menuOpenerReleases.Count == 0 ? ShellLayoutAtPress() : null;
+
+    internal TaskbarLaunchLayout? ShellLayoutAtPress() =>
         now() >= shellLaunchBlockedUntil
         && generation != 0
         && snapshotTopology is not null
@@ -432,15 +438,33 @@ internal sealed class TaskbarDetector(
 
     private void ConfirmMenuOpener(long observedAt, TaskbarSnapshot after, uint process)
     {
-        if (menuOpenerRelease is not { } release || observedAt <= release.At)
-            return;
-        menuOpenerRelease = null;
-        if (
-            process == release.Process
-            && release.Before.Same(after)
-            && after.IsMenuOpener(release.Point)
-        )
-            shellLaunchBlockedUntil = release.PriorBlock;
+        for (int index = menuOpenerReleases.Count - 1; index >= 0; index--)
+        {
+            var release = menuOpenerReleases[index];
+            if (observedAt <= release.At)
+                continue;
+            menuOpenerReleases.RemoveAt(index);
+            if (!CorroboratesOpener(release, after, process))
+                RejectMenuOpener(release.At);
+        }
+    }
+
+    private static bool CorroboratesOpener(
+        MenuOpenerRelease release,
+        TaskbarSnapshot after,
+        uint process
+    ) =>
+        process == release.Process
+        && release.Before.Same(after)
+        && after.IsMenuOpener(release.Point);
+
+    private void RejectMenuOpener(long at)
+    {
+        shellLaunchBlockedUntil = Math.Max(
+            shellLaunchBlockedUntil,
+            at + LaunchWindowResult.ResultDeadlineMs
+        );
+        layoutRevision++;
     }
 
     private bool RefreshDisplay(Query query)

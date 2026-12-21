@@ -127,6 +127,36 @@ internal static partial class Program
         );
         Check("taskbar input can compete before a W12 proof is possible", UnconfirmedTaskbarInput);
         Check("known Start and Search buttons do not imply another app launch", TaskbarMenuOpeners);
+        Check(
+            "successive pending openers preserve press evidence without a leftover block",
+            SuccessiveOpeners
+        );
+    }
+
+    private static void SuccessiveOpeners()
+    {
+        var replay = new TaskbarReplay("mouse", "unknown");
+        var snapshot = replay.Layout with
+        {
+            MenuOpeners = [new("StartButton", 50, 0, 20, 40), new("SearchButton", 70, 0, 20, 40)],
+        };
+        replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), snapshot, 7, null);
+        foreach (int x in new[] { 55, 75 })
+        {
+            replay.At += 50;
+            replay.Detector.Mouse(
+                new(WM_LBUTTONUP, new() { X = x, Y = 10 }, 11, false, false)
+                {
+                    TaskbarSurface = true,
+                }
+            );
+        }
+        var before = replay.Detector.ShellLayoutAtPress();
+        Equal(true, before is not null);
+        Equal<TaskbarLaunchLayout?>(null, replay.Detector.ShellLayout());
+        replay.At += 50;
+        replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), snapshot, 7, null);
+        Equal(before?.Revision, replay.Detector.ShellLayout()?.Revision);
     }
 
     private static void TaskbarMenuOpeners()
