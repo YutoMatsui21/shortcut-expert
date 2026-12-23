@@ -49,13 +49,13 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 - 通常起動は`DurableCoach`と`SqliteRepository`を使う。`record-preparation.ts`が直前と現在の観測区間からcoverage・操作全件のmutation内容を純粋に組み立て、`DurableCoach`が時計確認・baseline更新・採番・保存・保存後通知を管理する。`sqlite-repository.ts`が単一writer／`storage-worker.ts`を管理し、`storage-store.ts`だけがSQLiteへアクセスする。
 - 件数・観測範囲・checkpoint等の一貫性を維持し、ACK喪失時の再送でも二重計上しない。複合操作の複数カウントは原子的に保存する設計とする。
 - 記録は無期限に保持し、UI/IPCの取得は最大60日へ制限。旧JSONの厳格検証・staging移行・再照合は`storage-migration.ts`が担当する。失敗を空記録への初期化で隠さない。
-- 通常起動・隔離smokeともに同じSQLite／標準通知経路を使う。旧JSON writer・30日prune・独自通知ウィンドウは設けない。旧JSONの読み取り検証だけを`legacy-documents.ts`に保持する。
+- 通常起動・隔離smokeともに同じSQLiteと保存後の通知判定を使う。旧JSONの読み取り検証を`legacy-documents.ts`に保持する。
 
 詳細：[保存契約](storage/durable-storage.md)、[移行](storage/json-migration.md)、[削除](storage/history-deletion.md)。
 
 ### 通知
 
-保存成功後にMainの`StandardNotifications`へ発行を依頼する。発行直前に学習状態・通知停止・計測停止を再確認し、失敗後の古い通知はまとめて再発行しない。OSへの発行要求成功と、Windowsがポップアップを表示したことは別。詳細は[通知設計](features/standard-notifications.md)。
+保存成功後にMainの`CustomNotifications`へ発行を依頼する。発行直前に学習状態・通知停止・計測停止を再確認し、失敗後の古い通知は再発行しない。表示処理を保存や観測の終了条件から独立させる。詳細は[通知設計](features/standard-notifications.md)。
 
 <a id="test-design"></a>
 

@@ -123,6 +123,11 @@ jobs:
         run: |
           node scripts/test/smoke.mjs --packaged --storage 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-storage-smoke.log
           exit $LASTEXITCODE
+      - name: Packaged custom notification window smoke
+        if: ${{ needs.change-scope.outputs.full == 'true' }}
+        run: |
+          node scripts/test/smoke.mjs --packaged --custom-notification 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-custom-notification-smoke.log
+          exit $LASTEXITCODE
       - name: V02 packaged storage fault acceptance (isolated synthetic disk fixtures)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |

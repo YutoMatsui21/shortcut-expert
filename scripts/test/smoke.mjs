@@ -12,29 +12,37 @@ if (!packageDir) throw new Error("--package-dir needs a folder");
 // Electron can install its binary during module loading, before the app is spawned.
 const environment = developmentEnvironment();
 Object.assign(process.env, environment);
-const executable = packaged
-  ? resolve(packageDir, "win-unpacked/Shortcut Expert.exe")
-  : (await import("electron")).default;
 const migration = process.argv.includes("--migration");
 const comparison = process.argv.includes("--comparison");
 const settings = process.argv.includes("--settings");
 const activation = process.argv.includes("--activation");
+const customNotification = process.argv.includes("--custom-notification");
+const storage = process.argv.includes("--storage");
+if (
+  customNotification &&
+  (activation || settings || migration || comparison || storage)
+)
+  throw new Error("--custom-notification uses its own display fixture");
 if (activation && (settings || migration || comparison))
   throw new Error("--activation uses its own SQLite restart fixture");
 if (migration && comparison)
   throw new Error("--comparison and --migration use different fixtures");
 if (settings && (migration || comparison))
   throw new Error("--settings uses its own empty SQLite fixture");
+const executable = packaged
+  ? resolve(packageDir, "win-unpacked/Shortcut Expert.exe")
+  : (await import("electron")).default;
 const options = [
   migration
     ? "--migration-smoke"
-    : process.argv.includes("--storage") || comparison || settings || activation
+    : storage || comparison || settings || activation
       ? "--storage-smoke"
       : "--coach-smoke",
 ];
 if (activation) options.push("--activation-smoke");
 if (settings) options.push("--settings-smoke");
 if (comparison) options.push("--comparison-smoke");
+if (customNotification) options.push("--custom-notification-smoke");
 const args = packaged ? options : [resolve("."), ...options];
 mkdirSync(resolve(".tools/tests"), { recursive: true });
 environment.COACH_TEST_DATA_DIR = mkdtempSync(
@@ -100,7 +108,7 @@ for (let boot = 0; boot < (activation ? 5 : migration ? 2 : 1); boot++) {
     // STARTUPINFO's hidden show state overrides the first ShowWindow on Windows.
     // Activation checks must observe the app's actual initial display request.
     encoding: "utf8",
-    windowsHide: !activation,
+    windowsHide: !activation && !customNotification,
     timeout: 30_000,
     maxBuffer: 65_536,
     env: environment,

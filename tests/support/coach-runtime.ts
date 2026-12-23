@@ -67,6 +67,7 @@ function mockCoachRuntime(root: string) {
     generation: 0,
     quits: 0,
     notices: 0,
+    noticeStates: [] as Pick<Snapshot, "observing" | "notificationsPaused">[],
     start: async () => {},
     shutdown: async () => {},
     power: new EventEmitter(),
@@ -112,6 +113,7 @@ function mockElectron(root: string, harness: Harness) {
       app,
       dialog: { showMessageBox: () => assert.fail("unexpected dialog") },
       Menu: { buildFromTemplate: (value: unknown) => value },
+      Notification: class {},
       nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
       screen: new EventEmitter(),
       powerMonitor: harness.power,
@@ -182,12 +184,15 @@ function mockCoachModules(harness: Harness) {
 }
 
 function mockExternalEffects(harness: Harness) {
-  mock.module("../../src/main/standard-notification.ts", {
+  mock.module("../../src/main/custom-notification.ts", {
     namedExports: {
-      StandardNotifications: class {
+      CustomNotifications: class {
         async show() {
           harness.notices++;
           return true;
+        }
+        updateObservationState({ observing, notificationsPaused }: Snapshot) {
+          harness.noticeStates.push({ observing, notificationsPaused });
         }
         dispose() {}
       },

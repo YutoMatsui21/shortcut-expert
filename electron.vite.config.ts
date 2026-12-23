@@ -18,8 +18,11 @@ export default defineConfig({
   preload: {
     build: {
       rollupOptions: {
-        input: resolve("src/preload/index.ts"),
-        output: { entryFileNames: "index.cjs", format: "cjs" },
+        input: {
+          index: resolve("src/preload/index.ts"),
+          notification: resolve("src/preload/notification.ts"),
+        },
+        output: { entryFileNames: "[name].cjs", format: "cjs" },
       },
     },
   },
@@ -28,7 +31,12 @@ export default defineConfig({
     plugins: [react()],
     build: {
       assetsInlineLimit: 0,
-      rollupOptions: { input: resolve("src/renderer/index.html") },
+      rollupOptions: {
+        input: [
+          resolve("src/renderer/index.html"),
+          resolve("src/renderer/notification.html"),
+        ],
+      },
     },
   },
 });
