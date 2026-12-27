@@ -21,17 +21,17 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 
 `Windows API → Native候補 → Mainの型・世代検証 → Coreの採用判定 → 保存 → 必要なら通知`
 
-- **Native**：`Observer`で入力・状態を取り込み、`CandidateTracker`や操作別`Policy`で証拠を組み立てる。`CandidateSink`で送信順を確定する。最大化したままの画面移動は単独W02、既知配置からの再配置は`PlacementGeometry`で配置差を確認する。W02/W03/W06/W07は共通入力factsから独立Detectorで判定し、ResultComposerへ送る。W11もWindowCloseDetectorが入力と同一対象の破棄・消滅を照合し、共通GestureとComposerから送る。他操作は既存Tracker・Policyを使用する。UIAなどの遅い照会を入力hookの中で無制限に実行しない。
+- **Native**：`Observer`で入力・状態を取り込み、`CandidateTracker`は入力・配置系列の記憶や対象の同定・取消を担当する。従来8操作は操作別Detectorと`ResultComposer`で候補を生成する。最大化したままの画面移動は単独W02、既知配置からの再配置は`PlacementGeometry`で配置差を確認する。W15〜W17は専用キー・シェル起動・タスクバーの各経路で対象アプリとの照合を行い、`standard-app-launch` Proofを送る。`CandidateSink`で送信順を確定する。UIAなどの遅い照会を入力hookの中で無制限に実行しない。
 - **Main**：`observer.ts`で通信形式・必須項目・世代・protocol v2を検証し、認めた項目だけCoreへ渡す。未知の能力は`unknown`のまま扱う。
 - **Core**：`detector.ts`などが入力由来・対象・結果・同等キーを照合する。確証のないイベントを推測で採用しない。**操作の記録可否とキー案内の可否は別判定**にする。
 - **境界**：protocol v2だけを受理し、イベント識別子・入力transaction・送信sequenceによって旧世代や再配送を拒否する。入力した文字・生キー列・ウィンドウタイトル等は保存・外部送信しない。
 - **イベント配送**：`Observer`が既存の観測点で作成した`ObservedEvent`を`DetectionRouter`へ渡し、購読登録した互換アダプターがTracker／専用Observerへ同期配送する。Routerは登録・配送・完了通知だけを担当し、成立条件・排他・操作固有workerは既存処理に残す。非同期完了はmessage-loopスレッドで対象・世代・有効Gestureを照合する。移行範囲は[現行構成](research/detection-architecture/current.md#detectionrouterissue-176)を参照。
 
-- **入力系列**：`GestureManager`がTrackerの共通入力参照と開始・解放・終端snapshot、取消・期限切れ・Resetの寿命を管理する。操作固有の成立条件・キー系列の形状・W11のDESTROY待ち・W12のUIA待ちは各Detector／Policyに残す。W11の独自枠は別プロセスで事前に照会した閉じるボタンを押下・解放時に照合する。共通GestureのIDはtransactionとは独立し、共通寿命からCandidateを送信しない。移行済み範囲と残る責務は[現行構成](research/detection-architecture/current.md)を参照。
+- **入力系列**：`GestureManager`がTrackerの共通入力参照と開始・解放・終端snapshot、取消・期限切れ・Resetの寿命を管理する。操作固有の成立条件・キー系列の形状・W11の非表示・破棄待ち・W12のUIA待ちは各Detector／Policyに残す。W11の独自枠は別プロセスで事前に照会した閉じるボタンを押下・解放時に照合する。共通GestureのIDはtransactionとは独立し、共通寿命からCandidateを送信しない。移行済み範囲と残る責務は[現行構成](research/detection-architecture/current.md)を参照。
 
 - **採番**：Nativeの`DetectionSession`が観測世代内で共有transactionを発行する。ObserverのStartで開始し、Stopで失効する。検出器のResetや候補取消では共有カウンタを巻き戻さず、欠番を許容する。採番delegateは開始時の世代とライフサイクルを保持し、停止後は0（無効）を返す。W11の保留確認、W12のworker結果はメッセージスレッドで確定し、Stopで保留・worker参照を破棄する。Candidate Sinkは旧世代を棄却し、transactionとは独立に送信確定順のsequenceを発行する。通信型・Mainの再配送排除・保存・通知の契約は変更しない。
 
-操作ごとの成立条件は[operations/](operations/)、技術検証の原本は[research/](research/)を参照。**検出処理の現在の構成と、実装前のリファクタリング設計は[検出アーキテクチャ](research/detection-architecture/README.md)に分けて記載する。\*\*\*\*W02（画面移動）とW03（最大化）／W07（四隅配置）の同時成立**は、1ジェスチャから異なる操作IDをそれぞれ1件採用し、同じIDを重複させない設計とする。実装・最終受入が完了した意味ではない（[#113](https://github.com/YutoMatsui21/shortcut-expert/issues/113)）。1操作への複数代替キー案内は将来の[#96](https://github.com/YutoMatsui21/shortcut-expert/issues/96)で扱う。
+操作ごとの成立条件は[operations/](operations/)、技術検証の原本は[research/](research/)を参照。検出処理の現在の構成と、移行前・移行中の設計は[検出アーキテクチャ](research/detection-architecture/README.md)で区別する。従来8操作では1ジェスチャから複数の操作が独立して成立した場合は、異なる操作IDをそれぞれ1件採用する。組合せや2件上限で棄却しない。1操作への複数代替キー案内は将来の[#96](https://github.com/YutoMatsui21/shortcut-expert/issues/96)で扱う。
 
 ## 3. 起動・画面・IPC
 
@@ -40,7 +40,7 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 - `coach-ipc.ts`が送信元frame・引数・削除確認tokenを検証する。Rendererは限定されたPreload APIだけを呼ぶ。`contextIsolation`と`sandbox`を維持する。
 - UIの状態・操作ルールは[一覧](features/learning-ui.md)、[記録](features/records-ui.md)、[設定](features/settings-panel.md)、[ウィンドウ](features/window-lifecycle.md)を参照する。
 
-独立結果の通信型・完了barrier・任意件数保存は[#177の確定契約](research/detection-architecture/result-envelope.md)。`ResultComposer.Begin`で共通Gestureのcontextと購読集合を受け取り、`ComposerGesture`が共通入力・対象identity・lease・終端、`DetectorResults`が固定購読と個別期限、`IndependentProofSet`が区分別重複・矛盾除外と正規順を管理する。Routerからの各完了を`Confirm`/`Reject`で受ける。共通入力の解放・終端後に`Seal`し、`Tick`で個別期限を処理する。全購読者の確定後、成立Proofだけを正規順で1Envelopeにする。取消・旧lease・対象不一致は全件破棄する。MainとCoreは純粋な`core/independent-results.ts`の検証を共用し、`core/independent-detector.ts`が独立Proofを既存8操作へ分類する。`detector.ts`の公開入口を維持し、旧Evidenceの分類は`core/detection/`の型付き純粋関数、独立Proofの分類は`core/detection/independent-proofs.ts`へ分ける。検証条件と防御的重複の維持理由は[分類責務の対応表](research/detection-architecture/classification-responsibilities.md)を参照する。W02/W03/W06/W07は本番経路へ接続済みで、旧出口との二重発行を抑止する。非アクティブcaptionは未移行W01/W04を保つ互換Envelopeを維持する。詳細・切戻しは[現行構成](research/detection-architecture/current.md#independent-detectors-180)。他Detectorは後続Issueで移行する。
+独立結果の通信型・完了barrier・任意件数保存は[#177の確定契約](research/detection-architecture/result-envelope.md)。`ResultComposer.Begin`で共通Gestureのcontextと購読集合を受け取り、`ComposerGesture`が共通入力・対象identity・lease・終端、`DetectorResults`が固定購読と個別期限、`IndependentProofSet`が区分別重複・矛盾除外と正規順を管理する。Routerからの各完了を`Confirm`/`Reject`で受ける。共通入力の解放・終端後に`Seal`し、`Tick`で個別期限を処理する。全購読者の確定後、成立Proofだけを正規順で1Envelopeにする。取消・旧lease・対象不一致は全件破棄する。MainとCoreは純粋な`core/independent-results.ts`の検証を共用し、`core/independent-detector.ts`が独立Proofを対応操作へ分類する。`detector.ts`の公開入口を維持し、旧Evidenceの分類は`core/detection/`の型付き純粋関数、独立Proofの分類は`core/detection/independent-proofs.ts`へ分ける。検証条件と防御的重複の維持理由は[分類責務の対応表](research/detection-architecture/classification-responsibilities.md)を参照する。従来8操作の本番候補生成は独立DetectorとComposerへ移行済み。旧v2の読み取り・分類は互換用に維持するが、旧候補の本番生成・起動時の旧方式への切替は撤去済み。W15〜W17の`standard-app-launch` Proofは単独の結果として受理する。詳細は[現行構成](research/detection-architecture/current.md)。
 
 ## 4. 保存・通知
 

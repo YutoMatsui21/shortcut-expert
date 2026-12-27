@@ -2,6 +2,8 @@
 
 ## 現行の本番経路（#186）
 
+以下は従来8操作の構成。
+
 ```mermaid
 flowchart TD
     OS["Windows hook / WinEvent / UIA"] --> O["Observer・観測アダプター"]
@@ -21,6 +23,8 @@ flowchart TD
 旧モードへの環境変数切替と旧候補の本番発行を撤去した。旧v2の読取・分類は維持し、固定baselineと研究probeで使う旧生成コードは製品ビルド外へ移した。送信には入力列やウィンドウ識別情報を含めず、世代・sequence・transactionを照合して保存後に通知する。
 
 `IndependentDetectorRegistrationTests.cs` は、既存の観測イベントから仮Detectorを同じRouterへ登録し、既存の出力が一致すること、同一Sinkで追加候補が採番されること、Stop後は配送されないことを検証する。新しい観測事実やEvidenceが必要な場合は、観測元または通信契約の拡張が必要になる。画面構成・設定の変更通知はRouterを通じてW12にも配送し、保留中の入力と変更前のUIAスナップショットを無効化する。実機検証の実施範囲は[PR #206](https://github.com/YutoMatsui21/shortcut-expert/pull/206)を参照。
+
+追加のW15〜W17は専用キー・シェル起動・タスクバーの経路で `standard-app-launch` Proofを生成し、同じv2通信・分類・保存・通知経路へ接続する。専用キー・シェル起動は直接Sinkへ、タスクバー経路はComposerを経由する。他のProofとの混在は受理しない。詳細は[標準アプリ起動の技術設計](../../operations/standard-app-launch.md)。
 
 ## 移行前の構成（2026-11-06）
 

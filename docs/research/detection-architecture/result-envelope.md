@@ -1,10 +1,10 @@
 # 独立結果Envelope契約（Issue #177）
 
-**状態：#178で受信形式をExpandし、#179で共通Composerから分類・保存・通知までをfixtureで接続。** 下表の旧制約の調査基準は `feba87e`。W02/W03/W07は #180で本番切替、他Detectorは後続Issue、旧経路撤去・実機受入は #186。W01/W04と背後窓captionは #181で本番切替。背後窓captionも独立結果の単一Envelopeを使用する。fixtureの成功を自然入力の検出精度やWindows通知の最終表示の証拠にはしない。
+**状態：従来8操作の本番移行と旧候補生成の撤去は完了（#186）。** 以下は#177で確定した従来8操作の契約・移行当時の調査（基準 `feba87e`）を記す。後から追加されたW15〜W17の`standard-app-launch` Proofは単独結果として受理し、他Proofとの混在を拒否する。[現行構成](current.md)・[標準アプリ起動の技術設計](../../operations/standard-app-launch.md)も参照。fixtureの成功を自然入力の検出精度やWindows通知の最終表示の証拠にはしない。
 
 ## 1. 決定事項と調査結果
 
-成立した既存8操作をすべて採用する。組合せのallowlist・優先順位・2件上限を置かない。W02＋W06も、W02のみの部分採用も、3件以上も対象。各Detectorは自身の物理入力・入力源・対象・時系列・終端の証拠を保証し、他Detectorの成功・失敗を参照しない。同じ操作は1Gestureにつき1件。新しいW番号や代替キー候補は追加しない。
+成立した既存8操作をすべて採用する。組合せのallowlist・優先順位・2件上限を置かない。W02＋W06も、W02のみの部分採用も、3件以上も対象。各Detectorは自身の物理入力・入力源・対象・時系列・終端の証拠を保証し、他Detectorの成功・失敗を参照しない。同じ操作は1Gestureにつき1件。#177自体では新しいW番号や代替キー候補を追加しない。
 
 | 現行箇所                                                                      | 調査で確認した制約 / 後続の変更                                                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -167,7 +167,7 @@ ageは整数ms、下限0（生の入力時刻・時刻列ではない）。input
 
 ## 5. 保存と通知（#179）
 
-`classifyGesture`は0〜N個のObservationを返し、全件同じgeneration/transaction由来のid・date・originを持つ。0件では記録mutationも通知も作らない（既存のcoverage tickは独立）。8操作だけが対象なので重複排除後は現在最大8種類だが、2件等の製品上限でtruncateしない。
+`classifyGesture`は0〜N個のObservationを返し、全件同じgeneration/transaction由来のid・date・originを持つ。0件では記録mutationも通知も作らない（既存のcoverage tickは独立）。従来8操作の複合結果は重複排除後最大8種類だが、2件等の製品上限でtruncateしない。追加の標準アプリ起動Proofは単独で扱う。
 
 DurableCoachのprepareを全counts配列を受け取れる形に変更し、単件・2件・3件以上を同じ経路へ通す。RecordMutationはcountとcountsを同時使用せず、新経路はcountsのみ。全件＋coverage＋revision＋checkpointを**同じSQLite transaction**でcommit。i件目のINSERT/UPDATEやcheckpoint失敗で全件rollbackし、途中のUI件数・通知をpublishしない。StorageStore.commitの2件/組合せallowlistを除去し、counts全件の同日・同由来・対応操作・操作ID一意性を検証する。countとの同時指定は拒否する。DB schemaは変更不要。
 
