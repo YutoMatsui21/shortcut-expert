@@ -1,6 +1,6 @@
 # SQLiteの永続保存・障害復旧
 
-**#177の確定設計との境界**：以下の2件・組合せ・全体棄却は現行の旧compound経路の説明。[独立結果Envelope契約](../research/detection-architecture/result-envelope.md)では成立した既存操作を全件採用し、W02＋W06・部分採用・3件以上を原子的に保存する。新経路への本番切替は未実施。
+**現行の保存契約**：[独立結果Envelope契約](../research/detection-architecture/result-envelope.md)に従い、成立した操作を組合せ・2件上限で制限せず、W02＋W06・部分採用・3件以上を原子的に保存する。旧compound形式は読み取り互換として扱う。
 
 **責務**：操作回数と観測範囲を失わず保存し、再送・故障・再起動で**二重加算や空データへの置換を起こさない**。[製品要件](../ui-requirements.md)、[移行](json-migration.md)、[履歴削除](history-deletion.md)を参照。
 
@@ -16,7 +16,7 @@
 - 通常起動は`records-v1/`のSQLiteをauthorityとする。初回のみ作成／旧JSONから[安全に移行](json-migration.md)。**既存のauthorityが欠落・破損・未知版でもJSONや空DBへfallbackしない**。旧JSON writerは持たず、移行用の厳格なreaderだけを保持する。
 - SQLiteはElectron同梱`node:sqlite`、専用Workerの**単一writer接続、WAL・`synchronous=FULL`**を使用。Workerと必要chunkをASARからunpackし、DBはASAR外へ置く。保存root単位のOS named pipeで複数writerを排他し、pipeへ記録を流さない。
 - 日別の集計は**自動削除せず全期間を保持**。画面向けの有界queryは最大60暦日（直近7／30日と比較対象を含む）。全履歴をRendererへ転送しない。
-- 保存可能な旧操作IDと**現行UIの8操作**は別概念。旧IDは移行・互換のため保持し、表示対象や「検出可能」の判定へ自動追加しない。
+- 保存可能な旧操作IDと**現行UIの11操作**は別概念。旧IDは移行・互換のため保持し、表示対象や「検出可能」の判定へ自動追加しない。
 
 ## 2. transactionと冪等な再送
 
@@ -25,7 +25,7 @@
 - **COMMIT後だけACK**。応答が失われた場合は**同じsession・sequence・payload**を再送し、checkpointによって加算済みを再加算しない。内容違い・sequence飛び・古いsession／epochは拒否する。別IDでの再送は冪等性の保証外。
 - Mainの新しい起動はwriter排他取得後に新sessionをclaimする。Nativeのgenerationとは別に管理する。保存・読戻しエラーでは原本を残し、未確定差分を同じIDのまま保留する。**プロセス強制終了時の未commitメモリ差分は復元保証しない**。
 - 保存には操作の集計・必要な観測metadataのみを含め、入力キー列・操作時刻列・HWND・アプリ名・座標履歴は保存しない。
-- **複数結果gesture（[独立結果契約](../research/detection-architecture/result-envelope.md)）**：`RecordMutation.counts`の全件をcoverage・revision・checkpointと**同じtransactionで原子的に各+1**する。同日・同由来・対応8操作・操作ID重複なしを検証し、件数や組合せでは制限しない。1件も同じ配列経路を使用する。途中の件数・coverage・checkpointの失敗は全件rollback、ACK喪失時は同じpayload全体を冪等再送し、通知は再送しない。既存の[複合ドラッグ](../operations/compound-drag.md)の2件保存も維持する。保存するのは日付・操作ID・由来だけで、Nativeの相関情報は含めない。本番Detectorの独立結果への切替は後続Issueで行う。
+- **複数結果gesture（[独立結果契約](../research/detection-architecture/result-envelope.md)）**：`RecordMutation.counts`の全件をcoverage・revision・checkpointと**同じtransactionで原子的に各+1**する。同日・同由来・`src/shared/storage.ts`の`recordOperations`（現行11操作）・操作ID重複なしを検証し、件数や組合せでは制限しない。1件も同じ配列経路を使用する。途中の件数・coverage・checkpointの失敗は全件rollback、ACK喪失時は同じpayload全体を冪等再送し、通知は再送しない。既存の[複合ドラッグ](../operations/compound-drag.md)の2件保存も維持する。保存するのは日付・操作ID・由来だけで、Nativeの相関情報は含めない。
 
 ## 3. coverageと時計の扱い
 
