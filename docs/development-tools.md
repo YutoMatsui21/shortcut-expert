@@ -73,4 +73,5 @@ node scripts/dev/github-workflow.mjs pr-status <PR番号> --repo=YutoMatsui21/sh
 - 日本語ファイルをPythonで編集する場合は`python -X utf8`などでUTF-8を明示する。
 - 短いコマンドは初回のツール応答で終了結果を取得し、長時間処理はセッションの待機機能で実際の終了状態を確認する。
 - フルCIでは通常版Smokeと同梱版作成を並列実行し、両方の終了後にbuildハッシュを記録する。通常版・同梱版で[Fixture E2Eの各系統](fixture-e2e.md)を各1回実行し、同梱版Smoke・V02も必須とする。系統ごとのログ名は従来の `*-smoke.log` を維持する。
+- `quality.yml` の `windows-quality` はunitの実行と同時にLCOVを出力する。通常版の各Electron試験では `COACH_FIXTURE_COVERAGE` を指定し、MainのV8実行結果をc8でTypeScriptへ戻す。source mapは同梱前に退避し、V02と全試験後の変換時だけMainに戻す。`sonar-quality` は同一runの `typescript-coverage` から両方のLCOVを受け取り、C#の計測と合わせて解析する。レポートの欠落時は失敗する。
 - Electron Smoke・Fixture E2Eは専用のTEMP/cacheと隔離userDataを使い、**成功markerがないexit 0は合格にしない**。検証結果はbuild・環境と結び付けて残す。

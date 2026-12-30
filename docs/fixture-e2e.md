@@ -6,7 +6,7 @@
 
 通常起動は検証runtimeを読み込まない。検証起動時にMainが `src/validation/validation-runtime.ts` を動的に読み込む。`smoke/application.ts` は計測開始、最大化の人工候補、通知要求、SQLite読取、一覧2カテゴリと操作数、学習状態変更、記録の50%表示、設定から計測停止・再開を確認する。終了時は共通処理で観測停止・helper shutdown・DB closeを待つ。
 
-フルCIでは通常版Smokeをpackageと並行し、同梱版Smokeも実行する。従来はどちらの版でも通常呼び出しと `--storage` が同じ詳細試験を実行した。現在は各版でSmoke 1起動と以下の5系統10起動。系統ごとに専用userDataを作り、同一系統の再起動だけで共有する。各起動は30秒以内に終了コード0かつ `COACH_SMOKE_OK` が必要。失敗時は系統・起動番号と診断を確認する。CIはビルドハッシュ、個別ログ、画像・JSON、V02の証拠を収集する。
+フルCIではunitの実行とカバレッジ計測を1回にまとめる。[Electronの計測](development-tools.md)にも既存の試験を使う。通常版Smokeをpackageと並行し、同梱版Smokeも実行する。従来はどちらの版でも通常呼び出しと `--storage` が同じ詳細試験を実行した。現在は各版でSmoke 1起動と以下の5系統10起動。系統ごとに専用userDataを作り、同一系統の再起動だけで共有する。各起動は30秒以内に終了コード0かつ `COACH_SMOKE_OK` が必要。失敗時は系統・起動番号と診断を確認する。CIはビルドハッシュ、個別ログ、画像・JSON、V02の証拠を収集する。
 
 ## 旧Mainからの対応表
 

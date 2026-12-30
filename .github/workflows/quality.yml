@@ -21,6 +21,8 @@ jobs:
     if: ${{ always() }}
     runs-on: ${{ needs.change-scope.outputs.full == 'true' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 20
+    env:
+      COACH_FIXTURE_COVERAGE: .tools/fixture-v8
     defaults:
       run:
         shell: pwsh
@@ -78,10 +80,10 @@ jobs:
       - name: Lint (Oxlint)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: npm.cmd run lint
-      - name: Fast tests
+      - name: Unit tests with TypeScript coverage
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          npm.cmd run test:unit -- --test-concurrency=2 2>&1 | Tee-Object -FilePath .tools/test-results/unit.log
+          npm.cmd run test:unit -- --ci-coverage --test-concurrency=2 2>&1 | Tee-Object -FilePath .tools/test-results/unit.log
           exit $LASTEXITCODE
       - name: Native policy and fixture process tests
         if: ${{ needs.change-scope.outputs.full == 'true' }}
@@ -92,7 +94,15 @@ jobs:
       # Keep `npm run build` self-contained for local use; CI bundles the checked sources.
       - name: Build
         if: ${{ needs.change-scope.outputs.full == 'true' }}
-        run: node scripts/dev/dev-run.mjs electron-vite build
+        run: |
+          node scripts/dev/dev-run.mjs electron-vite build --sourcemap
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The package, its hashes and V02 must use the same output without source maps.
+          Get-ChildItem out -Recurse -Filter *.map | ForEach-Object {
+            $target = Join-Path .tools/fixture-maps ([IO.Path]::GetRelativePath($PWD.Path, $_.FullName))
+            New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+            Move-Item -LiteralPath $_.FullName -Destination $target -Force
+          }
       - name: Package and representative app smoke (synthetic input only)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
@@ -156,6 +166,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm.cmd run e2e:fixture:packaged -- --activation 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-activation-smoke.log
           exit $LASTEXITCODE
+      - name: Map Electron Main coverage to TypeScript after packaged acceptance
+        if: ${{ needs.change-scope.outputs.full == 'true' }}
+        run: |
+          Copy-Item .tools/fixture-maps/out/main/* out/main -Recurse -Force
+          node node_modules/c8/bin/c8.js report --temp-directory .tools/fixture-v8 --reports-dir .tools/fixture-lcov --reporter=lcovonly --include="out/main/**/*.cjs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item .tools/fixture-lcov/lcov.info .tools/sonar-electron.lcov
+          $electronReport = (Get-Content -Raw .tools/sonar-electron.lcov).Replace('\','/')
+          foreach ($suite in @('smoke/application', 'e2e/storage', 'e2e/records-comparison', 'e2e/settings', 'e2e/migration', 'e2e/activation')) {
+            $source = "src/validation/$suite.ts"
+            if (!$electronReport.Contains("SF:$source")) { throw "Missing Electron coverage for $source" }
+          }
+          foreach ($report in @('.tools/sonar-typescript.lcov', '.tools/sonar-electron.lcov')) {
+            if (!(Select-String -LiteralPath $report -Pattern '^DA:\d+,[1-9]' -Quiet)) {
+              throw "No TypeScript coverage was collected in $report"
+            }
+          }
+      - name: Share unit and Electron coverage with sonar-quality
+        if: ${{ needs.change-scope.outputs.full == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typescript-coverage
+          path: .tools/sonar-*.lcov
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
       - name: Fixture diagnostics
         if: ${{ always() && needs.change-scope.outputs.full == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -181,3 +217,140 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 3
+
+  analyze:
+    name: sonar-quality
+    needs: [change-scope, windows-quality]
+    if: ${{ always() }}
+    runs-on: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.full == 'false' && 'ubuntu-24.04' || 'windows-2025' }}
+    env:
+      SKIP_ANALYSIS: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.full == 'false' }}
+    steps:
+      - name: Require Windows test evidence
+        if: ${{ cancelled() || needs.change-scope.result != 'success' || needs.windows-quality.result != 'success' }}
+        shell: bash
+        run: exit 1
+
+      - name: Report Markdown-only changes
+        if: env.SKIP_ANALYSIS == 'true'
+        run: echo "Markdown-only changes. Skipping Sonar analysis and coverage."
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.SKIP_ANALYSIS != 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: env.SKIP_ANALYSIS != 'true'
+        with:
+          node-version: 24.11.1
+          cache: npm
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        if: env.SKIP_ANALYSIS != 'true'
+        with:
+          global-json-file: global.json
+
+      - name: Install dependencies
+        if: env.SKIP_ANALYSIS != 'true'
+        run: npm.cmd run dev:install
+
+      - name: Install SonarScanner
+        if: env.SKIP_ANALYSIS != 'true'
+        run: dotnet tool install --global dotnet-sonarscanner --version 12.1.0
+
+      - name: Build the helper for process fixtures
+        if: env.SKIP_ANALYSIS != 'true'
+        timeout-minutes: 5
+        run: npm.cmd run helper:build
+
+      - name: Collect native policy coverage
+        if: env.SKIP_ANALYSIS != 'true'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          dotnet tool install --tool-path .tools/sonar-coverage dotnet-coverage --version 18.1.0
+          .tools/sonar-coverage/dotnet-coverage collect `
+            "dotnet run --project tests/native/policy/WindowObserver.PolicyTests.csproj --configuration Release --disable-build-servers" `
+            --output-format xml `
+            --output .tools/sonar-native-coverage.xml > .tools/sonar-policy-output.log
+
+          $coverage = [xml](Get-Content .tools/sonar-native-coverage.xml -Raw)
+          $coveredSource = "//module//range[@covered='yes' and @source_id=ancestor::module/source_files/source_file[contains(@path, '\native-helper\')]/@id]"
+          if (!$coverage.SelectSingleNode($coveredSource)) {
+            Get-Content .tools/sonar-policy-output.log | Where-Object { !$_.StartsWith('{') } | Select-Object -Last 20
+            throw "No native-helper coverage was collected from the policy suite."
+          }
+
+      - name: Collect helper process fixture coverage
+        if: env.SKIP_ANALYSIS != 'true'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          .tools/sonar-coverage/dotnet-coverage collect `
+            "node scripts/test/test.mjs native --test-concurrency=1 --file=native/helper-process-contract.test.ts --file=native/taskbar-uia-worker.test.ts" `
+            --output-format xml `
+            --output .tools/sonar-helper-coverage.xml
+
+          $helperCoverage = [xml](Get-Content .tools/sonar-helper-coverage.xml -Raw)
+          foreach ($source in @('\Core\ObserverHost.cs', '\Taskbar\TaskbarQuery.cs')) {
+            $covered = "//module//range[@covered='yes' and @source_id=ancestor::module/source_files/source_file[contains(@path, '$source')]/@id]"
+            if (!$helperCoverage.SelectSingleNode($covered)) {
+              throw "No coverage was collected for $source from the helper process fixtures."
+            }
+          }
+
+      - name: Collect isolated Observer callback coverage
+        if: env.SKIP_ANALYSIS != 'true'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & tests/native/observer/build-win32-fixture.ps1
+          .tools/sonar-coverage/dotnet-coverage collect `
+            "dotnet run --project tests/native/observer/ObserverFixtures.csproj --configuration Release --disable-build-servers -- .tools/sonar-observer/observer-win32.dll" `
+            --output-format xml `
+            --output .tools/sonar-observer-coverage.xml
+          $observerCoverage = [xml](Get-Content .tools/sonar-observer-coverage.xml -Raw)
+          foreach ($source in @('\Core\Observer.cs', '\Window\CaptionHitTest.cs')) {
+            $covered = "//module//range[@covered='yes' and @source_id=ancestor::module/source_files/source_file[contains(@path, '$source')]/@id]"
+            if (!$observerCoverage.SelectSingleNode($covered)) {
+              throw "No coverage was collected for $source."
+            }
+          }
+
+      - name: Download coverage from this run's Windows tests
+        if: env.SKIP_ANALYSIS != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: typescript-coverage
+          path: .tools
+
+      - name: Analyze
+        if: env.SKIP_ANALYSIS != 'true'
+        shell: pwsh
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          dotnet sonarscanner begin `
+            /k:"YutoMatsui21_shortcut-expert" `
+            /o:"yutomatsui21" `
+            /d:sonar.token="$env:SONAR_TOKEN" `
+            /d:sonar.qualitygate.wait=true `
+            /d:sonar.projectBaseDir="$((Get-Location).Path)" `
+            /d:sonar.javascript.lcov.reportPaths=".tools/sonar-typescript.lcov,.tools/sonar-electron.lcov" `
+            /d:sonar.cs.vscoveragexml.reportsPaths=".tools/sonar-native-coverage.xml,.tools/sonar-helper-coverage.xml,.tools/sonar-observer-coverage.xml"
+
+          dotnet build native-helper/WindowObserver.csproj --no-incremental --disable-build-servers
+
+          dotnet sonarscanner end /d:sonar.token="$env:SONAR_TOKEN"

@@ -282,62 +282,23 @@ async function checkComparisonFilters(
   assert.equal(view.info, 0);
 }
 
+function expectedComparison(
+  rate: string,
+  key: string,
+  mouse: string,
+  keyDifference: string,
+  mouseDifference: string,
+  improvement: string,
+) {
+  return { rate, key, mouse, keyDifference, mouseDifference, improvement };
+}
+
 const comparisonDecisions = [
-  [
-    "W02",
-    {
-      rate: "100.0%",
-      key: "2回",
-      mouse: "0回",
-      keyDifference: "+2",
-      mouseDifference: "0",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W04",
-    {
-      rate: "記録なし",
-      key: "0回",
-      mouse: "0回",
-      keyDifference: "0",
-      mouseDifference: "-2",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W06",
-    {
-      rate: "0.0%",
-      key: "0回",
-      mouse: "1回",
-      keyDifference: "ー",
-      mouseDifference: "ー",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W07",
-    {
-      rate: "ー",
-      key: "ー",
-      mouse: "ー",
-      keyDifference: "ー",
-      mouseDifference: "ー",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W11",
-    {
-      rate: "75.0%",
-      key: "3回",
-      mouse: "1回",
-      keyDifference: "+2",
-      mouseDifference: "0",
-      improvement: "+25.0pt",
-    },
-  ],
+  ["W02", expectedComparison("100.0%", "2回", "0回", "+2", "0", "ー")],
+  ["W04", expectedComparison("記録なし", "0回", "0回", "0", "-2", "ー")],
+  ["W06", expectedComparison("0.0%", "0回", "1回", "ー", "ー", "ー")],
+  ["W07", expectedComparison("ー", "ー", "ー", "ー", "ー", "ー")],
+  ["W11", expectedComparison("75.0%", "3回", "1回", "+2", "0", "+25.0pt")],
 ] as const;
 
 async function checkComparisonDecisions(

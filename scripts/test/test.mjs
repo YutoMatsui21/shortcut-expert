@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { posix } from "node:path";
 import { developmentEnvironment } from "../dev/dev-environment.mjs";
 
@@ -10,7 +10,7 @@ const options = process.argv.slice(3);
 const selected = [];
 const forwarded = [];
 for (const option of options) {
-  if (option === "--coverage") continue;
+  if (option === "--coverage" || option === "--ci-coverage") continue;
   if (option.startsWith("--file=")) {
     const file = option.slice("--file=".length);
     if (!/^(?:[\w-]+\/)*[\w.-]+\.test\.ts$/.test(file))
@@ -65,7 +65,16 @@ const args = [
   "--test",
   "--test-timeout=" + (suite === "native" ? "60000" : "10000"),
 ];
-if (process.argv.includes("--coverage"))
+if (options.includes("--ci-coverage")) {
+  mkdirSync(".tools", { recursive: true });
+  args.push(
+    "--test-reporter=spec",
+    "--test-reporter-destination=stdout",
+    "--test-reporter=lcov",
+    "--test-reporter-destination=.tools/sonar-typescript.lcov",
+  );
+}
+if (options.includes("--coverage") || options.includes("--ci-coverage"))
   args.push(
     "--experimental-test-coverage",
     "--test-coverage-include=src/**/*.ts",

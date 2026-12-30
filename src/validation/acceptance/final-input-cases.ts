@@ -23,6 +23,21 @@ const one = (
   records: [operation],
   notices: origin === "mouse" ? [{ operation, shortcut }] : [],
 });
+function inputPair(
+  id: string,
+  operation: OperationId,
+  shortcut: string,
+  mouseLabel: string,
+  mouseInstruction: string,
+  keyLabel: string,
+  keyInstruction: string,
+): FinalCase[] {
+  return [
+    one(id + "m", operation, "mouse", mouseLabel, mouseInstruction, shortcut),
+    one(id + "k", operation, "key", keyLabel, keyInstruction, ""),
+  ];
+}
+
 const negative = (
   id: string,
   label: string,
@@ -65,69 +80,41 @@ export const finalInputCases: FinalCase[] = [
       inactiveCaptionCase(application, action),
     ),
   ),
-  one(
-    "P12m",
+  ...inputPair(
+    "P12",
     "W12",
-    "mouse",
+    "slot",
     "タスクバーclick",
     "主タスクバーの選択番号のアプリアイコンを1回クリック。番号は事前に目視確認。",
-    "slot",
-  ),
-  one(
-    "P12k",
-    "W12",
-    "key",
     "Win+数字",
     "存在する選択番号のWin+数字を1回。10番はWin+0。",
-    "",
   ),
-  one(
-    "P01m",
+  ...inputPair(
+    "P01",
     "W01",
-    "mouse",
+    "Alt + Tab",
     "通常ウィンドウを直接click",
     "背後に見える別の通常ウィンドウを1回クリックして切り替える。タスクバーは使わない。",
-    "Alt + Tab",
-  ),
-  one(
-    "P01k",
-    "W01",
-    "key",
     "Alt+Tab",
     "Alt+Tabで別の通常ウィンドウへ切り替え、全キーを離す。",
-    "",
   ),
-  one(
-    "P03m",
+  ...inputPair(
+    "P03",
     "W03",
-    "mouse",
+    "Win + ↑",
     "最大化ボタン",
     "通常・未配置のウィンドウの最大化ボタンを1回クリック。",
-    "Win + ↑",
-  ),
-  one(
-    "P03k",
-    "W03",
-    "key",
     "Win+↑",
     "通常・未配置のウィンドウでWin+↑を1回、全キーを離す。",
-    "",
   ),
-  one(
-    "P04m",
+  ...inputPair(
+    "P04",
     "W04",
-    "mouse",
+    "Win + ↓",
     "復元ボタン",
     "最大化したウィンドウの復元ボタンを1回クリック。",
-    "Win + ↓",
-  ),
-  one(
-    "P04k",
-    "W04",
-    "key",
     "Win+↓ 復元",
     "最大化したウィンドウでWin+↓を1回、全キーを離す。",
-    "",
   ),
   ...(["left", "right"] as const).flatMap((side) => {
     const arrow = side === "left" ? "←" : "→",
@@ -192,21 +179,14 @@ export const finalInputCases: FinalCase[] = [
       ];
     }),
   ),
-  one(
-    "P11m",
+  ...inputPair(
+    "P11",
     "W11",
-    "mouse",
+    "Alt + F4",
     "閉じるボタン",
     "保存不要の通常ウィンドウの閉じるボタンをクリック。同じウィンドウが非表示または破棄されることを確認。",
-    "Alt + F4",
-  ),
-  one(
-    "P11k",
-    "W11",
-    "key",
     "Alt+F4",
     "保存不要の通常ウィンドウでAlt+F4。同じウィンドウが非表示または破棄されることを確認。",
-    "",
   ),
   one(
     "S03-double",

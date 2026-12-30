@@ -233,10 +233,13 @@ test("Electron cache is set before loading and Smoke runs separately from the te
   );
   writeFileSync(
     join(root, "fixture-app.cjs"),
-    `console.log('COACH_SMOKE_OK '+JSON.stringify({args:process.argv.slice(2)}));`,
+    `const assert=require('node:assert/strict'), path=require('node:path');
+    assert.equal(process.env.NODE_V8_COVERAGE,path.resolve('.tools/fixture-v8'));
+    console.log('COACH_SMOKE_OK '+JSON.stringify({args:process.argv.slice(2)}));`,
   );
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    COACH_FIXTURE_COVERAGE: ".tools/fixture-v8",
     TEMP: "old-temp",
     electron_config_cache: "old-cache",
   };

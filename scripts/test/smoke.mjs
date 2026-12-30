@@ -63,6 +63,8 @@ function seedFixture(suite) {
   environment.COACH_TEST_DATA_DIR = mkdtempSync(
     join(resolve(".tools/tests"), "coach-"),
   );
+  if (!packaged && process.env.COACH_FIXTURE_COVERAGE)
+    environment.NODE_V8_COVERAGE = resolve(process.env.COACH_FIXTURE_COVERAGE);
   delete environment.ELECTRON_RUN_AS_NODE;
   delete environment.ELECTRON_RENDERER_URL;
   if (suite === "migration") {
