@@ -282,23 +282,13 @@ async function checkComparisonFilters(
   assert.equal(view.info, 0);
 }
 
-function expectedComparison(
-  rate: string,
-  key: string,
-  mouse: string,
-  keyDifference: string,
-  mouseDifference: string,
-  improvement: string,
-) {
-  return { rate, key, mouse, keyDifference, mouseDifference, improvement };
-}
-
+// Expected KPI text by operation: rate, key, mouse, key delta, mouse delta and improvement.
 const comparisonDecisions = [
-  ["W02", expectedComparison("100.0%", "2回", "0回", "+2", "0", "ー")],
-  ["W04", expectedComparison("記録なし", "0回", "0回", "0", "-2", "ー")],
-  ["W06", expectedComparison("0.0%", "0回", "1回", "ー", "ー", "ー")],
-  ["W07", expectedComparison("ー", "ー", "ー", "ー", "ー", "ー")],
-  ["W11", expectedComparison("75.0%", "3回", "1回", "+2", "0", "+25.0pt")],
+  ["W02", ["100.0%", "2回", "0回", "+2", "0", "ー"]],
+  ["W04", ["記録なし", "0回", "0回", "0", "-2", "ー"]],
+  ["W06", ["0.0%", "0回", "1回", "ー", "ー", "ー"]],
+  ["W07", ["ー", "ー", "ー", "ー", "ー", "ー"]],
+  ["W11", ["75.0%", "3回", "1回", "+2", "0", "+25.0pt"]],
 ] as const;
 
 async function checkComparisonDecisions(
@@ -307,7 +297,18 @@ async function checkComparisonDecisions(
 ) {
   // Isolate each decision-table row as a KPI as well, so count differences are visibly asserted.
   const decisions = [];
-  for (const [id, expected] of comparisonDecisions) {
+  for (const [
+    id,
+    [rate, key, mouse, keyDifference, mouseDifference, improvement],
+  ] of comparisonDecisions) {
+    const expected = {
+      rate,
+      key,
+      mouse,
+      keyDifference,
+      mouseDifference,
+      improvement,
+    };
     await window.webContents.executeJavaScript(
       `window.coach.setLearningState('${id}','learning')`,
     );

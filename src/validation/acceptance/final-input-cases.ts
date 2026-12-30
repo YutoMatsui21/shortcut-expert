@@ -23,18 +23,17 @@ const one = (
   records: [operation],
   notices: origin === "mouse" ? [{ operation, shortcut }] : [],
 });
+type InputInstructions = [label: string, instruction: string];
+
 function inputPair(
   id: string,
   operation: OperationId,
   shortcut: string,
-  mouseLabel: string,
-  mouseInstruction: string,
-  keyLabel: string,
-  keyInstruction: string,
+  inputs: { mouse: InputInstructions; key: InputInstructions },
 ): FinalCase[] {
   return [
-    one(id + "m", operation, "mouse", mouseLabel, mouseInstruction, shortcut),
-    one(id + "k", operation, "key", keyLabel, keyInstruction, ""),
+    one(id + "m", operation, "mouse", ...inputs.mouse, shortcut),
+    one(id + "k", operation, "key", ...inputs.key, ""),
   ];
 }
 
@@ -80,42 +79,31 @@ export const finalInputCases: FinalCase[] = [
       inactiveCaptionCase(application, action),
     ),
   ),
-  ...inputPair(
-    "P12",
-    "W12",
-    "slot",
-    "タスクバーclick",
-    "主タスクバーの選択番号のアプリアイコンを1回クリック。番号は事前に目視確認。",
-    "Win+数字",
-    "存在する選択番号のWin+数字を1回。10番はWin+0。",
-  ),
-  ...inputPair(
-    "P01",
-    "W01",
-    "Alt + Tab",
-    "通常ウィンドウを直接click",
-    "背後に見える別の通常ウィンドウを1回クリックして切り替える。タスクバーは使わない。",
-    "Alt+Tab",
-    "Alt+Tabで別の通常ウィンドウへ切り替え、全キーを離す。",
-  ),
-  ...inputPair(
-    "P03",
-    "W03",
-    "Win + ↑",
-    "最大化ボタン",
-    "通常・未配置のウィンドウの最大化ボタンを1回クリック。",
-    "Win+↑",
-    "通常・未配置のウィンドウでWin+↑を1回、全キーを離す。",
-  ),
-  ...inputPair(
-    "P04",
-    "W04",
-    "Win + ↓",
-    "復元ボタン",
-    "最大化したウィンドウの復元ボタンを1回クリック。",
-    "Win+↓ 復元",
-    "最大化したウィンドウでWin+↓を1回、全キーを離す。",
-  ),
+  ...inputPair("P12", "W12", "slot", {
+    mouse: [
+      "タスクバーclick",
+      "主タスクバーの選択番号のアプリアイコンを1回クリック。番号は事前に目視確認。",
+    ],
+    key: ["Win+数字", "存在する選択番号のWin+数字を1回。10番はWin+0。"],
+  }),
+  ...inputPair("P01", "W01", "Alt + Tab", {
+    mouse: [
+      "通常ウィンドウを直接click",
+      "背後に見える別の通常ウィンドウを1回クリックして切り替える。タスクバーは使わない。",
+    ],
+    key: ["Alt+Tab", "Alt+Tabで別の通常ウィンドウへ切り替え、全キーを離す。"],
+  }),
+  ...inputPair("P03", "W03", "Win + ↑", {
+    mouse: [
+      "最大化ボタン",
+      "通常・未配置のウィンドウの最大化ボタンを1回クリック。",
+    ],
+    key: ["Win+↑", "通常・未配置のウィンドウでWin+↑を1回、全キーを離す。"],
+  }),
+  ...inputPair("P04", "W04", "Win + ↓", {
+    mouse: ["復元ボタン", "最大化したウィンドウの復元ボタンを1回クリック。"],
+    key: ["Win+↓ 復元", "最大化したウィンドウでWin+↓を1回、全キーを離す。"],
+  }),
   ...(["left", "right"] as const).flatMap((side) => {
     const arrow = side === "left" ? "←" : "→",
       label = side === "left" ? "左" : "右";
@@ -179,15 +167,16 @@ export const finalInputCases: FinalCase[] = [
       ];
     }),
   ),
-  ...inputPair(
-    "P11",
-    "W11",
-    "Alt + F4",
-    "閉じるボタン",
-    "保存不要の通常ウィンドウの閉じるボタンをクリック。同じウィンドウが非表示または破棄されることを確認。",
-    "Alt+F4",
-    "保存不要の通常ウィンドウでAlt+F4。同じウィンドウが非表示または破棄されることを確認。",
-  ),
+  ...inputPair("P11", "W11", "Alt + F4", {
+    mouse: [
+      "閉じるボタン",
+      "保存不要の通常ウィンドウの閉じるボタンをクリック。同じウィンドウが非表示または破棄されることを確認。",
+    ],
+    key: [
+      "Alt+F4",
+      "保存不要の通常ウィンドウでAlt+F4。同じウィンドウが非表示または破棄されることを確認。",
+    ],
+  }),
   one(
     "S03-double",
     "W03",
