@@ -165,7 +165,8 @@ async function checkLearningLayout(window: BrowserWindow, width: number) {
     const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
     return { viewport: innerWidth, content: rect('.page-scroll'), row: rect('.learning-row'), title: rect('.titlebar'), nav: rect('nav'),
       overflow: document.querySelector('.page-scroll').scrollWidth > document.querySelector('.page-scroll').clientWidth,
-      groups: [...document.querySelectorAll('.learning-rows')].map(group => group.children.length),
+      groups: [...document.querySelectorAll('.learning-group')].map(group => group.querySelector('.learning-rows').children.length),
+      expanded: document.querySelectorAll('.learning-group > .group-header[aria-expanded="true"]').length,
       ready: document.querySelectorAll('.learning-row .availability').length,
       assets: [...document.querySelectorAll('.page-frame img, .titlebar img, nav img')].filter(img => !img.complete || img.naturalWidth === 0).map(img => img.className),
       fonts: { noto: document.fonts.check('14px "Noto Sans JP"', '学習中'), inter: document.fonts.check('12px Inter', 'Shortcut Expert') },
@@ -173,7 +174,8 @@ async function checkLearningLayout(window: BrowserWindow, width: number) {
   })()`);
   assert.equal(geometry.title.height, 32);
   assert.equal(geometry.nav.width, 48);
-  assert.deepEqual(geometry.groups, [5, 2, 3, 1]);
+  assert.deepEqual(geometry.groups, [4, 7]);
+  assert.equal(geometry.expanded, 2);
   assert.equal(geometry.ready, 0);
   assert.deepEqual(geometry.assets, []);
   assert.ok(
