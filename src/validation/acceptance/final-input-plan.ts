@@ -1,5 +1,5 @@
-import type { LearningState } from "../shared/coach.ts";
-import { isLearningState } from "../shared/learning.ts";
+import type { LearningState } from "../../shared/coach.ts";
+import { isLearningState } from "../../shared/learning.ts";
 import { automationInputCases, finalInputCases } from "./final-input-cases.ts";
 
 export type Plan = {

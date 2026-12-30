@@ -23,8 +23,8 @@ mock.module("electron", {
   namedExports: { app: {}, BrowserWindow: ComparisonWindow },
 });
 const { BrowserWindow } = await import("electron");
-const { seedComparisonCoverage, runRecordsComparisonSmoke } =
-  await import("../../src/main/records-comparison-smoke.ts");
+const { seedComparisonCoverage, runRecordsComparisonE2E } =
+  await import("../../src/validation/e2e/records-comparison.ts");
 
 const today = "2026-11-30";
 const previousPeriod = "2026-11-23";
@@ -63,9 +63,9 @@ test("comparison fixture stores both periods, known zero coverage and distinct g
   assert.equal(settings.states?.W01, "excluded");
 });
 
-test("comparison smoke rejects an incorrect displayed comparison", async () => {
+test("comparison Fixture E2E rejects an incorrect displayed comparison", async () => {
   const window = new BrowserWindow();
-  await assert.rejects(runRecordsComparisonSmoke(window), {
+  await assert.rejects(runRecordsComparisonE2E(window), {
     name: "AssertionError",
     actual: "+0.0pt",
     expected: "+50.0pt",

@@ -1,39 +1,24 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { app, screen, powerMonitor, type BrowserWindow } from "electron";
-import { localDate } from "../core/dates";
-import { DurableCoach } from "../core/durable-coach";
+import { app, powerMonitor, type BrowserWindow } from "electron";
+import { localDate } from "../../core/dates";
+import { DurableCoach } from "../../core/durable-coach";
+import type { ObserverClient } from "../../main/observer";
+import { SqliteRepository } from "../../main/sqlite-repository";
 import type {
+  Evidence,
   CandidateV2,
   Counts,
-  Evidence,
   OperationId,
-} from "../shared/coach";
-import { daysBefore } from "../shared/storage";
-import {
-  runLearningSmoke,
-  selectPage,
-  waitForLearning,
-} from "./learning-smoke";
-import type { ObserverClient } from "./observer";
-import { runRecordsSmoke } from "./records-smoke";
-import { SqliteRepository } from "./sqlite-repository";
+} from "../../shared/coach";
+import { daysBefore } from "../../shared/storage";
+import { maximizeSample, type WindowSample } from "../support/maximize";
+import { waitFor, selectPage, waitForLearning } from "../support/navigation";
+import { runLearningE2E } from "./learning";
+import { runRecordsE2E } from "./records";
 
-export async function waitFor(
-  window: BrowserWindow,
-  condition: string,
-  stage: string,
-): Promise<void> {
-  await window.webContents.executeJavaScript(`new Promise((resolve,reject)=> {
-    const end=Date.now()+3000; const timer=setInterval(()=> {
-      if(${condition}) { clearInterval(timer);resolve(true); }
-      else if(Date.now()>end) { clearInterval(timer);reject(new Error(${JSON.stringify(stage)})); }
-    },25);
-  })`);
-}
-
-export async function runStorageSmoke({
+export async function runStorageE2E({
   coach,
   observer,
   window,
@@ -97,54 +82,17 @@ export async function runStorageSmoke({
   };
 }
 
-type WindowSmokeSample = CandidateV2 & {
-  evidence: Extract<Evidence, { kind: "window" }>;
-};
-type StorageSmokeFixture = {
+type StorageE2EFixture = {
   coach: DurableCoach;
   observer: ObserverClient;
   window: BrowserWindow;
   repository: SqliteRepository;
   today: string;
-  sample: WindowSmokeSample;
+  sample: WindowSample;
 };
 
-function maximizeSample(today: string): WindowSmokeSample {
-  return {
-    type: "candidate",
-    protocolVersion: 2,
-    generation: 1,
-    sequence: 1,
-    transaction: 1,
-    date: today,
-    origin: "key",
-    route: "win-up",
-    injected: false,
-    conflicted: false,
-    evidence: {
-      kind: "window",
-      profile: "legacy-window-v1",
-      result: {
-        app: "chrome",
-        operation: "maximize",
-        before: { state: "normal", arranged: false },
-        after: { state: "maximized" },
-        moving: false,
-        elevated: false,
-        targetMatched: true,
-        inputAgeMs: 100,
-        monitor: screen.getPrimaryDisplay().bounds,
-        afterArranged: null,
-        fromMonitor: null,
-        toMonitor: null,
-        moveDirection: null,
-      },
-    },
-  };
-}
-
 async function seedStorage(
-  { coach, observer, window, today, sample }: StorageSmokeFixture,
+  { coach, observer, window, today, sample }: StorageE2EFixture,
   oldDay: string,
 ) {
   coach.pauseNotifications(true);
@@ -165,14 +113,14 @@ async function seedStorage(
   await coach.idle();
   assert.equal(coach.snapshot().counts[today].W03?.key, 1);
   assert.equal(coach.snapshot().counts[today].W03?.mouse, 1);
-  await runLearningSmoke(window);
+  await runLearningE2E(window);
 }
 
 async function verifySettingsRecovery({
   coach,
   window,
   repository,
-}: StorageSmokeFixture) {
+}: StorageE2EFixture) {
   const saveSettings = repository.saveSettings.bind(repository);
   repository.saveSettings = async () => {
     throw new Error("fixture settings failure");
@@ -298,7 +246,7 @@ async function verifyInitialRecords(window: BrowserWindow, oldDay: string) {
     `window.coach.getRecords('${oldDay}','${oldDay}')`,
   );
   assert.equal(older.counts[oldDay].W03.key, 1);
-  await runRecordsSmoke(window);
+  await runRecordsE2E(window);
   // The shipped preload exposes only the coach surface; the retired notice IPC is absent.
   assert.equal(
     await window.webContents
@@ -309,7 +257,7 @@ async function verifyInitialRecords(window: BrowserWindow, oldDay: string) {
 }
 
 function retainedOperationFixtures(
-  sample: WindowSmokeSample,
+  sample: WindowSample,
 ): RetainedOperationFixture[] {
   const monitor = sample.evidence.result.monitor!;
   const endMonitor = { ...monitor, x: monitor.x + monitor.width };
@@ -357,7 +305,7 @@ type RetainedOperationFixture = {
 };
 
 function taskbarAndSwitchFixtures(
-  monitor: NonNullable<WindowSmokeSample["evidence"]["result"]["monitor"]>,
+  monitor: NonNullable<WindowSample["evidence"]["result"]["monitor"]>,
 ): RetainedOperationFixture[] {
   return [
     {
@@ -400,7 +348,7 @@ async function verifyRetainedOperations({
   repository,
   today,
   sample,
-}: StorageSmokeFixture) {
+}: StorageE2EFixture) {
   await observer.stop();
   coach.stop();
   const eightGeneration = await observer.start();
@@ -453,7 +401,7 @@ async function verifyPlacement({
   repository,
   today,
   sample,
-}: StorageSmokeFixture) {
+}: StorageE2EFixture) {
   // Isolated placement transport -> strict Main parse -> SQLite -> actual renderer/IPC.
   await observer.stop();
   coach.stop();
@@ -509,7 +457,7 @@ async function verifyPlacement({
 }
 
 async function verifyCloseRecords(
-  { coach, observer, window, repository, today, sample }: StorageSmokeFixture,
+  { coach, observer, window, repository, today, sample }: StorageE2EFixture,
   placementGeneration: number,
 ) {
   // W11's typed production evidence reaches both real pages through Main/IPC/SQLite.
@@ -570,7 +518,7 @@ async function verifyQueryRecovery({
   window,
   repository,
   today,
-}: StorageSmokeFixture) {
+}: StorageE2EFixture) {
   const query = repository.query.bind(repository);
   let failQuery = true;
   repository.query = async (from, to) => {
@@ -617,7 +565,7 @@ async function verifyMaskedQueryRecovery({
   coach,
   window,
   repository,
-}: StorageSmokeFixture) {
+}: StorageE2EFixture) {
   const query = repository.query.bind(repository);
   coach.fault("fixture independent observer fault");
   repository.query = async () => {
@@ -656,7 +604,7 @@ async function verifyCompoundRecords({
   window,
   repository,
   today,
-}: StorageSmokeFixture) {
+}: StorageE2EFixture) {
   await observer.stop();
   coach.stop();
   const compoundGeneration = await observer.start();
@@ -728,7 +676,7 @@ function compoundDragSample(
 }
 
 async function verifySleepResume(
-  { coach, observer, window }: StorageSmokeFixture,
+  { coach, observer, window }: StorageE2EFixture,
   retiredCandidate: CandidateV2,
 ) {
   const before = coach.snapshot();
@@ -746,7 +694,7 @@ async function verifySleepResume(
 }
 
 async function verifyReopenedStorage(
-  { coach, observer, repository, today }: StorageSmokeFixture,
+  { coach, observer, repository, today }: StorageE2EFixture,
   workerPath: string,
   oldDay: string,
 ) {

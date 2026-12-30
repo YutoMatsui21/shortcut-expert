@@ -14,7 +14,7 @@ class FixtureNotification extends EventEmitter {
   }
 }
 
-async function loadActivationSmoke() {
+async function loadActivationE2E() {
   const electron = mock.module("electron", {
     namedExports: {
       app,
@@ -25,25 +25,26 @@ async function loadActivationSmoke() {
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       return next(
-        specifier === "./learning-smoke" ? "./learning-smoke.ts" : specifier,
+        specifier === "../support/navigation"
+          ? "../support/navigation.ts"
+          : specifier,
         context,
       );
     },
   });
   try {
-    const { runActivationSmoke } =
-      await import("../../../src/main/activation-smoke.ts");
+    const { runActivationE2E } =
+      await import("../../../src/validation/e2e/activation.ts");
     const { StandardNotifications } =
       await import("../../../src/main/standard-notification.ts");
-    return { runActivationSmoke, StandardNotifications };
+    return { runActivationE2E, StandardNotifications };
   } finally {
     hooks.deregister();
     electron.restore();
   }
 }
 
-const { runActivationSmoke, StandardNotifications } =
-  await loadActivationSmoke();
+const { runActivationE2E, StandardNotifications } = await loadActivationE2E();
 
 type Scenario = { stopped: boolean; background: boolean; failed: boolean };
 
@@ -179,7 +180,7 @@ test("stopped sign-in can open and restore the existing window before the next b
     background: true,
     failed: false,
   });
-  const report = await runActivationSmoke(fixture.options);
+  const report = await runActivationE2E(fixture.options);
   assert.deepEqual(fixture.starts, [["--login-startup"], [], []]);
   assert.deepEqual(fixture.commands, [
     "start",
@@ -211,7 +212,7 @@ test("initialization failure shows the existing window without issuing a measure
     background: false,
     failed: true,
   });
-  assert.deepEqual(await runActivationSmoke(fixture.options), {
+  assert.deepEqual(await runActivationE2E(fixture.options), {
     activationInitializationFailure: true,
   });
   assert.deepEqual(fixture.starts, [[]]);

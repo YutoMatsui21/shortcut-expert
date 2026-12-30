@@ -72,4 +72,8 @@ node scripts/dev/github-workflow.mjs pr-status <PR番号> --repo=YutoMatsui21/sh
 - 変更は対象箇所と差分に限定する。古いpatchが失敗したら対象行を再読込する。
 - 日本語ファイルをPythonで編集する場合は`python -X utf8`などでUTF-8を明示する。
 - 短いコマンドは初回のツール応答で終了結果を取得し、長時間処理はセッションの待機機能で実際の終了状態を確認する。
-- Electron smokeは専用のTEMP/cacheと隔離userDataを使い、**成功markerがないexit 0は合格にしない**。検証結果はbuild・環境と結び付けて残す。
+- フルCIでは通常版Smokeと同梱版作成を並列実行し、両方の終了後にbuildハッシュを記録する。通常版・同梱版で[Fixture E2Eの各系統](fixture-e2e.md)を各1回実行し、同梱版Smoke・V02も必須とする。系統ごとのログ名は従来の `*-smoke.log` を維持する。
+- `quality.yml` の `windows-quality` はunitの実行と同時にLCOVを出力する。通常版の各Electron試験では `COACH_FIXTURE_COVERAGE` を指定し、MainのV8実行結果をc8でTypeScriptへ戻す。source mapは同梱前に退避し、V02と全試験後の変換時だけMainに戻す。`sonar-quality` は同一runの `test-coverage` から両方のLCOVを受け取り、C#の計測と合わせて解析する。両レポートの行ヒットと、通常版6系統の各エントリー関数の呼び出しを必須とする。
+- C#は同じartifactのXML 2本を使う。`windows-quality` が `npm.cmd run test:native:coverage` を実行し、同梱用helperをテスト前に1回publishする。`dotnet-coverage` 18.1.0がnativeランナーを起動するので、PolicyのJSONをNodeが検証し、実helper・タスクバーUIA Workerを含む子プロセスも計測される。ObserverコールバックはWin32代替DLLをビルドして独立に実行する。
+- `sonar-native-coverage.xml` はPolicyTests内の本番ソース、helper内の `ObserverHost.cs` と `TaskbarQuery.cs` の子プロセス専用 `RunWorker`、`sonar-observer-coverage.xml` はObserverFixtures内の `Observer.cs` と `CaptionHitTest.cs` を必須とする。両jobともモジュール内のsource IDと `covered="yes"` を照合する。`sonar-quality` は同一runのXMLを取得して検査し、Scanner begin → helperの非増分build → endでQuality Gateの結果を待つ。
+- Electron Smoke・Fixture E2Eは専用のTEMP/cacheと隔離userDataを使い、**成功markerがないexit 0は合格にしない**。検証結果はbuild・環境と結び付けて残す。

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, powerMonitor, type BrowserWindow } from "electron";
-import type { DurableCoach } from "../core/durable-coach";
-import type { CoachBridge, Snapshot } from "../shared/coach";
-import { coachTrayMenu } from "./coach-tray";
-import { runDeleteSmoke } from "./delete-smoke";
-import { selectPage, waitForLearning } from "./learning-smoke";
-import { SqliteRepository } from "./sqlite-repository";
+import type { DurableCoach } from "../../core/durable-coach";
+import { coachTrayMenu } from "../../main/coach-tray";
+import { SqliteRepository } from "../../main/sqlite-repository";
+import type { CoachBridge, Snapshot } from "../../shared/coach";
+import { selectPage, waitForLearning } from "../support/navigation";
+import { runDeleteE2E } from "./delete";
 
-export async function runSettingsSmoke(
+export async function runSettingsE2E(
   window: BrowserWindow,
   snapshot: () => Snapshot,
   command: CoachBridge["command"],
@@ -297,7 +297,7 @@ export async function runSettingsSmoke(
   await open();
   await js(`window.dispatchEvent(new Event('blur'))`);
   await closed();
-  const deletion = await runDeleteSmoke(window, coach, command, repository);
+  const deletion = await runDeleteE2E(window, coach, command, repository);
   return {
     settings: true,
     sizes,

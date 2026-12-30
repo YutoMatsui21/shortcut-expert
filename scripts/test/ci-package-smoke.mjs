@@ -51,7 +51,7 @@ async function run(name, args) {
 // Both commands read the already-built out/helper. Only packaging writes release/.
 // Wait for both children even if one fails; later hashes and packaged tests must not race packaging.
 const results = await Promise.allSettled([
-  run("smoke", ["scripts/test/smoke.mjs"]),
+  run("smoke", ["scripts/test/smoke.mjs", "--smoke"]),
   run("package", [
     "scripts/dev/dev-run.mjs",
     "electron-builder",

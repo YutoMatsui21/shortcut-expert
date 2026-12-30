@@ -9,8 +9,11 @@ import { localDate } from "../../src/core/dates.ts";
 import { learningReadModel } from "../../src/core/learning.ts";
 import { recordsReadModel } from "../../src/core/records.ts";
 import { registerCoachIpc } from "../../src/main/coach-ipc.ts";
-import { selectPage, waitForLearning } from "../../src/main/learning-smoke.ts";
 import type { Counts, Settings, Snapshot } from "../../src/shared/coach.ts";
+import {
+  selectPage,
+  waitForLearning,
+} from "../../src/validation/support/navigation.ts";
 
 const workspace = resolve(".");
 const root = resolve(process.env.COACH_E47_REPLAY_ROOT ?? "");

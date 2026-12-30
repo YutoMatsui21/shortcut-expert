@@ -26,7 +26,7 @@ $trialPanel = Join-Path $trialRoot 'FinalInputPanel.exe'
 & "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$trialPanel" /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll validation/issue-47/FinalInputPanel.cs
 if ($LASTEXITCODE -ne 0) { throw 'Panel compile failed' }
 $trialCases = Join-Path $trialRoot 'cases.json'
-node --input-type=module -e 'import {writeFileSync} from "node:fs"; import {finalInputCases} from "./src/main/final-input-cases.ts"; writeFileSync(process.argv[1], JSON.stringify(finalInputCases));' $trialCases
+node --input-type=module -e 'import {writeFileSync} from "node:fs"; import {finalInputCases} from "./src/validation/acceptance/final-input-cases.ts"; writeFileSync(process.argv[1], JSON.stringify(finalInputCases));' $trialCases
 git -c safe.directory=C:/Users/y0u5t/Documents/ChatGPT/shortcut-expert rev-parse HEAD | Set-Content (Join-Path $trialRoot 'revision.txt')
 Get-FileHash 'release/win-unpacked/resources/app.asar','release/win-unpacked/resources/native-helper/WindowObserver.exe' | Format-List | Out-File (Join-Path $trialRoot 'build-hashes.txt')
 $savedTrialData = $env:COACH_TEST_DATA_DIR

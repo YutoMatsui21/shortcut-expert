@@ -79,6 +79,8 @@ test("fixture entry points retain storage, notification and tray policies", () =
   const legacy = startupMode(["--coach-smoke"]);
   assert.equal("legacyRepository" in legacy, false);
   assert.equal(legacy.validation, true);
+  assert.equal(legacy.storageE2E, false);
+  assert.equal(startupMode(["--storage-smoke"]).storageE2E, true);
   assert.equal(legacy.systemNotifications, false);
   assert.equal(legacy.showTray, false);
   for (const flag of [

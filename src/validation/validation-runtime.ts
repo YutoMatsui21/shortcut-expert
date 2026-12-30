@@ -3,31 +3,33 @@ import { app, type BrowserWindow } from "electron";
 import { localDate } from "../core/dates";
 import { DurableCoach, type Capability } from "../core/durable-coach";
 import type { SerialQueue } from "../core/serial-queue";
-import { runActivationSmoke } from "./activation-smoke";
-import { FinalInputTrials } from "./final-input-trials";
-import { loginItemName } from "./login-startup";
-import { runMigrationSmoke } from "./migration-smoke";
-import {
-  runNaturalInputAcceptance,
-  runTrialControl,
-} from "./natural-input-acceptance";
-import { runNotificationAcceptance } from "./notification-acceptance";
-import type { ObserverClient } from "./observer";
-import {
-  seedComparisonCoverage,
-  runRecordsComparisonSmoke,
-} from "./records-comparison-smoke";
-import { runSettingsSmoke } from "./settings-smoke";
-import { SqliteRepository } from "./sqlite-repository";
+import { loginItemName } from "../main/login-startup";
+import type { ObserverClient } from "../main/observer";
+import { SqliteRepository } from "../main/sqlite-repository";
 import type {
   StandardNotifications,
   NotificationResult,
-} from "./standard-notification";
-import type { StartupMode } from "./startup-mode.ts";
-import { runStorageSmoke } from "./storage-smoke";
-import { runUiAcceptance } from "./ui-acceptance";
+} from "../main/standard-notification";
+import type { StartupMode } from "../main/startup-mode.ts";
+import { FinalInputTrials } from "./acceptance/final-input-trials";
+import {
+  runNaturalInputAcceptance,
+  runTrialControl,
+} from "./acceptance/natural-input-acceptance";
+import { runNotificationAcceptance } from "./acceptance/notification-acceptance";
+import { runUiAcceptance } from "./acceptance/ui-acceptance";
+import { runActivationE2E } from "./e2e/activation";
+import { runMigrationE2E } from "./e2e/migration";
+import {
+  seedComparisonCoverage,
+  runRecordsComparisonE2E,
+} from "./e2e/records-comparison";
+import { runSettingsE2E } from "./e2e/settings";
+import { StorageChecks } from "./e2e/shutdown-and-notifications";
+import { runStorageE2E } from "./e2e/storage";
+import { runSmoke } from "./smoke/application";
 
-type ValidationContext = {
+export type ValidationContext = {
   coach: DurableCoach;
   observer: ObserverClient;
   window: BrowserWindow;
@@ -46,11 +48,12 @@ type ValidationContext = {
 };
 
 type FixtureReport =
-  | Awaited<ReturnType<typeof runStorageSmoke>>
-  | Awaited<ReturnType<typeof runMigrationSmoke>>
-  | Awaited<ReturnType<typeof runRecordsComparisonSmoke>>
-  | Awaited<ReturnType<typeof runSettingsSmoke>>
-  | Awaited<ReturnType<typeof runActivationSmoke>>
+  | Awaited<ReturnType<typeof runSmoke>>
+  | Awaited<ReturnType<typeof runStorageE2E>>
+  | Awaited<ReturnType<typeof runMigrationE2E>>
+  | Awaited<ReturnType<typeof runRecordsComparisonE2E>>
+  | Awaited<ReturnType<typeof runSettingsE2E>>
+  | Awaited<ReturnType<typeof runActivationE2E>>
   | undefined;
 
 // Loaded only for an explicit validation entry. It uses production commands and shutdown.
@@ -253,7 +256,7 @@ export class ValidationRuntime {
     let report: FixtureReport;
     try {
       report = await Promise.race([
-        this.runFixtureSmoke(context),
+        this.runSelectedSuite(context),
         new Promise<never>((_, reject) => {
           deadline = setTimeout(
             () => reject(new Error("smoke-timeout")),
@@ -276,27 +279,28 @@ export class ValidationRuntime {
     }
   }
 
-  private runFixtureSmoke(context: ValidationContext) {
+  private runSelectedSuite(context: ValidationContext) {
     const { coach, window, repository, command } = context;
     const mode = this.mode;
     if (mode.activation) return this.runActivation(context);
     if (mode.settings)
-      return runSettingsSmoke(
+      return runSettingsE2E(
         window,
         () => coach.snapshot(),
         command,
         repository,
         coach,
       );
-    if (mode.comparison) return runRecordsComparisonSmoke(window);
-    if (mode.migration) return runMigrationSmoke({ coach, window, repository });
-    return this.runStorage(context);
+    if (mode.comparison) return runRecordsComparisonE2E(window);
+    if (mode.migration) return runMigrationE2E({ coach, window, repository });
+    if (mode.storageE2E) return this.runStorage(context);
+    return runSmoke(context, this.noticeResults);
   }
 
   private runActivation(context: ValidationContext) {
     const { coach, window, command, showCoach, standardNotices } = context;
     const mode = this.mode;
-    return runActivationSmoke({
+    return runActivationE2E({
       window,
       snapshot: () => coach.snapshot(),
       command,
@@ -311,105 +315,18 @@ export class ValidationRuntime {
 
   private runStorage(context: ValidationContext) {
     const { coach, observer, window, repository } = context;
-    return runStorageSmoke({
+    const checks = new StorageChecks(this, this.noticeResults);
+    return runStorageE2E({
       coach,
       observer,
       window,
       repository,
       workerPath: context.workerPath,
       verifyNotifications: (sample) =>
-        this.verifyNotifications(context, sample),
-      verifyPendingExit: () => this.verifyPendingExit(context),
+        checks.verifyNotifications(context, sample),
+      verifyPendingExit: () => checks.verifyPendingExit(context),
     });
   }
-
-  private async verifyNotifications(
-    context: ValidationContext,
-    sample: Parameters<
-      NonNullable<Parameters<typeof runStorageSmoke>[0]["verifyNotifications"]>
-    >[0],
-  ) {
-    const { coach, observer, stopObservation } = context;
-    await stopObservation();
-    const generation = await observer.start();
-    coach.begin(generation);
-    coach.pauseNotifications(false);
-    const before = coach.snapshot().counts[localDate()]?.W03?.mouse ?? 0;
-    const offset = this.noticeResults.length;
-    for (let sequence = 1; sequence <= 3; sequence++) {
-      await observer.inject({
-        ...sample,
-        generation,
-        sequence,
-        transaction: sequence,
-        origin: "mouse",
-        route: "max-button",
-      });
-    }
-    await coach.idle();
-    const results = this.noticeResults.slice(offset);
-    if (coach.snapshot().counts[localDate()]?.W03?.mouse !== before + 3)
-      throw new Error("standard-notification-fixture");
-    if (!noticesDelivered(results))
-      throw new Error("standard-notification-fixture");
-  }
-
-  private async verifyPendingExit(context: ValidationContext) {
-    const { coach, repository, window, quit, command } = context;
-    window.show();
-    const save = repository.saveSettings.bind(repository);
-    repository.saveSettings = async () => {
-      throw new Error("fixture quit settings failure");
-    };
-    this.quitResponse = 0;
-    try {
-      await coach.setNormalBounds(window.getNormalBounds());
-      await Promise.all([
-        quit(),
-        command("start"),
-        quit(),
-        command("retry-save"),
-      ]);
-      this.checkPendingExit(context);
-    } finally {
-      repository.saveSettings = save;
-      this.quitResponse = null;
-    }
-    await command("retry-save");
-    if (coach.snapshot().pendingSave || coach.snapshot().observing)
-      throw new Error("durable-quit-retry-stopped");
-  }
-
-  private checkPendingExit(context: ValidationContext) {
-    const { coach } = context;
-    if (exitWasCancelled(context)) return;
-    throw new Error(
-      "durable-quit-cancel-pending " +
-        JSON.stringify({
-          quitting: context.quitting,
-          pending: coach.snapshot().pendingSave,
-          observing: coach.snapshot().observing,
-          exitRequested: context.exitRequested,
-        }),
-    );
-  }
-}
-
-function exitWasCancelled(context: ValidationContext) {
-  if (context.quitting || !context.coach.snapshot().pendingSave) return false;
-  return !context.coach.snapshot().observing && !context.exitRequested;
-}
-
-function noticesDelivered(results: NotificationResult[]) {
-  const statuses = ["requested", "api-returned", "show-event"];
-  if (
-    statuses.some(
-      (status) =>
-        results.filter((value) => value.status === status).length !== 3,
-    )
-  )
-    return false;
-  return new Set(results.map((value) => value.id)).size === 3;
 }
 
 function validationError(error: unknown) {

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import type { EventEmitter } from "node:events";
 import { setTimeout } from "node:timers/promises";
 import { app, BrowserWindow } from "electron";
-import type { Snapshot } from "../shared/coach";
-import { selectPage, waitForLearning } from "./learning-smoke";
-import type { StandardNotifications } from "./standard-notification";
+import type { StandardNotifications } from "../../main/standard-notification";
+import type { Snapshot } from "../../shared/coach";
+import { selectPage, waitForLearning } from "../support/navigation";
 
-type ActivationSmokeOptions = {
+type ActivationE2EOptions = {
   window: BrowserWindow;
   snapshot(): Snapshot;
   command(value: string): Promise<Snapshot>;
@@ -49,7 +49,7 @@ async function checkInitializationFailure({
   window,
   snapshot,
   activate,
-}: Pick<ActivationSmokeOptions, "window" | "snapshot" | "activate">) {
+}: Pick<ActivationE2EOptions, "window" | "snapshot" | "activate">) {
   assert.equal(snapshot().observing, false);
   assert.ok(snapshot().error);
   await waitForLearning(
@@ -75,7 +75,7 @@ async function checkExistingWindow({
   notifications,
   notificationEvents,
 }: Omit<
-  ActivationSmokeOptions,
+  ActivationE2EOptions,
   "failed" | "stopped" | "background"
 >): Promise<void> {
   await selectPage(window, "記録");
@@ -111,7 +111,7 @@ async function checkExistingWindow({
 
 // OS notification delivery is replaced at the boundary; all window, IPC, Core,
 // helper lifecycle and SQLite behavior below belongs to the packaged app.
-export async function runActivationSmoke({
+export async function runActivationE2E({
   window,
   snapshot,
   command,
@@ -121,7 +121,7 @@ export async function runActivationSmoke({
   background,
   notifications,
   notificationEvents,
-}: ActivationSmokeOptions) {
+}: ActivationE2EOptions) {
   await waitForLearning(
     window,
     `document.querySelector('nav button[aria-label="ショートカット一覧"]')?.getAttribute('aria-current') === 'page'`,

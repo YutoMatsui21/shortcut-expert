@@ -6,14 +6,15 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 
 ## 1. 全体構成
 
-| 層            | 主な場所         | 責務・依存の制約                                                                          |
-| ------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| Native helper | `native-helper/` | Win32の入力・ウィンドウ状態を観測し、候補をJSON Linesで通知。採用操作や案内キーは決めない |
-| Main          | `src/main/`      | Electronライフサイクル、候補の厳格検証、IPC、保存・通知、helper管理                       |
-| Core          | `src/core/`      | 操作の採用判定、学習状態、集計、日付処理。Electron・Windows APIに依存しない               |
-| Preload       | `src/preload/`   | Rendererへ必要最小限の型付きIPC APIを公開                                                 |
-| Renderer      | `src/renderer/`  | Reactの一覧・記録・設定UI。Windows APIや保存ファイルへ直接アクセスしない                  |
-| Shared        | `src/shared/`    | 共通の操作ID、契約型、表示に必要な定義。OS依存を持たない                                  |
+| 層               | 主な場所          | 責務・依存の制約                                                                          |
+| ---------------- | ----------------- | ----------------------------------------------------------------------------------------- |
+| Native helper    | `native-helper/`  | Win32の入力・ウィンドウ状態を観測し、候補をJSON Linesで通知。採用操作や案内キーは決めない |
+| Electron内の検証 | `src/validation/` | 明示した検証起動時のシナリオ・受入・共通操作                                              |
+| Main             | `src/main/`       | Electronライフサイクル、候補の厳格検証、IPC、保存・通知、helper管理                       |
+| Core             | `src/core/`       | 操作の採用判定、学習状態、集計、日付処理。Electron・Windows APIに依存しない               |
+| Preload          | `src/preload/`    | Rendererへ必要最小限の型付きIPC APIを公開                                                 |
+| Renderer         | `src/renderer/`   | Reactの一覧・記録・設定UI。Windows APIや保存ファイルへ直接アクセスしない                  |
+| Shared           | `src/shared/`     | 共通の操作ID、契約型、表示に必要な定義。OS依存を持たない                                  |
 
 **依存方向**：Main → Core/Shared、Core → Shared、Renderer → Shared。RendererとMainはPreloadを介して通信する。CoreからMainを参照しない。
 
@@ -49,7 +50,7 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 - 通常起動は`DurableCoach`と`SqliteRepository`を使う。`record-preparation.ts`が直前と現在の観測区間からcoverage・操作全件のmutation内容を純粋に組み立て、`DurableCoach`が時計確認・baseline更新・採番・保存・保存後通知を管理する。`sqlite-repository.ts`が単一writer／`storage-worker.ts`を管理し、`storage-store.ts`だけがSQLiteへアクセスする。
 - 件数・観測範囲・checkpoint等の一貫性を維持し、ACK喪失時の再送でも二重計上しない。複合操作の複数カウントは原子的に保存する設計とする。
 - 記録は無期限に保持し、UI/IPCの取得は最大60日へ制限。旧JSONの厳格検証・staging移行・再照合は`storage-migration.ts`が担当する。失敗を空記録への初期化で隠さない。
-- 通常起動・隔離smokeともに同じSQLite／標準通知経路を使う。旧JSON writer・30日prune・独自通知ウィンドウは設けない。旧JSONの読み取り検証だけを`legacy-documents.ts`に保持する。
+- 通常起動・隔離Smoke・Fixture E2Eともに同じSQLite／標準通知経路を使う。旧JSON writer・30日prune・独自通知ウィンドウは設けない。旧JSONの読み取り検証だけを`legacy-documents.ts`に保持する。
 
 詳細：[保存契約](storage/durable-storage.md)、[移行](storage/json-migration.md)、[削除](storage/history-deletion.md)。
 
@@ -68,6 +69,7 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 | Node unit（`tests/**/*.test.ts`のうち`native/`以外） | Coreの判定・集計、Main境界の契約・故障対応                | 実際のWindows入力                |
 | C# policy／native                                    | 本番C#の判定、JSON→Main→Coreの契約、helper起動停止        | 実OSイベントの到着精度           |
 | Electron smoke                                       | 実Main・Preload・React・SQLiteの接続を隔離fixtureで確認   | 通常利用環境の動作・通知表示     |
+| [Fixture E2E](fixture-e2e.md)                        | 隔離した通常版・同梱版の詳細な画面遷移、障害復旧、再起動  | 実OS入力・実通知表示             |
 | 同梱版smoke                                          | 配布用exeとhelperの同梱・起動経路                         | NSIS導入、自然入力の認識精度     |
 | [Windows自動操作E2E](windows-e2e.md)                 | 隔離fixtureへの疑似入力、OSの結果、検出・記録・通知の照合 | 物理入力の認識精度、未試行の環境 |
 | 自然入力・配布受入                                   | 対象Windows 11環境の実操作・通知・導入・終了              | 未試行の環境や全アプリの保証     |

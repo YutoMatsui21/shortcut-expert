@@ -29,14 +29,18 @@ export function showCoach(): void {
   coachWindow.show();
 }
 
+async function loadValidation(mode: StartupMode) {
+  const { ValidationRuntime } =
+    await import("../validation/validation-runtime.ts");
+  return new ValidationRuntime(mode);
+}
+
 export async function runCoach(
   load: (window: BrowserWindow, mode: string) => Promise<void>,
   mode: StartupMode,
 ): Promise<void> {
   const { fixture } = mode;
-  const validation = mode.validation
-    ? new (await import("./validation-runtime.ts")).ValidationRuntime(mode)
-    : undefined;
+  const validation = mode.validation ? await loadValidation(mode) : undefined;
   const loginStartup = new LoginStartup(
     validation?.loginApi ??
       (process.platform === "win32" && app.isPackaged && !mode.validation

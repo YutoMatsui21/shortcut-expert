@@ -193,7 +193,7 @@ function mockExternalEffects(harness: Harness) {
       },
     },
   });
-  mock.module("../../src/main/validation-runtime.ts", {
+  mock.module("../../src/validation/validation-runtime.ts", {
     namedExports: {
       ValidationRuntime: class {
         constructor() {

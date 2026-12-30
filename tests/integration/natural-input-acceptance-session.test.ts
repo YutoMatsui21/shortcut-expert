@@ -16,7 +16,7 @@ mock.module("node:fs/promises", {
   },
 });
 const { runNaturalInputAcceptance } =
-  await import("../../src/main/natural-input-acceptance.ts");
+  await import("../../src/validation/acceptance/natural-input-acceptance.ts");
 
 function startSessionWithBlockedRead() {
   const heldRead = deferred<string>();

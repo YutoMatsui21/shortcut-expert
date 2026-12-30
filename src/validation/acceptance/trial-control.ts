@@ -5,11 +5,11 @@ import type {
   OperationId,
   ObserverCandidate,
   ShortcutNoticeItem,
-} from "../shared/coach.ts";
+} from "../../shared/coach.ts";
 import {
   windowDiagnosticKeys,
   type WindowDiagnosticCounts,
-} from "../shared/window-diagnostics.ts";
+} from "../../shared/window-diagnostics.ts";
 
 async function readControlFile(directory: string, filename: string) {
   try {

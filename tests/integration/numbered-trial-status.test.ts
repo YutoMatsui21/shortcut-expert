@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { runTrialControl } from "../../src/main/trial-control.ts";
 import { windowDiagnosticKeys } from "../../src/shared/window-diagnostics.ts";
+import { runTrialControl } from "../../src/validation/acceptance/trial-control.ts";
 import { deferred } from "../support/fixtures.ts";
 
 async function acknowledgment(directory: string, sequence: number) {

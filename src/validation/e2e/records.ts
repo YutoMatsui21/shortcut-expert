@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import { learningOperations } from "../shared/learning";
-import { selectPage, waitForLearning } from "./learning-smoke";
+import { learningOperations } from "../../shared/learning";
+import { selectPage, waitForLearning } from "../support/navigation";
 
 async function choose(
   window: BrowserWindow,
@@ -188,7 +188,7 @@ async function checkRecordsLayout(window: BrowserWindow, width: number) {
   return { width, ...geometry };
 }
 
-export async function runRecordsSmoke(window: BrowserWindow) {
+export async function runRecordsE2E(window: BrowserWindow) {
   await selectPage(window, "記録");
   await waitForLearning(
     window,

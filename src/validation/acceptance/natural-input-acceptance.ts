@@ -1,14 +1,14 @@
-import { classifyGesture } from "../core/detector.ts";
+import { classifyGesture } from "../../core/detector.ts";
 import type {
   Snapshot,
   LearningState,
   OperationId,
   ObserverCandidate,
-} from "../shared/coach.ts";
-import { learningState } from "../shared/learning.ts";
+} from "../../shared/coach.ts";
+import { learningState } from "../../shared/learning.ts";
 import { runTrialControl } from "./trial-control.ts";
 export { runTrialControl } from "./trial-control.ts";
-import { taskbarCandidateSlot } from "./taskbar-candidate.ts";
+import { taskbarCandidateSlot } from "../../main/taskbar-candidate.ts";
 
 type Plan = {
   kind: "mouse" | "key" | "negative";

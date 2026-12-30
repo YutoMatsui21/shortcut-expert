@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import { localDate } from "../core/dates";
-import type { DurableCoach } from "../core/durable-coach";
-import type { CoachBridge, CandidateV2 } from "../shared/coach";
-import { waitForLearning, selectPage } from "./learning-smoke";
-import { SqliteRepository } from "./sqlite-repository";
+import { localDate } from "../../core/dates";
+import type { DurableCoach } from "../../core/durable-coach";
+import { SqliteRepository } from "../../main/sqlite-repository";
+import type { CoachBridge, CandidateV2 } from "../../shared/coach";
+import { waitForLearning, selectPage } from "../support/navigation";
 
-export async function runDeleteSmoke(
+export async function runDeleteE2E(
   window: BrowserWindow,
   coach: DurableCoach,
   command: CoachBridge["command"],

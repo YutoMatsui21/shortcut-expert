@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import { localDate } from "../core/dates.ts";
-import { learningOperations } from "../shared/learning.ts";
-import { daysBefore, type RecordMutation } from "../shared/storage.ts";
-import { selectPage, waitForLearning } from "./learning-smoke.ts";
-import type { SqliteRepository } from "./sqlite-repository.ts";
+import { localDate } from "../../core/dates.ts";
+import type { SqliteRepository } from "../../main/sqlite-repository.ts";
+import { learningOperations } from "../../shared/learning.ts";
+import { daysBefore, type RecordMutation } from "../../shared/storage.ts";
+import { selectPage, waitForLearning } from "../support/navigation.ts";
 
 // Called only by --storage-smoke --comparison-smoke, before the fixture Coach is created.
 export async function seedComparisonCoverage(repository: SqliteRepository) {
@@ -113,7 +113,7 @@ function comparisonGap(
   };
 }
 
-export async function runRecordsComparisonSmoke(window: BrowserWindow) {
+export async function runRecordsComparisonE2E(window: BrowserWindow) {
   window.show();
   window.focus();
   await selectPage(window, "記録");
@@ -282,62 +282,13 @@ async function checkComparisonFilters(
   assert.equal(view.info, 0);
 }
 
+// Expected KPI text by operation: rate, key, mouse, key delta, mouse delta and improvement.
 const comparisonDecisions = [
-  [
-    "W02",
-    {
-      rate: "100.0%",
-      key: "2回",
-      mouse: "0回",
-      keyDifference: "+2",
-      mouseDifference: "0",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W04",
-    {
-      rate: "記録なし",
-      key: "0回",
-      mouse: "0回",
-      keyDifference: "0",
-      mouseDifference: "-2",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W06",
-    {
-      rate: "0.0%",
-      key: "0回",
-      mouse: "1回",
-      keyDifference: "ー",
-      mouseDifference: "ー",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W07",
-    {
-      rate: "ー",
-      key: "ー",
-      mouse: "ー",
-      keyDifference: "ー",
-      mouseDifference: "ー",
-      improvement: "ー",
-    },
-  ],
-  [
-    "W11",
-    {
-      rate: "75.0%",
-      key: "3回",
-      mouse: "1回",
-      keyDifference: "+2",
-      mouseDifference: "0",
-      improvement: "+25.0pt",
-    },
-  ],
+  ["W02", ["100.0%", "2回", "0回", "+2", "0", "ー"]],
+  ["W04", ["記録なし", "0回", "0回", "0", "-2", "ー"]],
+  ["W06", ["0.0%", "0回", "1回", "ー", "ー", "ー"]],
+  ["W07", ["ー", "ー", "ー", "ー", "ー", "ー"]],
+  ["W11", ["75.0%", "3回", "1回", "+2", "0", "+25.0pt"]],
 ] as const;
 
 async function checkComparisonDecisions(
@@ -346,7 +297,18 @@ async function checkComparisonDecisions(
 ) {
   // Isolate each decision-table row as a KPI as well, so count differences are visibly asserted.
   const decisions = [];
-  for (const [id, expected] of comparisonDecisions) {
+  for (const [
+    id,
+    [rate, key, mouse, keyDifference, mouseDifference, improvement],
+  ] of comparisonDecisions) {
+    const expected = {
+      rate,
+      key,
+      mouse,
+      keyDifference,
+      mouseDifference,
+      improvement,
+    };
     await window.webContents.executeJavaScript(
       `window.coach.setLearningState('${id}','learning')`,
     );

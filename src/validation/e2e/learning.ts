@@ -2,33 +2,9 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import { learningOperations } from "../shared/learning.ts";
+import { learningOperations } from "../../shared/learning.ts";
 
-export async function waitForLearning(
-  window: BrowserWindow,
-  condition: string,
-): Promise<void> {
-  const passed = await window.webContents
-    .executeJavaScript(`new Promise(resolve => {
-    const end = Date.now() + 4000; const timer = setInterval(() => {
-      if (${condition}) { clearInterval(timer); resolve(true); }
-      else if (Date.now() > end) { clearInterval(timer); resolve(false); }
-    }, 25);
-  })`);
-  assert.equal(passed, true, condition);
-}
-export async function selectPage(
-  window: BrowserWindow,
-  page: "記録" | "ショートカット一覧",
-): Promise<void> {
-  await window.webContents.executeJavaScript(
-    `document.querySelector('nav button[aria-label="${page}"]').click()`,
-  );
-  await waitForLearning(
-    window,
-    `document.querySelector('nav button[aria-label="${page}"]').getAttribute('aria-current') === 'page'`,
-  );
-}
+import { selectPage, waitForLearning } from "../support/navigation";
 async function checkLearningModel(window: BrowserWindow): Promise<void> {
   const read = await window.webContents.executeJavaScript(
     "window.coach.getLearning()",
@@ -196,7 +172,7 @@ async function checkLearningLayout(window: BrowserWindow, width: number) {
   };
 }
 
-export async function runLearningSmoke(window: BrowserWindow) {
+export async function runLearningE2E(window: BrowserWindow) {
   await selectPage(window, "ショートカット一覧");
   await waitForLearning(
     window,

@@ -106,6 +106,7 @@ export function startupMode(argv: readonly string[]) {
     uiAcceptance,
     ...diagnosticMode(argv, fixture, naturalOperation),
     migration,
+    storageE2E: argv.includes("--storage-smoke"),
     ...activation,
     comparison: fixture && argv.includes("--comparison-smoke"),
     settings: argv.includes("--settings-smoke"),

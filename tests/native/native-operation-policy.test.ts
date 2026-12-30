@@ -155,6 +155,7 @@ test(
         "tests/native/policy/WindowObserver.PolicyTests.csproj",
         "--configuration",
         "Release",
+        "--disable-build-servers",
         "--verbosity",
         "quiet",
       ],

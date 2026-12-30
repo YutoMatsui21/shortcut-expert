@@ -1,7 +1,7 @@
 import {
   automationInputCases,
   finalInputCases,
-} from "../../src/main/final-input-cases.ts";
+} from "../../src/validation/acceptance/final-input-cases.ts";
 
 const acceptanceCases = new Map(
   [...finalInputCases, ...automationInputCases].map((definition) => [

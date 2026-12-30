@@ -30,13 +30,13 @@ import {
 } from "../../scripts/acceptance/windows-e2e-result.mjs";
 import { fixtureTaskbarSlot } from "../../scripts/acceptance/windows-e2e-taskbar.mjs";
 import {
-  automationInputCases,
-  finalInputCases,
-} from "../../src/main/final-input-cases.ts";
-import {
   matchesWindowDiagnosticKeys,
   windowDiagnosticKeys,
 } from "../../src/shared/window-diagnostics.ts";
+import {
+  automationInputCases,
+  finalInputCases,
+} from "../../src/validation/acceptance/final-input-cases.ts";
 
 void test("Windows E2E requires the packaged app to support the helper's diagnostic keys", () => {
   assert.equal(matchesWindowDiagnosticKeys(windowDiagnosticKeys), true);
