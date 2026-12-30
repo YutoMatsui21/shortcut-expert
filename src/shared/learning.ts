@@ -44,6 +44,12 @@ export const learningOperations: {
     availability: "preparing",
   },
   {
+    id: "W18",
+    label: "新しいウィンドウを開く",
+    keys: ["Win", "Shift", "1–9 / 0"],
+    availability: "preparing",
+  },
+  {
     id: "W01",
     label: "ウィンドウを切り替える",
     keys: ["Alt", "Tab"],

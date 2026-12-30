@@ -25,9 +25,12 @@ export const searchLaunchCodes = Object.fromEntries(
   ),
 );
 for (const surface of surfaces)
-  for (const result of ["cold", "existing"])
-    searchLaunchCodes[`${surface}-taskbar-${result}-click`] = "W12";
+  for (const result of ["cold", "existing", "additional"])
+    searchLaunchCodes[`${surface}-taskbar-${result}-click`] =
+      result === "additional" ? "W18" : "W12";
 
+searchLaunchCodes["shift-key-taskbar-additional-click"] = "W18";
+searchLaunchCodes["shift-mouse-taskbar-additional-click"] = "W18";
 function shellTaskbarLaunchPassed(route, { launch, taskbar }, results) {
   const existing = route.endsWith("-existing-click");
   const [proof] = results;
@@ -38,20 +41,31 @@ function shellTaskbarLaunchPassed(route, { launch, taskbar }, results) {
     taskbar.restored === true &&
     (!route.startsWith("start-pinned-") || launch.startPinRestored === true) &&
     results.length === 1 &&
-    matchingTaskbarResult(proof, launch.slot, shellProofRoute(route), existing)
+    matchingTaskbarResult(
+      proof,
+      launch.slot,
+      shellProofRoute(route),
+      route.endsWith("-additional-click")
+        ? "additional-window"
+        : existing
+          ? "existing-window"
+          : "new-window",
+    )
   );
 }
 
-function matchingTaskbarResult(proof, slot, route, existing) {
+function matchingTaskbarResult(proof, slot, route, expected) {
   return (
     proof.kind === "taskbar" &&
     proof.route === route &&
     proof.slot === slot &&
-    proof.result === (existing ? "existing-window" : "new-window")
+    proof.result === (route === "win-shift-digit" ? undefined : expected)
   );
 }
 
 function shellProofRoute(route) {
+  if (route.startsWith("shift-key-")) return "win-shift-digit";
+  if (route.startsWith("shift-mouse-")) return "taskbar-shift-click";
   return route.startsWith("start-") ? "start-click" : "search-click";
 }
 
@@ -60,7 +74,7 @@ export function searchLaunchPassed(route, proof) {
   const candidates = proof.launch.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1) return false;
   const results = candidates[0].evidence?.results ?? [];
-  if (searchLaunchCodes[route] === "W12")
+  if (["W12", "W18"].includes(searchLaunchCodes[route]))
     return shellTaskbarLaunchPassed(route, proof, results);
   if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
     return false;
@@ -78,13 +92,16 @@ export async function checkSearchRecord(config, route, report) {
   report.records = await recordSearchLaunch(
     resolve(config.work, `${route}-${report.iteration}`),
     messages,
-    searchLaunchCodes[route],
-    slot === undefined ? null : `Win + ${slot === 10 ? 0 : slot}`,
+    route,
+    slot === undefined
+      ? null
+      : `Win + ${searchLaunchCodes[route] === "W18" ? "Shift + " : ""}${slot === 10 ? 0 : slot}`,
   );
   return report.records.passed;
 }
 
-async function recordSearchLaunch(data, messages, expected, expectedShortcut) {
+async function recordSearchLaunch(data, messages, route, expectedShortcut) {
+  const expected = searchLaunchCodes[route];
   await mkdir(data);
   const repository = new SqliteRepository(
     data,
@@ -112,9 +129,13 @@ async function recordSearchLaunch(data, messages, expected, expectedShortcut) {
       if (candidate) await coach.accept(candidate);
     }
     const counts = (await repository.load(date)).counts[date] ?? {};
-    const passed =
-      soleShellRecord(counts, expected) &&
-      soleShellNotice(notifications, expected, expectedShortcut);
+    const passed = route.startsWith("shift-key-")
+      ? Object.keys(counts).length === 1 &&
+        counts.W18?.mouse === 0 &&
+        counts.W18?.key === 1 &&
+        notifications.length === 0
+      : soleShellRecord(counts, expected) &&
+        soleShellNotice(notifications, expected, expectedShortcut);
     return { counts, notifications, passed };
   } finally {
     await repository.close();

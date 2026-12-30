@@ -189,10 +189,48 @@ internal sealed record TaskbarPinInventory(TaskbarPinEntry[] Entries)
     internal string? Group(TaskbarWindow window) =>
         Array.Find(WindowGroups, source => source.Matches(window))?.AppId;
 
-    internal bool HasPresentedCompetitor(TaskbarWindow window, string appId) =>
+    internal bool HasPresentedCompetitor(
+        TaskbarWindow window,
+        string appId,
+        IReadOnlySet<TaskbarWindow>? known = null
+    ) =>
         WindowGroups.Any(source =>
-            source.Presented && !source.Matches(window) && Same(source.AppId, appId)
+            source.Presented
+            && known?.Any(source.Matches) != true
+            && !source.Matches(window)
+            && Same(source.AppId, appId)
         );
+
+    internal LaunchIdentity? Resolve(string id)
+    {
+        if (RegisteredLaunchApps.PackageEntry(id))
+            return new(id.ToUpperInvariant(), true, id);
+        var matches = Entries.Where(pin => Same(pin.Id, id)).Take(2).ToArray();
+        if (matches.Length == 0 && PresentedGroupsComplete && GroupImage(id) is { } target)
+            matches = Entries
+                .Where(pin => string.IsNullOrEmpty(pin.Id) && Same(pin.Image, target))
+                .Take(2)
+                .ToArray();
+        if (
+            matches is not [{ Image: { } image }]
+            || !Path.IsPathFullyQualified(image)
+            || !image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        )
+            return null;
+        var identity = new LaunchIdentity(image.ToUpperInvariant(), false, id);
+        return Verifies(identity) ? identity : null;
+    }
+
+    private string? GroupImage(string id)
+    {
+        var group = Array.Find(WindowGroups, g => g.Presented && Same(g.AppId, id));
+        if (group is null)
+            return null;
+        var handle = (nint)group.Key.Handle;
+        return TaskbarLaunchWindows.Identity(handle) is { } window && group.Matches(window)
+            ? StandardAppWindow.Image(handle)
+            : null;
+    }
 
     internal bool Verifies(LaunchIdentity app)
     {

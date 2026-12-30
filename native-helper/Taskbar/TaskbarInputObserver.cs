@@ -85,8 +85,9 @@ internal sealed class TaskbarInputObserver(
             return;
         bool injected = (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
         detector.Key(
-            new(key, down, injected, Modifiers())
+            new(key, down, injected, OtherModifiers())
             {
+                Shift = GetAsyncKeyState(VK_SHIFT) < 0,
                 WinDown = key is >= 0x30 and <= 0x39 && WinDown(),
             }
         );
@@ -94,14 +95,14 @@ internal sealed class TaskbarInputObserver(
             nextQuery = now();
     }
 
-    private static bool Modifiers() =>
-        new[] { VK_SHIFT, VK_CONTROL, VK_MENU }.Any(k => GetAsyncKeyState(k) < 0);
+    private static bool OtherModifiers() =>
+        GetAsyncKeyState(VK_CONTROL) < 0 || GetAsyncKeyState(VK_MENU) < 0;
 
     private static bool WinDown() => GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0;
 
     internal void DedicatedKeyLaunch(StandardApp app) => detector.DedicatedKeyLaunch(app);
 
-    internal void Mouse(nint message, Point point, uint flags, uint time)
+    internal void Mouse(nint message, Point point, uint flags, uint time, bool shellLaunch = false)
     {
         if (generation == 0)
             return;
@@ -110,10 +111,12 @@ internal sealed class TaskbarInputObserver(
             ? GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT)
             : 0;
         detector.Mouse(
-            new(message, point, root, injected, Modifiers() || WinDown())
+            new(message, point, root, injected, OtherModifiers() || WinDown())
             {
+                Shift = GetAsyncKeyState(VK_SHIFT) < 0,
                 Time = time,
                 TaskbarSurface = IsTaskbarSurface(root),
+                ShellLaunch = shellLaunch,
             }
         );
         if (message == WM_LBUTTONUP)

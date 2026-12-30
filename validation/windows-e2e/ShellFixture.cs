@@ -93,11 +93,22 @@ internal sealed class ShellFixture(Guid id)
             return app.Show(stop);
     }
 
+    internal EventWaitHandle AllowAdditionalWindow() =>
+        new(false, EventResetMode.ManualReset, StopName + "-additional");
+
+    private bool AdditionalWindowAllowed()
+    {
+        if (!EventWaitHandle.TryOpenExisting(StopName + "-additional", out var permit))
+            return false;
+        permit.Dispose();
+        return true;
+    }
+
     private int Show(EventWaitHandle stop)
     {
         if (stop.WaitOne(0))
             return 2;
-        if (Window is var existing && existing != 0)
+        if (Window is var existing && existing != 0 && !AdditionalWindowAllowed())
             return SetForegroundWindow(existing) ? 0 : 2;
         if (SetCurrentProcessExplicitAppUserModelID(AppId) != 0)
             return 2;

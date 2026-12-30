@@ -255,6 +255,12 @@ internal enum IndependentTaskbarRoute
     [JsonStringEnumMemberName("win-digit")]
     WinDigit,
 
+    [JsonStringEnumMemberName("win-shift-digit")]
+    WinShiftDigit,
+
+    [JsonStringEnumMemberName("taskbar-shift-click")]
+    TaskbarShiftClick,
+
     [JsonStringEnumMemberName("start-click")]
     StartClick,
 
@@ -386,6 +392,9 @@ namespace ShortcutExpert.Detection
     [JsonConverter(typeof(JsonStringEnumConverter<ShellTaskbarResult>))]
     internal enum ShellTaskbarResult
     {
+        [JsonStringEnumMemberName("additional-window")]
+        AdditionalWindow,
+
         [JsonStringEnumMemberName("new-window")]
         NewWindow,
 

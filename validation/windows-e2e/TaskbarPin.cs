@@ -60,6 +60,44 @@ internal sealed class TaskbarPin(ShellTrial trial, EventWaitHandle stop)
         return slot;
     }
 
+    internal async Task<int> OpenAdditional(bool key)
+    {
+        trial.Stage = "additional-taskbar-input";
+        await Task.Delay(1200);
+        int slot = await Slot();
+        using var number = new TaskbarPointReader(App.AppId);
+        Require(number.PrepareNumber(new(slot, Empty: false)) == null);
+        using var hit = new TaskbarPointReader(App.AppId);
+        var gesture = key ? ShiftDigit(slot, number) : await ShiftClick(number, hit);
+        await trial.Input(trial.Anchor.Handle, gesture);
+        return slot;
+    }
+
+    private static FixtureGesture ShiftDigit(int slot, TaskbarPointReader reader)
+    {
+        var keys = FixtureGesture.Shortcut(
+            $"win+shift+{slot % 10}",
+            [0x5b, 0x10, 0x30 + slot % 10]
+        );
+        keys.TaskbarPoint = reader;
+        return keys;
+    }
+
+    private async Task<FixtureGesture> ShiftClick(TaskbarPointReader number, TaskbarPointReader hit)
+    {
+        var item = Own(await Buttons());
+        Require(item != null && item.InWindow(bar));
+        var point = item!.Center;
+        Require(hit.Prepare(bar, point) == null);
+        return new("", [0x10, 0x201, 0x202, -0x10], point)
+        {
+            TaskbarPoint = hit,
+            ShellTaskbarSlot = number,
+            PointerWindow = bar,
+            ShiftClick = true,
+        };
+    }
+
     private async Task Warm()
     {
         trial.Stage = "pin-warm";

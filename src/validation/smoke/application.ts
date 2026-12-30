@@ -17,7 +17,13 @@ async function checkLearning(window: BrowserWindow) {
     await window.webContents.executeJavaScript(
       `Array.from(document.querySelectorAll('.learning-group'), group=>group.querySelector('.learning-rows').children.length)`,
     ),
-    [4, 7],
+    [5, 7],
+  );
+  assert.equal(
+    await window.webContents.executeJavaScript(
+      `document.querySelector('[data-learning-operation="W12"] + [data-learning-operation="W18"]')?.textContent.includes('新しいウィンドウを開く')`,
+    ),
+    true,
   );
   await window.webContents.executeJavaScript(
     "window.coach.setLearningState('W03','mastered')",

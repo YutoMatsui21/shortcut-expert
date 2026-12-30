@@ -50,7 +50,10 @@ internal static class TaskbarTests
             keys.Neutral(true);
             keys.Step(0x5b, true, false);
             keys.Step(modifier, true, false);
-            check("modifier " + modifier, keys.Step(0x31, true, false) == 0);
+            check(
+                "modifier " + modifier,
+                keys.Step(0x31, true, false) == (modifier is 0x10 or 0xa0 or 0xa1 ? 1 : 0)
+            );
         }
         foreach (uint injected in new uint[] { 0x5b, 0x31 })
         {

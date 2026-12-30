@@ -10,7 +10,8 @@ internal sealed class ShellMouseLaunchObserver(
     Func<long>? now = null,
     Func<nint, Task<StartMenuLaunchView?>>? readStart = null,
     Func<nint, Task<ShellSearchView?>>? readSearch = null,
-    ShellTaskbarLaunchObserver? taskbarLaunch = null
+    ShellTaskbarLaunchObserver? taskbarLaunch = null,
+    Func<bool>? shiftOnly = null
 ) : IDisposable
 {
     private readonly Func<long> clock = now ?? (() => Environment.TickCount64);
@@ -110,12 +111,41 @@ internal sealed class ShellMouseLaunchObserver(
             PointerMoved(data.Point);
             return false;
         }
-        if ((data.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0 || HasModifiers())
+        bool injected = (data.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
+        if (!injected && message is WM_LBUTTONDOWN or WM_LBUTTONUP && ShiftClickAllowed())
+            return ShiftButton(message, data);
+        if (
+            injected
+            || HasModifiers()
+            || click.PressedItem?.Route == StandardAppLaunchRoute.TaskbarClick
+        )
         {
             Reset();
             return false;
         }
         return DispatchButton(message, data);
+    }
+
+    private bool ShiftClickAllowed() =>
+        shiftOnly?.Invoke() == true && GetAsyncKeyState(VK_SHIFT) < 0 && !OtherModifiers();
+
+    private bool ShiftButton(nint message, MouseData data)
+    {
+        nint root = RootAt(data.Point);
+        var item = taskbarLaunch?.ShiftItem(root, data.Point);
+        if (item is null)
+        {
+            Reset();
+            return false;
+        }
+        if (message == WM_LBUTTONDOWN)
+            return PressItem(data, item);
+        if (click.PressedItem != item)
+        {
+            Reset();
+            return false;
+        }
+        return ReleaseLaunchItem(data, null, root) && click.Waiting;
     }
 
     private bool DispatchButton(nint message, MouseData data)
@@ -287,7 +317,11 @@ internal sealed class ShellMouseLaunchObserver(
         RecordStage(sample?.Stage);
         if (hit?.Item?.Contains(data.Point) is true)
             Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchPressAtSampledItem);
-        var item = HitItem(sample?.Item, data.Point);
+        return PressItem(data, HitItem(sample?.Item, data.Point));
+    }
+
+    private bool PressItem(MouseData data, ShellLaunchItem? item)
+    {
         if (item is null)
         {
             if (context != ShellContextSource.None)
@@ -398,9 +432,10 @@ internal sealed class ShellMouseLaunchObserver(
             ? hit
             : null;
 
-    private static bool HasModifiers() =>
+    private static bool HasModifiers() => OtherModifiers() || GetAsyncKeyState(VK_SHIFT) < 0;
+
+    private static bool OtherModifiers() =>
         GetAsyncKeyState(VK_CONTROL) < 0
-        || GetAsyncKeyState(VK_SHIFT) < 0
         || GetAsyncKeyState(VK_MENU) < 0
         || GetAsyncKeyState(VK_LWIN) < 0
         || GetAsyncKeyState(VK_RWIN) < 0;
@@ -412,7 +447,9 @@ internal sealed class ShellMouseLaunchObserver(
         long now = clock();
         start?.Poll();
         search?.Poll();
-        taskbarLaunch?.PollPins(ShellMenuActive());
+        taskbarLaunch?.PollPins(
+            ShellMenuActive() || shiftOnly?.Invoke() == true || PointerOverTaskbar()
+        );
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
@@ -421,10 +458,12 @@ internal sealed class ShellMouseLaunchObserver(
         PollShellReader(now);
     }
 
+    private bool PointerOverTaskbar() =>
+        GetPhysicalCursorPos(out Point point)
+        && taskbarLaunch?.OverTaskbar(RootAt(point), point) == true;
+
     private bool ShellMenuActive() =>
-        start is { Root: not 0 }
-        || search is { Root: not 0 }
-        || click.Taskbar is { WatchPin: true };
+        start is { Root: not 0 } || search is { Root: not 0 } || click.Taskbar is not null;
 
     private void PollShellReader(long now)
     {

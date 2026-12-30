@@ -76,6 +76,7 @@ internal sealed partial class Observer : IDisposable
         shellLaunch = new(
             session,
             protocol,
+            shiftOnly: () => taskbarDetector.ShiftOnly,
             taskbarLaunch: new(
                 taskbarDetector.ShellLayout,
                 () => clock.ElapsedMilliseconds,

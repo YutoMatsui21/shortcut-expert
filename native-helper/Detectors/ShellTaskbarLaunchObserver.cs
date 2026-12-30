@@ -1,4 +1,5 @@
 using static NativeMethods;
+using Point = NativeMethods.Point;
 
 namespace ShortcutExpert.Detection;
 
@@ -31,6 +32,44 @@ internal sealed class ShellTaskbarLaunchObserver(
             .ToArray();
     }
 
+    internal bool OverTaskbar(nint root, Point point) =>
+        layout() is { } current
+        && current.Snapshot.Root == (long)root
+        && current.Snapshot.Hit(point) > 0;
+
+    internal ShellLaunchItem? ShiftItem(nint root, Point point)
+    {
+        var before = (readAtPress ?? layout)();
+        if (before is null || before.Snapshot.Root != (long)root || !before.Fresh(clock()))
+            return null;
+        int slot = before.Snapshot.Hit(point);
+        if (slot == 0)
+            return null;
+        var item = before.Snapshot.Items[slot - 1];
+        if (
+            ShellTaskbarSlot.AppId(item.Id) is not { } id
+            || TaskbarAppClick.IdentifyAppId(id) is not null
+        )
+            return null;
+        var pins = CurrentRegistration();
+        if (pins?.Resolve(id) is not { } identity)
+            return null;
+        return new(
+            root,
+            before.Process,
+            (int)item.X,
+            (int)item.Y,
+            (int)(item.X + item.W),
+            (int)(item.Y + item.H),
+            null,
+            StandardAppLaunchRoute.TaskbarClick,
+            false
+        )
+        {
+            Identity = identity,
+        };
+    }
+
     internal ShellTaskbarLaunch? Begin(ShellLaunchItem item, uint time, string date)
     {
         if (clock() < priorReleaseUntil)
@@ -43,15 +82,18 @@ internal sealed class ShellTaskbarLaunchObserver(
         var (baseline, usedShellGroup) = CaptureBaseline(identity);
         if (baseline is null)
             return null;
-        var route =
-            item.Route == StandardAppLaunchRoute.StartClick
-                ? IndependentTaskbarRoute.StartClick
-                : IndependentTaskbarRoute.SearchClick;
+        var route = item.Route switch
+        {
+            StandardAppLaunchRoute.StartClick => IndependentTaskbarRoute.StartClick,
+            StandardAppLaunchRoute.TaskbarClick => IndependentTaskbarRoute.TaskbarShiftClick,
+            _ => IndependentTaskbarRoute.SearchClick,
+        };
         var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route)
         {
             BaselineUsedShellGroup = usedShellGroup,
+            VerifiedAtPress = registration?.Verifies(identity) == true,
         };
-        return launch.NeedsPin && registration?.Verifies(identity) != true ? null : launch;
+        return launch.NeedsPin && !launch.VerifiedAtPress ? null : launch;
     }
 
     private (TaskbarWindowBaseline? Baseline, bool UsedShellGroup) CaptureBaseline(
@@ -77,8 +119,7 @@ internal sealed class ShellTaskbarLaunchObserver(
         long at = clock();
         launch.Release(time, at);
         CompetingShellClick();
-        if (launch.WatchPin)
-            nextRead = 0;
+        nextRead = 0;
     }
 
     internal void CompetingShellClick() =>
@@ -183,7 +224,7 @@ internal sealed class ShellTaskbarLaunchObserver(
         if (GetForegroundWindow() != target || TaskbarLaunchWindows.Identity(target) != window)
             return null;
         launch.Visibility(window, matches, time);
-        bool currentPin = launch.NeedsPin && registration?.Verifies(launch.Identity) == true;
+        bool currentPin = registration?.Verifies(launch.Identity) == true;
         var proof = launch.Confirm(window, after, clock(), currentPin);
         if (proof is not null)
             priorReleaseUntil = 0;
@@ -196,7 +237,8 @@ internal sealed class ShellTaskbarLaunchObserver(
         TaskbarWindow window
     ) =>
         (!launch.BaselineUsedShellGroup || registration?.PresentedGroupsComplete == true)
-        && registration?.HasPresentedCompetitor(window, launch.Identity.AppId) != true;
+        && registration?.HasPresentedCompetitor(window, launch.Identity.AppId, launch.Known)
+            != true;
 
     private bool ActiveTargetMatches(ShellTaskbarLaunch launch, nint window) =>
         LaunchIdentityWindow.Matches(

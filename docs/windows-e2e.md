@@ -105,6 +105,10 @@ node $runner @shell '--case=settings' --repeat=2
 
 ## スタートと検索
 
+タスクバーの追加ウィンドウでは `shift-key-taskbar-additional-click` と `shift-mouse-taskbar-additional-click` を使う。まず `os-` を先頭に付けてOS単独で元の窓と新しい窓を確認する。製品試験ではキー入力でW18のキー1件と通知なし、Shift＋左クリックでW18のマウス1件と番号付きの通知要求1件を確認する。
+
+スタートの追加ウィンドウは `os-start-all-taskbar-additional-click` で元の窓と別の試験窓の前面化を確認する。製品試験の `start-all-taskbar-additional-click` ではさらにW18のマウス1件と同じ番号のWin＋Shift＋数字の通知要求1件を照合する。
+
 W12の追加経路では `--case=start-all-taskbar-cold-click` と `--case=search-taskbar-existing-click` などを使う。専用の登録IDで一時アプリをタスクバーへピン留めし、押下前の番号を独立に採取する。前面化した試験ウィンドウ、Nativeの起動結果、SQLiteのW12マウス1件、同じ番号の通知要求を照合し、ピン解除・専用プロセスの停止・リンク削除・前面の復帰を確認する。`search-recent` と `search-top` のケースでは、該当する区画に試験項目が表示されなければ押下せずに終了する。各ケースの証拠は実行したWindows環境と区画に限定する。
 
 `start` と `search` では、試験ごとに固有の実行ファイルとスタートメニューのショートカットを作成する。スタートと検索では通常のリンクを使い、ウィンドウとのグループ化に使うアプリIDはタスクバー試験のリンクだけに指定する。登録の確認には読み取り専用のアプリ一覧を使う。台帳に登録済みでも表示中の一覧には出ない場合がある。アプリ一覧の直接起動は行わない。

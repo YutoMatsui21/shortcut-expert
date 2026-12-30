@@ -125,10 +125,13 @@ internal sealed class TaskbarKeys
             keys.Remove(key);
     }
 
+    internal bool Shift => held.Any(k => k is 0x10 or 0xa0 or 0xa1);
+    internal bool ShiftOnly => !tainted && Shift && !HasHeldWin && !OtherModifier;
+    private bool OtherModifier => held.Any(k => k is 0x11 or 0x12 or >= 0xa2 and <= 0xa5);
+
     private bool CanActivateSlot()
     {
-        bool modifiers = held.Any(k => k is 0x10 or 0x11 or 0x12 || k is >= 0xa0 and <= 0xa5);
-        return !tainted && !modifiers && HasHeldWin;
+        return !tainted && !OtherModifier && HasHeldWin;
     }
 
     private static int Slot(uint key) =>

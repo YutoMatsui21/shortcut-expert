@@ -80,6 +80,20 @@ void test("a shell W12 fixture requires the expected outcome, slot and restorati
     candidates: [{ evidence: { results: [outcome] } }],
   });
   assert.equal(shellPassed(via, { ...base, launch: launch() }), true);
+  const extra = "search-taskbar-additional-click";
+  for (const result of ["additional-window", "new-window", "existing-window"]) {
+    assert.equal(
+      shellPassed(extra, {
+        ...base,
+        launch: {
+          ...launch({ ...activation, result }),
+          via: extra,
+          existing: false,
+        },
+      }),
+      result === "additional-window",
+    );
+  }
   assert.equal(
     shellPassed(via, {
       ...base,

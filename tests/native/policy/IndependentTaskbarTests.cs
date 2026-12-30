@@ -51,6 +51,10 @@ internal static partial class Program
                 );
         }
         Check(
+            "Shift digit without window change",
+            () => new TaskbarReplay("key", "shift").ReplayInput()
+        );
+        Check(
             "old UIA completion cannot resolve a new gesture after same-generation reset",
             TaskbarResetCompletion
         );
@@ -205,14 +209,18 @@ internal static partial class Program
 
     private static void UnconfirmedTaskbarInput()
     {
-        foreach (var origin in new[] { "key", "mouse" })
+        foreach (var origin in new[] { "key", "mouse", "unmatched-shift" })
         {
             var replay = new TaskbarReplay(origin, "unknown");
             if (origin == "key")
                 replay.Detector.Key(new(0x31, true, false, false) { WinDown = true });
             else
                 replay.Detector.Mouse(
-                    new(WM_LBUTTONUP, new(), 11, false, false) { TaskbarSurface = true }
+                    new(WM_LBUTTONUP, new(), 11, false, false)
+                    {
+                        TaskbarSurface = true,
+                        Shift = origin == "unmatched-shift",
+                    }
                 );
             replay.At += 100;
             replay.Detector.Complete(replay.Detector.BeginQuery(replay.At), replay.Layout, 7, null);
@@ -293,7 +301,7 @@ internal static partial class Program
     private static void ShellTaskbarOutcomes()
     {
         var target = new TaskbarWindow(31, 17, 14);
-        var old = new TaskbarWindow(32, 18, 15);
+        var old = new TaskbarWindow(32, 17, 14);
         var cases = new (
             TaskbarWindow[] Seen,
             bool Created,
@@ -306,7 +314,9 @@ internal static partial class Program
         {
             ([], true, true, true, true, false, ShellTaskbarResult.NewWindow),
             ([target], false, false, true, true, false, ShellTaskbarResult.ExistingWindow),
-            ([old], true, true, true, true, false, null),
+            ([old], true, true, true, true, false, ShellTaskbarResult.AdditionalWindow),
+            ([old], true, false, true, true, false, null),
+            ([old], false, true, true, true, false, null),
             ([target, old], false, true, true, true, false, null),
             ([], true, false, true, true, false, null),
             ([], false, true, true, true, false, null),
@@ -320,11 +330,20 @@ internal static partial class Program
             var launch = new ShellTaskbarLaunch(
                 new("fixture.exe", false, ShellAppId),
                 ShellTaskbarSlot.Bind(layout, ShellAppId, 200)!,
-                new(11, item.Seen.ToHashSet()),
+                new(11, item.Seen.ToHashSet())
+                {
+                    Hidden =
+                        item.Seen.Length == 1 && item.Seen[0] == old
+                            ? [new TaskbarWindow(44, 17, 14)]
+                            : [],
+                },
                 200,
                 "2026-12-21",
                 IndependentTaskbarRoute.SearchClick
-            );
+            )
+            {
+                VerifiedAtPress = true,
+            };
             if (item.Created)
                 launch.Created(target, 225);
             if (item.Released)
@@ -997,16 +1016,25 @@ internal static partial class Program
             At = mode == "delay" ? 2000 : 200;
             Detector.Complete(Detector.BeginQuery(151), Result(), 7, null);
             AssertCount(InputAccepted());
+            if (mode == "shift")
+                Export();
         }
 
         private bool InputAccepted() =>
-            mode is "valid" or "repeat" or "delay" || Key && mode is "root" or "unreleased";
+            mode is "valid" or "repeat" or "delay" or "shift"
+            || Key && mode is "root" or "unreleased";
 
         private void PressKeys()
         {
             Detector.Key(new(VK_LWIN, true, false, false));
+            if (mode == "shift")
+                Detector.Key(new(0xa0, true, false, false));
             Detector.Key(
-                new(0x31, true, mode == "injected", mode == "modifier") { WinDown = true }
+                new(0x31, true, mode == "injected", mode == "modifier")
+                {
+                    WinDown = true,
+                    Shift = mode == "shift",
+                }
             );
             if (mode == "repeat")
                 Detector.Key(new(0x31, true, false, false) { WinDown = true });
@@ -1058,7 +1086,7 @@ internal static partial class Program
                     line = System.Text.Json.JsonSerializer.Serialize(
                         (CandidateEnvelope)Output.Single()
                     ),
-                    expected = new[] { "W12" },
+                    expected = new[] { mode == "shift" ? "W18" : "W12" },
                     origin,
                 }
             );

@@ -43,13 +43,11 @@ internal static class TaskbarLaunchWindows
                 is not { } visible
         )
             return null;
-        if (visible.Count > 1)
-            return null;
         var hidden = Filter(
             raw.Hidden,
             match,
             deadline,
-            allowPossibleHiddenMember: visible.Count == 1
+            allowPossibleHiddenMember: visible.Count > 0
         );
         if (
             hidden is null

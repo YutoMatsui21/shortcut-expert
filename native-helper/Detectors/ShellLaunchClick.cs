@@ -164,7 +164,8 @@ internal sealed class ShellTaskbarLaunch(
     internal string Date => date;
     internal bool BaselineUsedShellGroup { get; init; }
     internal bool NeedsPin => baseline.Windows.Count == 0;
-    internal bool WatchPin => NeedsPin || !Identity.Packaged;
+    internal bool VerifiedAtPress { get; init; }
+    internal IReadOnlySet<TaskbarWindow> Known => baseline.Windows;
     internal long ReleasedAt => releasedAt;
 
     internal void Release(uint time, long at)
@@ -196,7 +197,16 @@ internal sealed class ShellTaskbarLaunch(
             return baseline.Windows.Count == 1
                 ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.ExistingWindow)
                 : null;
-        if (!NeedsPin || !pinConfirmed)
+        if (!NeedsPin)
+            return VerifiedAtPress && pinConfirmed && !baseline.Hidden.Contains(active)
+                ? slot.Confirm(
+                    layout,
+                    (releasedAt, now),
+                    route,
+                    ShellTaskbarResult.AdditionalWindow
+                )
+                : null;
+        if (!pinConfirmed)
             return null;
         if (baseline.Hidden.Count == 1 && baseline.Hidden.Contains(active))
             return slot.Confirm(

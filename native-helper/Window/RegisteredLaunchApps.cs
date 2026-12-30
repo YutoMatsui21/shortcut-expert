@@ -134,7 +134,7 @@ internal sealed class RegisteredLaunchApps(
         Path.IsPathFullyQualified(path)
         && Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase);
 
-    private static bool PackageEntry(string appId) =>
+    internal static bool PackageEntry(string appId) =>
         appId.Split('!') is [var family, { Length: > 0 }] && ValidPackageFamily(family);
 
     private static bool ValidPackageFamily(string family)
