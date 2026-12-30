@@ -109,6 +109,10 @@ export async function runUiAcceptance(window: BrowserWindow): Promise<void> {
     window,
     `document.querySelectorAll('.learning-row').length === ${learningOperations.length}`,
   );
+  const labels = await window.webContents.executeJavaScript(
+    `Object.fromEntries([...document.querySelectorAll('[data-learning-operation]')].map(row =>
+      [row.dataset.learningOperation, row.querySelector('.operation-label').textContent]))`,
+  );
   const initial = await measure(window);
   const samples = [];
   for (const page of ["ショートカット一覧", "記録"] as const) {
@@ -119,6 +123,13 @@ export async function runUiAcceptance(window: BrowserWindow): Promise<void> {
         ? `document.querySelector('.records-scroll')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('.record-table tbody tr').length === ${learningOperations.length}`
         : `document.querySelectorAll('.learning-row').length === ${learningOperations.length}`,
     );
+    if (page === "記録") {
+      const recordLabels = await window.webContents.executeJavaScript(
+        `Object.fromEntries([...document.querySelectorAll('.record-table tbody tr')].map(row =>
+          [row.dataset.operation, row.querySelector('th span').textContent]))`,
+      );
+      assert.deepEqual(recordLabels, labels);
+    }
     for (const [width, height] of [
       [800, 600],
       [800, 700],

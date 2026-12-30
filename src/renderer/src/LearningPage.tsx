@@ -1,13 +1,13 @@
 import { Fragment } from "react";
 import type { OperationId } from "../../shared/coach";
 import {
-  learningGroups,
   learningOperations,
   type LearningReadModel,
   type LearningState,
 } from "../../shared/learning";
 import { isLearningState } from "../../shared/learning";
 import { Icon, type IconName } from "./icons";
+import { learningGroups } from "./shortcut-display";
 
 const states: { value: LearningState; label: string; icon: IconName }[] = [
   { value: "learning", label: "学習中", icon: "imgStatusIcon" },
@@ -72,17 +72,15 @@ export function LearningPage({
           >
             <div className="group-content-inner">
               <div className="learning-rows">
-                {learningOperations
-                  .filter((operation) => operation.group === index)
-                  .map((operation) => (
-                    <LearningOperationRow
-                      key={operation.id}
-                      operation={operation}
-                      row={model?.rows.find((row) => row.id === operation.id)}
-                      busy={busy}
-                      change={change}
-                    />
-                  ))}
+                {group.operations.map((operation) => (
+                  <LearningOperationRow
+                    key={operation.id}
+                    operation={operation}
+                    row={model?.rows.find((row) => row.id === operation.id)}
+                    busy={busy}
+                    change={change}
+                  />
+                ))}
               </div>
             </div>
           </div>

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { localDate } from "../../core/dates";
-import { learningOperations, learningState } from "../../shared/learning";
+import { learningState } from "../../shared/learning";
 import {
   isRecordsQuery,
   type RecordsQuery,
@@ -8,6 +8,7 @@ import {
 } from "../../shared/records";
 import { Icon } from "./icons";
 import { SaveErrorBanner } from "./SaveErrorBanner";
+import { displayOperations } from "./shortcut-display";
 import { useCoach } from "./useCoach";
 
 const count = (value: number | null | undefined) =>
@@ -102,7 +103,7 @@ function useRecords(coach: RecordsCoach, query: RecordsQuery) {
   const [readError, setReadError] = useState(false);
   // Window state/bounds publications must not discard rows and reset the scroll position.
   const selection = JSON.stringify(
-    learningOperations.map((operation) =>
+    displayOperations.map((operation) =>
       coach.snapshot
         ? learningState(coach.snapshot.settings, operation.id)
         : null,
@@ -299,7 +300,7 @@ function RecordsTableHeading({
 function ShortcutKeys({
   operation,
 }: {
-  operation: (typeof learningOperations)[number];
+  operation: (typeof displayOperations)[number];
 }) {
   return (
     <div
@@ -318,7 +319,7 @@ function ShortcutKeys({
 }
 
 function RecordRow({ row }: { row: RecordsReadModel["rows"][number] }) {
-  const operation = learningOperations.find(
+  const operation = displayOperations.find(
     (operation) => operation.id === row.id,
   )!;
   return (

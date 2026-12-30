@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { learningReadModel } from "../../src/core/learning.ts";
+import { learningGroups } from "../../src/renderer/src/shortcut-display.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
 import type { RecordRange } from "../../src/shared/storage.ts";
 
-test("標準アプリの起動3操作を起動・切り替えに追加し、旧IDの対応を保つ", () => {
+test("一覧の2カテゴリと操作名を確認し、記録の同順位に使う登録順を保つ", () => {
   assert.deepEqual(
     learningOperations.map((op) => op.id),
     [
@@ -22,10 +23,33 @@ test("標準アプリの起動3操作を起動・切り替えに追加し、旧I
     ],
   );
   assert.deepEqual(
-    [0, 1, 2, 3].map(
-      (group) => learningOperations.filter((op) => op.group === group).length,
-    ),
-    [5, 2, 3, 1],
+    learningGroups.map(({ label, operations }) => [
+      label,
+      operations.map(({ id, label }) => [id, label]),
+    ]),
+    [
+      [
+        "アプリ操作",
+        [
+          ["W12", "タスクバーからアプリを開く"],
+          ["W15", "エクスプローラーを開く"],
+          ["W16", "設定を開く"],
+          ["W17", "タスクマネージャーを開く"],
+        ],
+      ],
+      [
+        "ウィンドウ操作",
+        [
+          ["W01", "切り替え"],
+          ["W03", "最大化"],
+          ["W04", "最大化解除・最小化"],
+          ["W06", "左右半分に配置"],
+          ["W07", "四隅に配置"],
+          ["W02", "別画面に移動"],
+          ["W11", "閉じる"],
+        ],
+      ],
+    ],
   );
   assert.ok(learningOperations.every((op) => op.availability === "preparing"));
   const model = learningReadModel(

@@ -3,12 +3,6 @@ export type { LearningState } from "./coach.ts";
 import type { LearningState } from "./coach.ts";
 import { standardAppLaunches } from "./standard-app-launch.ts";
 
-export const learningGroups = [
-  { label: "起動・切り替え", icon: "imgCategoryIcon" },
-  { label: "最大化・最小化", icon: "imgCategoryIcon1" },
-  { label: "配置・移動", icon: "imgCategoryIcon2" },
-  { label: "画面の整理", icon: "imgCategoryIcon3" },
-] as const;
 export function isLearningState(value: unknown): value is LearningState {
   return value === "learning" || value === "mastered" || value === "excluded";
 }
