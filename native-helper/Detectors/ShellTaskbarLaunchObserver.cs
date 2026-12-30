@@ -32,11 +32,6 @@ internal sealed class ShellTaskbarLaunchObserver(
             .ToArray();
     }
 
-    internal bool OverTaskbar(nint root, Point point) =>
-        layout() is { } current
-        && current.Snapshot.Root == (long)root
-        && current.Snapshot.Hit(point) > 0;
-
     internal ShellLaunchItem? ShiftItem(nint root, Point point)
     {
         var before = (readAtPress ?? layout)();

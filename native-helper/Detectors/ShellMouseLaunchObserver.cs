@@ -447,9 +447,8 @@ internal sealed class ShellMouseLaunchObserver(
         long now = clock();
         start?.Poll();
         search?.Poll();
-        taskbarLaunch?.PollPins(
-            ShellMenuActive() || shiftOnly?.Invoke() == true || PointerOverTaskbar()
-        );
+        // A Shift click can arrive before the first hover or modifier poll.
+        taskbarLaunch?.PollPins(active: true);
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
@@ -457,13 +456,6 @@ internal sealed class ShellMouseLaunchObserver(
             ConfirmActive();
         PollShellReader(now);
     }
-
-    private bool PointerOverTaskbar() =>
-        GetPhysicalCursorPos(out Point point)
-        && taskbarLaunch?.OverTaskbar(RootAt(point), point) == true;
-
-    private bool ShellMenuActive() =>
-        start is { Root: not 0 } || search is { Root: not 0 } || click.Taskbar is not null;
 
     private void PollShellReader(long now)
     {

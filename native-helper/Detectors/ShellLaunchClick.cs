@@ -198,7 +198,11 @@ internal sealed class ShellTaskbarLaunch(
                 ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.ExistingWindow)
                 : null;
         if (!NeedsPin)
-            return VerifiedAtPress && pinConfirmed && !baseline.Hidden.Contains(active)
+            return
+                VerifiedAtPress
+                && pinConfirmed
+                && !baseline.Hidden.Contains(active)
+                && outcome.CreatedAfterRelease(active)
                 ? slot.Confirm(
                     layout,
                     (releasedAt, now),

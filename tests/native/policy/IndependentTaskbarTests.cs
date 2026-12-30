@@ -304,7 +304,7 @@ internal static partial class Program
         var old = new TaskbarWindow(32, 17, 14);
         var cases = new (
             TaskbarWindow[] Seen,
-            bool Created,
+            uint? CreatedAt,
             bool Direct,
             bool Match,
             bool Released,
@@ -312,17 +312,27 @@ internal static partial class Program
             ShellTaskbarResult? Result
         )[]
         {
-            ([], true, true, true, true, false, ShellTaskbarResult.NewWindow),
-            ([target], false, false, true, true, false, ShellTaskbarResult.ExistingWindow),
-            ([old], true, true, true, true, false, ShellTaskbarResult.AdditionalWindow),
-            ([old], true, false, true, true, false, null),
-            ([old], false, true, true, true, false, null),
-            ([target, old], false, true, true, true, false, null),
-            ([], true, false, true, true, false, null),
-            ([], false, true, true, true, false, null),
-            ([], true, true, false, true, false, null),
-            ([], true, true, true, false, false, null),
-            ([target], false, true, true, true, true, null),
+            ([], 225, true, true, true, false, ShellTaskbarResult.NewWindow),
+            ([target], null, false, true, true, false, ShellTaskbarResult.ExistingWindow),
+            ([old], 225, true, true, true, false, ShellTaskbarResult.AdditionalWindow),
+            ([old], 225, false, true, true, false, null),
+            ([old], 210, true, true, true, false, null),
+            (
+                [old, new TaskbarWindow(33, 17, 14)],
+                225,
+                true,
+                true,
+                true,
+                false,
+                ShellTaskbarResult.AdditionalWindow
+            ),
+            ([old], null, true, true, true, false, null),
+            ([target, old], null, true, true, true, false, null),
+            ([], 225, false, true, true, false, null),
+            ([], null, true, true, true, false, null),
+            ([], 225, true, false, true, false, null),
+            ([], 225, true, true, false, false, null),
+            ([target], null, true, true, true, true, null),
         };
         foreach (var item in cases)
         {
@@ -344,8 +354,8 @@ internal static partial class Program
             {
                 VerifiedAtPress = true,
             };
-            if (item.Created)
-                launch.Created(target, 225);
+            if (item.CreatedAt is { } createdAt)
+                launch.Created(target, createdAt);
             if (item.Released)
                 launch.Release(220, 220);
             launch.Foreground(target, 230);
