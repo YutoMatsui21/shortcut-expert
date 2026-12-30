@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { learningReadModel } from "../../src/core/learning.ts";
+import { checkOperationLabels } from "../../src/main/operation-labels.ts";
 import { learningGroups } from "../../src/renderer/src/shortcut-display.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
 import type { RecordRange } from "../../src/shared/storage.ts";
@@ -145,5 +146,30 @@ test("暦日境界・小数1桁四捨五入・安全整数超過を扱う", () =
         "2026-10-19",
       ),
     /安全/,
+  );
+});
+
+test("画面照合は記録だけ並べ替えを許し、欠落・重複・名称違いを検出する", () => {
+  const rows = learningGroups.flatMap(({ operations }) =>
+    operations.map(({ id, label }): [string, string] => [id, label]),
+  );
+  checkOperationLabels("ショートカット一覧", rows);
+  const reversed = [...rows].reverse();
+  checkOperationLabels("記録", reversed);
+  assert.throws(
+    () => checkOperationLabels("ショートカット一覧", reversed),
+    assert.AssertionError,
+  );
+  assert.throws(
+    () => checkOperationLabels("記録", rows.slice(1)),
+    assert.AssertionError,
+  );
+  assert.throws(
+    () => checkOperationLabels("記録", [...rows, rows[0]]),
+    assert.AssertionError,
+  );
+  assert.throws(
+    () => checkOperationLabels("記録", [["W12", "旧名称"], ...rows.slice(1)]),
+    assert.AssertionError,
   );
 });
