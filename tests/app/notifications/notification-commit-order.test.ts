@@ -5,9 +5,9 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { localDate } from "../../../src/core/dates.ts";
 import { DurableCoach } from "../../../src/core/durable-coach.ts";
-import { runNotificationAcceptance } from "../../../src/main/notification-acceptance.ts";
 import { SqliteRepository } from "../../../src/main/sqlite-repository.ts";
 import type { ShortcutNotice } from "../../../src/shared/coach.ts";
+import { runNotificationAcceptance } from "../../../src/validation/acceptance/notification-acceptance.ts";
 
 test("V01 artificial candidates commit twice for maximize and once for restore before individual delivery", async () => {
   const directory = await mkdtemp(join(tmpdir(), "v01-"));

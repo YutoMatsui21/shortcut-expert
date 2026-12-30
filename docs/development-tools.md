@@ -72,4 +72,5 @@ node scripts/dev/github-workflow.mjs pr-status <PR番号> --repo=YutoMatsui21/sh
 - 変更は対象箇所と差分に限定する。古いpatchが失敗したら対象行を再読込する。
 - 日本語ファイルをPythonで編集する場合は`python -X utf8`などでUTF-8を明示する。
 - 短いコマンドは初回のツール応答で終了結果を取得し、長時間処理はセッションの待機機能で実際の終了状態を確認する。
-- Electron smokeは専用のTEMP/cacheと隔離userDataを使い、**成功markerがないexit 0は合格にしない**。検証結果はbuild・環境と結び付けて残す。
+- フルCIでは通常版Smokeと同梱版作成を並列実行し、両方の終了後にbuildハッシュを記録する。通常版・同梱版で[Fixture E2Eの各系統](fixture-e2e.md)を各1回実行し、同梱版Smoke・V02も必須とする。系統ごとのログ名は従来の `*-smoke.log` を維持する。
+- Electron Smoke・Fixture E2Eは専用のTEMP/cacheと隔離userDataを使い、**成功markerがないexit 0は合格にしない**。検証結果はbuild・環境と結び付けて残す。

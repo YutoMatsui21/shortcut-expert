@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import type { DurableCoach } from "../core/durable-coach";
-import { learningOperations } from "../shared/learning";
-import { selectPage } from "./learning-smoke";
-import { SqliteRepository } from "./sqlite-repository";
-import { waitFor } from "./storage-smoke";
+import type { DurableCoach } from "../../core/durable-coach";
+import { SqliteRepository } from "../../main/sqlite-repository";
+import { learningOperations } from "../../shared/learning";
+import { selectPage, waitFor } from "../support/navigation";
 
 async function checkMigratedLearning(
   window: BrowserWindow,
@@ -97,7 +96,7 @@ async function checkMigratedRecords(window: BrowserWindow): Promise<void> {
   }
 }
 
-export async function runMigrationSmoke({
+export async function runMigrationE2E({
   coach,
   window,
   repository,

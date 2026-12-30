@@ -1,7 +1,7 @@
-import { localDate } from "../core/dates.ts";
-import type { DurableCoach } from "../core/durable-coach";
-import type { CandidateV2 } from "../shared/coach";
-import type { ObserverClient } from "./observer";
+import { localDate } from "../../core/dates.ts";
+import type { DurableCoach } from "../../core/durable-coach";
+import type { ObserverClient } from "../../main/observer";
+import type { CandidateV2 } from "../../shared/coach";
 
 // Explicitly opted-in NSIS acceptance: artificial input, real storage and OS adapter.
 // ObserverClient is created in fixture mode, so hooks never read real input payloads.

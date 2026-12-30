@@ -29,7 +29,7 @@
 - **Issue・PR・CI・mergeの手順**：[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)。GitHub操作時だけ参照する。
 - **PR本文の作成・書き直し**：[PR記述Skill](../.agents/skills/pr-description/SKILL.md)。PR本文を記述するときだけ参照する。
 - **実際のコード構造・動作**：`src/`・`native-helper/`を調査する。文書の実装経路が古い可能性があれば現行コードを確認する。
-- **自動テストと技術検証**：`tests/`・`validation/probes/`。実測原本は`validation/evidence/`。人工fixtureの成功を実際のWindows入力の成立証拠にしない。
+- **自動テストと技術検証**：[Electronの隔離試験とケース対応](fixture-e2e.md)、`tests/`・`validation/probes/`。実測原本は`validation/evidence/`。人工fixtureの成功を実際のWindows入力の成立証拠にしない。
 - **進捗・未解決事項・受入結果**：[GitHub Issues](https://github.com/YutoMatsui21/shortcut-expert/issues)・PR・対応する証拠を参照する。最新の状態を履歴資料から推測しない。
 
 ## 判断理由や過去の失敗を調べる場合

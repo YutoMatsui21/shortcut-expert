@@ -3,14 +3,14 @@ import { registerHooks } from "node:module";
 import { extname } from "node:path";
 import { test, type TestContext } from "node:test";
 import { localDate } from "../../../src/core/dates.ts";
-import type { runActivationSmoke } from "../../../src/main/activation-smoke.ts";
 import { startupMode } from "../../../src/main/startup-mode.ts";
-import type { runStorageSmoke } from "../../../src/main/storage-smoke.ts";
-import type { ValidationRuntime } from "../../../src/main/validation-runtime.ts";
+import type { runActivationE2E } from "../../../src/validation/e2e/activation.ts";
+import type { runStorageE2E } from "../../../src/validation/e2e/storage.ts";
+import type { ValidationRuntime } from "../../../src/validation/validation-runtime.ts";
 import { deferred, v2Fixture } from "../../support/fixtures.ts";
 
 type Context = Parameters<ValidationRuntime["run"]>[0];
-type StorageSmoke = typeof runStorageSmoke;
+type StorageE2E = typeof runStorageE2E;
 type ShutdownSteps = Partial<
   Record<"observer" | "repository", () => Promise<void>>
 >;
@@ -108,7 +108,7 @@ function mockBundledImports(t: TestContext) {
   t.after(() => bundledImports.deregister());
 }
 
-function mockSmokeRunners(t: TestContext, exits: number[]) {
+function mockE2ERunners(t: TestContext, exits: number[]) {
   mockBundledImports(t);
   const app = { exit: (code: number) => exits.push(code) };
   t.mock.module("electron", {
@@ -120,30 +120,29 @@ function mockSmokeRunners(t: TestContext, exits: number[]) {
       Notification: class {},
     },
   });
-  t.mock.module("../../../src/main/storage-smoke.ts", {
+  t.mock.module("../../../src/validation/e2e/storage.ts", {
     namedExports: {
-      runStorageSmoke: async ({
+      runStorageE2E: async ({
         verifyPendingExit,
         verifyNotifications,
-      }: Parameters<StorageSmoke>[0]) => {
+      }: Parameters<StorageE2E>[0]) => {
         assert.ok(verifyPendingExit);
         await verifyPendingExit();
         assert.ok(verifyNotifications);
         await verifyNotifications(v2Fixture());
         return { fixtureOnly: true };
       },
-      waitFor: async () => {},
     },
   });
   const activation = t.mock.fn(
-    async (options: Parameters<typeof runActivationSmoke>[0]) => {
+    async (options: Parameters<typeof runActivationE2E>[0]) => {
       assert.equal(options.stopped, true);
       assert.equal(options.background, true);
       return { activated: true };
     },
   );
-  t.mock.module("../../../src/main/activation-smoke.ts", {
-    namedExports: { runActivationSmoke: activation },
+  t.mock.module("../../../src/validation/e2e/activation.ts", {
+    namedExports: { runActivationE2E: activation },
   });
   return activation;
 }
@@ -216,9 +215,9 @@ async function assertShutdownBeforeReport(
 void test("fixture startup runs the selected validation and reports its result after shutdown", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 30, 12) });
   const exits: number[] = [];
-  const activation = mockSmokeRunners(t, exits);
+  const activation = mockE2ERunners(t, exits);
   const { ValidationRuntime } =
-    await import("../../../src/main/validation-runtime.ts");
+    await import("../../../src/validation/validation-runtime.ts");
   const successLog = t.mock.method(console, "log", () => {});
   const errorLog = t.mock.method(console, "error", () => {});
 

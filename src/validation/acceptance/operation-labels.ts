@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { learningGroups } from "../renderer/src/shortcut-display.ts";
+import { learningGroups } from "../../renderer/src/shortcut-display.ts";
 
 type OperationLabel = [string, string];
 

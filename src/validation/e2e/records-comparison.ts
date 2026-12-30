@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, type BrowserWindow } from "electron";
-import { localDate } from "../core/dates.ts";
-import { learningOperations } from "../shared/learning.ts";
-import { daysBefore, type RecordMutation } from "../shared/storage.ts";
-import { selectPage, waitForLearning } from "./learning-smoke.ts";
-import type { SqliteRepository } from "./sqlite-repository.ts";
+import { localDate } from "../../core/dates.ts";
+import type { SqliteRepository } from "../../main/sqlite-repository.ts";
+import { learningOperations } from "../../shared/learning.ts";
+import { daysBefore, type RecordMutation } from "../../shared/storage.ts";
+import { selectPage, waitForLearning } from "../support/navigation.ts";
 
 // Called only by --storage-smoke --comparison-smoke, before the fixture Coach is created.
 export async function seedComparisonCoverage(repository: SqliteRepository) {
@@ -113,7 +113,7 @@ function comparisonGap(
   };
 }
 
-export async function runRecordsComparisonSmoke(window: BrowserWindow) {
+export async function runRecordsComparisonE2E(window: BrowserWindow) {
   window.show();
   window.focus();
   await selectPage(window, "記録");

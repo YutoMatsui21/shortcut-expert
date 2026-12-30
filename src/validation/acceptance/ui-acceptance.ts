@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, screen, type BrowserWindow } from "electron";
-import { learningOperations } from "../shared/learning";
-import { selectPage, waitForLearning } from "./learning-smoke";
+import { learningOperations } from "../../shared/learning";
+import { selectPage, waitForLearning } from "../support/navigation";
 import { checkOperationLabels } from "./operation-labels.ts";
 
 async function measure(window: BrowserWindow) {

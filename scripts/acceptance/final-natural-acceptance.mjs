@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { finalInputCases } from "../../src/main/final-input-cases.ts";
+import { finalInputCases } from "../../src/validation/acceptance/final-input-cases.ts";
 import { developmentEnvironment } from "../dev/dev-environment.mjs";
 import { packageManifest } from "./ui-acceptance-runtime.mjs";
 

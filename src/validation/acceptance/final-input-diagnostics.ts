@@ -2,7 +2,7 @@ import type {
   Bounds,
   ObserverCandidate,
   WindowEvidenceResult,
-} from "../shared/coach.ts";
+} from "../../shared/coach.ts";
 
 export const finalDiagnosticKeys = [
   "kind-window",

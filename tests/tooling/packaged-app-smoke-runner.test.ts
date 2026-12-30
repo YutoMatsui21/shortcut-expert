@@ -33,7 +33,7 @@ for (const failing of ["none", "smoke", "package", "log"]) {
         import { writeFile, rename, access } from 'node:fs/promises';
         import { setTimeout } from 'node:timers/promises';
         import assert from 'node:assert/strict';
-        ${own === "package" ? "assert.deepEqual(process.argv.slice(2), ['electron-builder','--dir','--win','--x64','--publish','never']);" : ""}
+        ${own === "package" ? "assert.deepEqual(process.argv.slice(2), ['electron-builder','--dir','--win','--x64','--publish','never']);" : "assert.deepEqual(process.argv.slice(2), ['--smoke']);"}
         await writeFile('${own}.pending', 'ready');
         await rename('${own}.pending', '${own}.started');
         const deadline = performance.now() + 3000;
@@ -80,3 +80,33 @@ for (const failing of ["none", "smoke", "package", "log"]) {
     }
   });
 }
+
+test("full Windows CI runs each isolated suite once per build", () => {
+  const steps = readFileSync(resolve(".github/workflows/quality.yml"), "utf8")
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(" 2>&1")[0]);
+  assert.equal(
+    steps.filter((step) => step === "node scripts/test/ci-package-smoke.mjs")
+      .length,
+    1,
+  );
+  assert.equal(
+    steps.filter((step) => step === "npm.cmd run smoke:packaged").length,
+    1,
+  );
+  const detailed = steps.filter((step) =>
+    step.startsWith("npm.cmd run e2e:fixture"),
+  );
+  const expected = [
+    "storage",
+    "comparison",
+    "migration",
+    "settings",
+    "activation",
+  ].flatMap((name) =>
+    ["", ":packaged"].map(
+      (suffix) => "npm.cmd run e2e:fixture" + suffix + " -- --" + name,
+    ),
+  );
+  assert.deepEqual(detailed.sort(), expected.sort());
+});

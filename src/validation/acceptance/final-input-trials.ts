@@ -1,4 +1,5 @@
-import { classifyGesture } from "../core/detector.ts";
+import { classifyGesture } from "../../core/detector.ts";
+import { taskbarCandidateSlot } from "../../main/taskbar-candidate.ts";
 import type {
   Snapshot,
   OperationId,
@@ -6,9 +7,9 @@ import type {
   ObserverCandidate,
   ShortcutNoticeItem,
   Counts,
-} from "../shared/coach.ts";
-import { learningOperations, learningState } from "../shared/learning.ts";
-import type { WindowDiagnosticCounts } from "../shared/window-diagnostics.ts";
+} from "../../shared/coach.ts";
+import { learningOperations, learningState } from "../../shared/learning.ts";
+import type { WindowDiagnosticCounts } from "../../shared/window-diagnostics.ts";
 import type { FinalCase } from "./final-input-cases.ts";
 import {
   finalCandidateDiagnostics,
@@ -20,7 +21,6 @@ import {
   type Plan,
   type Confirmation,
 } from "./final-input-plan.ts";
-import { taskbarCandidateSlot } from "./taskbar-candidate.ts";
 
 type Deps = {
   snapshot(): Snapshot;

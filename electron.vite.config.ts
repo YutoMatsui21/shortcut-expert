@@ -9,7 +9,9 @@ export default defineConfig({
         input: {
           index: resolve("src/main/index.ts"),
           "storage-worker": resolve("src/main/storage-worker.ts"),
-          "storage-acceptance": resolve("src/main/storage-acceptance.ts"),
+          "storage-acceptance": resolve(
+            "src/validation/acceptance/storage-acceptance.ts",
+          ),
         },
         output: { entryFileNames: "[name].cjs", format: "cjs" },
       },

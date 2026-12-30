@@ -93,7 +93,7 @@ jobs:
       - name: Build
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: node scripts/dev/dev-run.mjs electron-vite build
-      - name: Package and app UI and IPC smoke (synthetic input only)
+      - name: Package and representative app smoke (synthetic input only)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
           node scripts/test/ci-package-smoke.mjs
@@ -108,53 +108,53 @@ jobs:
           })
           @{ commit = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT; files = $hashes;
             fixtureOnly = $true; twelveOperationAcceptance = $false } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 .tools/test-results/build-hashes.json
-      - name: Durable storage UI and IPC smoke (synthetic input only)
+      - name: Storage Fixture E2E (synthetic input only)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          node scripts/test/smoke.mjs --storage 2>&1 | Tee-Object -FilePath .tools/test-results/storage-smoke.log
+          npm.cmd run e2e:fixture -- --storage 2>&1 | Tee-Object -FilePath .tools/test-results/storage-smoke.log
           exit $LASTEXITCODE
       - name: Packaged UI and IPC smoke
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
           npm.cmd run smoke:packaged 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-smoke.log
           exit $LASTEXITCODE
-      - name: Packaged durable storage UI and IPC smoke
+      - name: Packaged storage Fixture E2E
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          node scripts/test/smoke.mjs --packaged --storage 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-storage-smoke.log
+          npm.cmd run e2e:fixture:packaged -- --storage 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-storage-smoke.log
           exit $LASTEXITCODE
       - name: V02 packaged storage fault acceptance (isolated synthetic disk fixtures)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
           npm.cmd run acceptance:storage 2>&1 | Tee-Object -FilePath .tools/test-results/v02.log
           exit $LASTEXITCODE
-      - name: Acquired-record comparison and coverage info (isolated SQLite)
+      - name: Fixture E2E - Acquired-record comparison and coverage info (isolated SQLite)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          node scripts/test/smoke.mjs --comparison 2>&1 | Tee-Object -FilePath .tools/test-results/comparison-smoke.log
+          npm.cmd run e2e:fixture -- --comparison 2>&1 | Tee-Object -FilePath .tools/test-results/comparison-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/test/smoke.mjs --packaged --comparison 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-comparison-smoke.log
+          npm.cmd run e2e:fixture:packaged -- --comparison 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-comparison-smoke.log
           exit $LASTEXITCODE
-      - name: JSON migration and process restart smoke
+      - name: Fixture E2E - JSON migration and process restart
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          node scripts/test/smoke.mjs --migration 2>&1 | Tee-Object -FilePath .tools/test-results/migration-smoke.log
+          npm.cmd run e2e:fixture -- --migration 2>&1 | Tee-Object -FilePath .tools/test-results/migration-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/test/smoke.mjs --packaged --migration 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-migration-smoke.log
+          npm.cmd run e2e:fixture:packaged -- --migration 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-migration-smoke.log
           exit $LASTEXITCODE
-      - name: Settings panel and tray commands (isolated SQLite)
+      - name: Fixture E2E - Settings panel and tray commands (isolated SQLite)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          node scripts/test/smoke.mjs --settings 2>&1 | Tee-Object -FilePath .tools/test-results/settings-smoke.log
+          npm.cmd run e2e:fixture -- --settings 2>&1 | Tee-Object -FilePath .tools/test-results/settings-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/test/smoke.mjs --packaged --settings 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-settings-smoke.log
+          npm.cmd run e2e:fixture:packaged -- --settings 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-settings-smoke.log
           exit $LASTEXITCODE
-      - name: Notification activation and restart (isolated SQLite, fake OS callbacks)
+      - name: Fixture E2E - Notification activation and restart (isolated SQLite, fake OS callbacks)
         if: ${{ needs.change-scope.outputs.full == 'true' }}
         run: |
-          node scripts/test/smoke.mjs --activation 2>&1 | Tee-Object -FilePath .tools/test-results/activation-smoke.log
+          npm.cmd run e2e:fixture -- --activation 2>&1 | Tee-Object -FilePath .tools/test-results/activation-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/test/smoke.mjs --packaged --activation 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-activation-smoke.log
+          npm.cmd run e2e:fixture:packaged -- --activation 2>&1 | Tee-Object -FilePath .tools/test-results/packaged-activation-smoke.log
           exit $LASTEXITCODE
       - name: Fixture diagnostics
         if: ${{ always() && needs.change-scope.outputs.full == 'true' }}

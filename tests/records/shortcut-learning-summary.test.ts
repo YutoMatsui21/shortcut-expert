@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { learningReadModel } from "../../src/core/learning.ts";
-import { checkOperationLabels } from "../../src/main/operation-labels.ts";
 import { learningGroups } from "../../src/renderer/src/shortcut-display.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
 import type { RecordRange } from "../../src/shared/storage.ts";
+import { checkOperationLabels } from "../../src/validation/acceptance/operation-labels.ts";
 
 test("一覧の2カテゴリと操作名を確認し、記録の同順位に使う登録順を保つ", () => {
   assert.deepEqual(

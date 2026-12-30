@@ -24,7 +24,7 @@ npm.cmd run dev
 
 1. `git status --short --branch`、`git worktree list`で作業先を確認し、Issueの受入条件と影響範囲を読む。
 2. Windows固有操作の成立性が未確認の場合は、[Windows操作調査Skill](../.agents/skills/windows-operation-investigation/SKILL.md)で技術調査・OS単独の再現・検証スクリプトの整備を先に行う。[テスト設計Skill](../.agents/skills/test-shortcut-coach/SKILL.md)で必要な検証を選び、実装する。動作変更・バグ修正は原則テストファースト。
-3. 関連するunit・native、影響層の結合・smoke、必要な同梱版smokeの順に実行する。
+3. 関連するunit・native、影響層のSmoke・Fixture E2E、必要な同梱版の両試験の順に実行する。
 4. 変更範囲に応じて実機で調査・検証する。[Windows 11 自動操作 E2E](windows-e2e.md)に従い、探索・再現と定型の回帰試験を使い分ける。
 5. lintと必要なローカルレビュー・品質確認を行う。レビューとCodeSceneの要否は[GitHub操作Skill](../.agents/skills/github-workflow/SKILL.md)に従う。
 6. PRを作成または更新し、最新headの必須チェックを確認する。
@@ -43,21 +43,23 @@ Issueの受入条件を満たし、必要な単体・結合・実機E2Eテスト
 
 ## 3. 主なコマンド
 
-| 目的                   | コマンド                         |
-| ---------------------- | -------------------------------- |
-| 環境確認               | `npm.cmd run dev:check`          |
-| 開発起動               | `npm.cmd run dev`                |
-| 型検査                 | `npm.cmd run typecheck`          |
-| 速いunitテスト         | `npm.cmd run test:unit`          |
-| Nativeを含む全テスト   | `npm.cmd test`                   |
-| C# helperの再生成      | `npm.cmd run helper:build`       |
-| 隔離Electron試験       | `npm.cmd run smoke`              |
-| 配布フォルダー作成     | `npm.cmd run package:dir`        |
-| 配布フォルダーの試験   | `npm.cmd run smoke:packaged`     |
-| 保存の受入試験         | `npm.cmd run acceptance:storage` |
-| NSISインストーラー作成 | `npm.cmd run package:installer`  |
+| 目的                   | コマンド                           |
+| ---------------------- | ---------------------------------- |
+| 環境確認               | `npm.cmd run dev:check`            |
+| 開発起動               | `npm.cmd run dev`                  |
+| 型検査                 | `npm.cmd run typecheck`            |
+| 速いunitテスト         | `npm.cmd run test:unit`            |
+| Nativeを含む全テスト   | `npm.cmd test`                     |
+| C# helperの再生成      | `npm.cmd run helper:build`         |
+| 代表正常系             | `npm.cmd run smoke`                |
+| 詳細回帰（通常版）     | `npm.cmd run e2e:fixture`          |
+| 配布フォルダー作成     | `npm.cmd run package:dir`          |
+| 詳細回帰（同梱版）     | `npm.cmd run e2e:fixture:packaged` |
+| 同梱版の代表正常系     | `npm.cmd run smoke:packaged`       |
+| 保存の受入試験         | `npm.cmd run acceptance:storage`   |
+| NSISインストーラー作成 | `npm.cmd run package:installer`    |
 
-正確なコマンドと組み合わせ順は[package.json](../package.json)の`scripts`を正本とする。配布版smokeは**その回でbuildしたexeとhelper**を対象に実行する。`package:installer`は配布を自動で承認・公開するものではない。
+正確なコマンドと組み合わせ順は[package.json](../package.json)の`scripts`を正本とする。[シナリオ対応表](fixture-e2e.md)から個別試験を選べる。同梱版の両試験は**その回でbuildしたexeとhelper**を対象に実行する。`package:installer`は配布を自動で承認・公開するものではない。
 
 <a id="修正中のテスト絞り込み"></a>
 
@@ -82,6 +84,7 @@ node scripts/test/test.mjs native --file=native/native-operation-policy.test.ts
 | ------------------ | ------------------------------------------------------------------------ |
 | unit / native      | 判定・保存・IPC・C# policy・プロトコルの回帰。実入力は観測しない         |
 | `smoke`            | 隔離候補を通したMain → Preload → React・SQLite・通知adapterの結合        |
+| `e2e:fixture` 系   | 通常版と同梱版で実IPC・DOM・SQLiteを通す詳細回帰、障害復旧、再起動       |
 | `smoke:packaged`   | 配布用のexe・helper・preloadが同梱され動作すること                       |
 | 自動操作E2E        | 隔離fixtureへの疑似入力で、実Windows上の操作結果と製品の動作を照合       |
 | 自然入力の実機受入 | 代表アプリで実際のマウス／キー入力と検出結果・案内を照合                 |

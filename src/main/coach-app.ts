@@ -35,7 +35,9 @@ export async function runCoach(
 ): Promise<void> {
   const { fixture } = mode;
   const validation = mode.validation
-    ? new (await import("./validation-runtime.ts")).ValidationRuntime(mode)
+    ? new (
+        await import("../validation/validation-runtime.ts")
+      ).ValidationRuntime(mode)
     : undefined;
   const loginStartup = new LoginStartup(
     validation?.loginApi ??

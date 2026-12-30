@@ -201,7 +201,7 @@ test("preflight accepts the SDK resolved by global.json rollForward and rejects 
   }
 });
 
-test("smoke sets local cache before Electron module can trigger its first download", (t) => {
+test("Electron cache is set before loading and Smoke runs separately from the ten Fixture E2E boots", (t) => {
   mkdirSync(".tools/tests", { recursive: true });
   const root = mkdtempSync(resolve(".tools/tests/smoke-loader-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -233,7 +233,7 @@ test("smoke sets local cache before Electron module can trigger its first downlo
   );
   writeFileSync(
     join(root, "fixture-app.cjs"),
-    `console.log('COACH_SMOKE_OK {}');`,
+    `console.log('COACH_SMOKE_OK '+JSON.stringify({args:process.argv.slice(2)}));`,
   );
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -248,4 +248,33 @@ test("smoke sets local cache before Electron module can trigger its first downlo
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /COACH_SMOKE_OK/);
+  assert.match(result.stdout, /--coach-smoke/);
+  assert.doesNotMatch(result.stdout, /--storage-smoke/);
+  const detailed = spawnSync(
+    process.execPath,
+    [join(root, "scripts/test/smoke.mjs"), "--fixture-e2e"],
+    { cwd: root, env, encoding: "utf8", windowsHide: true },
+  );
+  assert.equal(detailed.status, 0, detailed.stderr);
+  assert.deepEqual(
+    detailed.stdout
+      .match(/^COACH_SMOKE_OK .*$/gm)
+      ?.map((line) => JSON.parse(line.slice("COACH_SMOKE_OK ".length)).args),
+    [
+      ["--storage-smoke"],
+      ["--storage-smoke", "--comparison-smoke"],
+      ...Array(2).fill(["--migration-smoke"]),
+      ["--storage-smoke", "--settings-smoke"],
+      ["--storage-smoke", "--activation-smoke"],
+      ["--storage-smoke", "--activation-smoke", "--activation-stopped-smoke"],
+      [
+        "--storage-smoke",
+        "--activation-smoke",
+        "--activation-stopped-smoke",
+        "--login-startup-smoke",
+      ],
+      ["--storage-smoke", "--activation-smoke", "--login-startup-smoke"],
+      ["--storage-smoke", "--activation-smoke", "--activation-failure-smoke"],
+    ],
+  );
 });

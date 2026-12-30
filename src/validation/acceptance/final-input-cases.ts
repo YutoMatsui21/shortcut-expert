@@ -1,4 +1,4 @@
-import type { OperationId } from "../shared/coach.ts";
+import type { OperationId } from "../../shared/coach.ts";
 
 export type FinalCase = {
   id: string;

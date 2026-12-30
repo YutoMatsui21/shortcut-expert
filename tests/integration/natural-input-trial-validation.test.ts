@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFinalPlan } from "../../src/main/final-input-plan.ts";
-import { FinalInputTrials } from "../../src/main/final-input-trials.ts";
 import type { Snapshot } from "../../src/shared/coach.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
 import {
   windowDiagnosticKeys,
   type WindowDiagnosticCounts,
 } from "../../src/shared/window-diagnostics.ts";
+import { readFinalPlan } from "../../src/validation/acceptance/final-input-plan.ts";
+import { FinalInputTrials } from "../../src/validation/acceptance/final-input-trials.ts";
 import {
   taskbarFixture,
   independentTaskbarFixture,

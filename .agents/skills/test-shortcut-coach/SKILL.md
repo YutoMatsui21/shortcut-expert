@@ -41,7 +41,7 @@ Windows固有操作の成立性・検出経路の調査では[Windows操作調�
 
 ## テスト設計と実装
 
-1. **期待値を仕様から決める。** 入力→観測できる結果（記録・通知・保存・停止状態など）で検証し、内部実装・private呼出しに依存しない。UI/API変更では契約→unit/IPC mock→smokeのselector・待機・表示期待→配布試験の対応を確認する。旧fixtureや検出器の出力を正解にしない。
+1. **期待値を仕様から決める。** 入力→観測できる結果（記録・通知・保存・停止状態など）で検証し、内部実装・private呼出しに依存しない。UI/API変更では契約→unit/IPC mock→Smoke・Fixture E2Eのselector・待機・表示期待→配布試験の対応を確認する。旧fixtureや検出器の出力を正解にしない。
 2. **必要なケースに絞る。** 正常・負例・境界・故障から、壊れた場合の影響と既存テストの不足に応じて選ぶ。状態遷移の修正では、同じ操作の成立・取消・期限や順序の競合を最初のレビュー前にまとめて確認する。たとえば閉鎖待機なら、同じ対象と無関係な対象、HIDEとDESTROYの到着順、確認猶予を、変更した条件に応じて照合する。既存テストで保護できるなら新規テストは不要。件数やcoverageだけを目的に追加しない。
 3. **テスト先行なら意図した失敗を確認する。** 新機能は未実装の振る舞い、バグは再現操作列によるassert失敗を確かめる（構文・準備エラーをRedとしない）。関連ケースをまとめて先に書いてよく、1テストごとのRed→Greenは強制しない。既存の正しい挙動への追加試験は最初から成功してよい。
 4. **最小限を実装して段階的に検証する。** テストを通すために期待値を弱めず、未要求の分岐・抽象化・機能を増やさない。まず関連テスト、次に影響した層、PRでは必要なCIを確認する。修正中の絞り込み結果を全件合格と扱わない。
@@ -66,14 +66,16 @@ Windows固有操作の成立性・検出経路の調査では[Windows操作調�
 
 修正中は差分・呼び出し元・利用先から必要な層だけ選び、実行ファイルと結果を記録する。絞り込みの成功を全件合格と扱わない。
 
-| 変更箇所             | まず確認するテスト                        | 影響がある場合に追加                        |
-| -------------------- | ----------------------------------------- | ------------------------------------------- |
-| Markdownのみ         | 文書リンクと内容の整合                    | 実装変更があれば関連層のテスト              |
-| Core/Shared          | 関連unit、型検査                          | C#→TS候補契約ならnative policyとhelper結合  |
-| Main/IPC・保存・通知 | 関連unit、該当する故障操作列              | Electron smoke、保存・終了契約なら同梱smoke |
-| Renderer/Preload     | UI・IPC unit、型検査                      | Main結合smoke、同梱契約ならpackaged smoke   |
-| native-helper/C#     | 本番C# policy、helper build・native suite | TSとの契約試験、関連Core・Electron smoke    |
-| scripts/CI/package   | 対応するtool試験と設定検証                | build・package・配布smoke                   |
+| 変更箇所             | まず確認するテスト                        | 影響がある場合に追加                                   |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------ |
+| Markdownのみ         | 文書リンクと内容の整合                    | 実装変更があれば関連層のテスト                         |
+| Core/Shared          | 関連unit、型検査                          | C#→TS候補契約ならnative policyとhelper結合             |
+| Main/IPC・保存・通知 | 関連unit、該当する故障操作列              | Smokeと該当Fixture E2E、保存・終了契約なら同梱版も両方 |
+| Renderer/Preload     | UI・IPC unit、型検査                      | Smoke・該当Fixture E2E、同梱契約なら同梱版も両方       |
+| native-helper/C#     | 本番C# policy、helper build・native suite | TSとの契約試験、関連Core・Electron smoke               |
+| scripts/CI/package   | 対応するtool試験と設定検証                | build・package・通常版と同梱版のSmoke／Fixture E2E     |
+
+Smokeは代表正常系、[Fixture E2E](../../../docs/fixture-e2e.md)は実Main・Preload・React・SQLite・helperを隔離データでつなぐ詳細回帰。`src/validation/smoke/` と `e2e/` に分け、共有操作は `support/`、受入は `acceptance/` に置く。`npm.cmd run smoke` と `npm.cmd run e2e:fixture` を使い、同梱版には各コマンド名に `:packaged` を付ける。CI・runnerの変更時は各版で全系統を1回ずつ確認する。Windows自動操作E2E・自然入力の同意と受入条件は別途確認する。
 
 対象unitは`npm.cmd run test:unit -- --file=対象.test.ts`、nativeはhelperをbuild後に`node scripts/test/test.mjs native --file=native/native-operation-policy.test.ts`などで絞る。正確なコマンドは[package.json](../../../package.json)、実行方法は[開発・検証ガイド](../../../docs/development.md)を正本とする。
 
