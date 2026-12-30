@@ -28,7 +28,10 @@ async function checkLearning(window: BrowserWindow) {
   );
 }
 
-async function checkMeasurement(window: BrowserWindow) {
+async function checkMeasurement({
+  window,
+  coach,
+}: Pick<ValidationContext, "window" | "coach">) {
   await window.webContents.executeJavaScript(
     "document.querySelector('.gear-button').click()",
   );
@@ -43,6 +46,9 @@ async function checkMeasurement(window: BrowserWindow) {
       window,
       `${measurement}?.getAttribute('aria-checked') === '${enabled}' && !${measurement}.disabled`,
     );
+    const state = coach.snapshot();
+    assert.equal(state.error, null);
+    assert.equal(state.observing, enabled);
   }
 }
 
@@ -70,8 +76,7 @@ export async function runSmoke(
     window,
     `document.querySelector('[data-kpi="rate"]')?.textContent === '50.0%'`,
   );
-  await checkMeasurement(window);
-  assert.equal(coach.snapshot().observing, true);
+  await checkMeasurement({ window, coach });
   return {
     fixtureOnly: true,
     renderer: true,
