@@ -174,9 +174,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item .tools/fixture-lcov/lcov.info .tools/sonar-electron.lcov
           $electronReport = (Get-Content -Raw .tools/sonar-electron.lcov).Replace('\','/')
-          foreach ($suite in @('smoke/application', 'e2e/storage', 'e2e/records-comparison', 'e2e/settings', 'e2e/migration', 'e2e/activation')) {
+          # Importing the runtime also loads unselected suites. A source path alone is insufficient.
+          $suites = @{
+            'smoke/application' = 'runSmoke'
+            'e2e/storage' = 'runStorageE2E'
+            'e2e/records-comparison' = 'runRecordsComparisonE2E'
+            'e2e/settings' = 'runSettingsE2E'
+            'e2e/migration' = 'runMigrationE2E'
+            'e2e/activation' = 'runActivationE2E'
+          }
+          $files = $electronReport -split 'end_of_record'
+          foreach ($suite in $suites.Keys) {
             $source = "src/validation/$suite.ts"
-            if (!$electronReport.Contains("SF:$source")) { throw "Missing Electron coverage for $source" }
+            $entry = $suites[$suite]
+            $record = $files | Where-Object { $_.Contains("SF:$source") }
+            if (!($record -match "(?m)^FNDA:[1-9]\d*,$entry\r?$")) {
+              throw "No Electron execution recorded for $source ($entry)"
+            }
           }
           foreach ($report in @('.tools/sonar-typescript.lcov', '.tools/sonar-electron.lcov')) {
             if (!(Select-String -LiteralPath $report -Pattern '^DA:\d+,[1-9]' -Quiet)) {
