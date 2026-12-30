@@ -25,6 +25,9 @@ internal static partial class Program
                 Equal<bool?>(false, LaunchIdentityWindow.Matches(SearchSurface, app));
                 Equal<bool?>(false, LaunchIdentityWindow.Matches(713, app));
                 Equal<bool?>(false, LaunchIdentityWindow.Matches(721, app));
+                ShiftButtonEvidence(app);
+                DirectPinResolution();
+                GroupedPinResolution();
                 Observe(app, existing: true, eligibleBefore: true, changedPin: false);
                 Observe(app, existing: false, eligibleBefore: true, changedPin: false);
                 Observe(app, existing: false, eligibleBefore: true, changedPin: true);
@@ -40,6 +43,88 @@ internal static partial class Program
             {
                 FixtureNewAppWindow(0);
             }
+        }
+
+        private static void ShiftButtonEvidence(LaunchIdentity app)
+        {
+            var button = new TaskbarItem("Appid: " + app.AppId, 0, 0, 40, 40);
+            var snapshot = new TaskbarSnapshot(null, TaskbarSurface, 0, 0, 100, 40, [button]);
+            var layout = new TaskbarLaunchLayout(snapshot, 100, 1, 719, null);
+            long now = 100;
+            using var observer = new ShellTaskbarLaunchObserver(
+                () => layout,
+                () => now,
+                () => Task.FromResult<TaskbarPinInventory?>(new([]))
+            );
+            var point = new Point { X = 10, Y = 10 };
+            Equal(true, observer.OverButton(TaskbarSurface, point));
+            Equal(false, observer.OverButton(SearchSurface, point));
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, point));
+            observer.PollPins(true);
+            observer.PollPins(true);
+            var hit = observer.ShiftItem(TaskbarSurface, point)!;
+            Equal<LaunchIdentity?>(app with { Value = app.Value.ToUpperInvariant() }, hit.Identity);
+            Equal(StandardAppLaunchRoute.TaskbarClick, hit.Route);
+            Equal(true, hit.Contains(point));
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(SearchSurface, point));
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, new Point { X = 41 }));
+            now = 851;
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, point));
+            layout = layout with { ObservedAt = now };
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, point));
+        }
+
+        private static void DirectPinResolution()
+        {
+            var button = new TaskbarItem("Appid: fixture.desktop", 0, 0, 40, 40);
+            var pin = new TaskbarPinEntry("fixture.desktop", @"C:\Fixture\App.exe", true);
+            var valid = new TaskbarPinInventory([pin]);
+            Equal<LaunchIdentity?>(
+                new LaunchIdentity(pin.Image!.ToUpperInvariant(), false, "fixture.desktop"),
+                valid.Resolve(button)
+            );
+            Equal<LaunchIdentity?>(null, valid.Resolve(button with { Id = "unknown" }));
+            Equal<LaunchIdentity?>(
+                null,
+                valid.Resolve(button with { Id = "Appid: Microsoft.Windows.Explorer" })
+            );
+            TaskbarPinEntry[][] invalid =
+            [
+                [],
+                [pin, pin],
+                [pin with { ArgumentFree = false }],
+                [pin with { CustomRelaunch = true }],
+                [pin with { Image = null }],
+                [pin with { Image = "relative.exe" }],
+                [pin with { Image = @"C:\Fixture\doc.txt" }],
+            ];
+            foreach (var entries in invalid)
+                Equal<LaunchIdentity?>(null, new TaskbarPinInventory(entries).Resolve(button));
+        }
+
+        private static void GroupedPinResolution()
+        {
+            var owner = TaskbarLaunchWindows.Identity(AppWindow)!.Value;
+            var image = StandardAppWindow.Image(AppWindow)!;
+            var button = new TaskbarItem("Appid: fixture.group", 0, 0, 40, 40);
+            var pin = new TaskbarPinEntry(null, image, true);
+            var group = new TaskbarWindowGroup(new(owner), "fixture.group") { Presented = true };
+            var pins = new TaskbarPinInventory([pin])
+            {
+                PresentedGroupsComplete = true,
+                WindowGroups = [group],
+            };
+            Equal<LaunchIdentity?>(
+                new LaunchIdentity(image.ToUpperInvariant(), false, group.AppId),
+                pins.Resolve(button)
+            );
+            Equal<LaunchIdentity?>(null, (pins with { WindowGroups = [] }).Resolve(button));
+            Equal<LaunchIdentity?>(
+                null,
+                (pins with { PresentedGroupsComplete = false }).Resolve(button)
+            );
+            var stale = group with { Key = new(owner with { Thread = owner.Thread + 1 }) };
+            Equal<LaunchIdentity?>(null, (pins with { WindowGroups = [stale] }).Resolve(button));
         }
 
         private static void SupplementalStartUsesOnlyMatchingTarget(LaunchIdentity app)
