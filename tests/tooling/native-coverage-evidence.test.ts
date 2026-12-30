@@ -30,7 +30,7 @@ void test(
     <module name="$name.dll"><source_files>
       <source_file id="0" path="D:\repo\native-helper\$first"/>
       <source_file id="1" path="D:\repo\$root\$second"/>
-    </source_files><functions><function><ranges>
+    </source_files><functions><function type_name="TaskbarQuery" name="RunWorker(int, bool)"><ranges>
       <range source_id="0" covered="yes"/><range source_id="1" covered="yes"/>
     </ranges></function></functions></module>
 "@
@@ -51,6 +51,12 @@ void test(
   RequireFailure 'sonar-observer-coverage.xml'
   "<results><modules>$observer</modules></results>" | Set-Content -LiteralPath $callbacks
   & $verify -Directory $dir
+
+  # Retain all covered files while removing the worker entry. A parent-only hit must fail.
+  $validNative = Get-Content -LiteralPath $native -Raw
+  $validNative.Replace('RunWorker(int, bool)', 'SelfTest()') | Set-Content -LiteralPath $native
+  RequireFailure 'TaskbarQuery.cs'
+  Set-Content -LiteralPath $native -Value $validNative
 
   foreach ($path in @($native, $callbacks)) {
     [xml]$xml = Get-Content -LiteralPath $path -Raw
