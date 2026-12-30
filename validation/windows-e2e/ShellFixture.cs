@@ -108,7 +108,8 @@ internal sealed class ShellFixture(Guid id)
     {
         if (stop.WaitOne(0))
             return 2;
-        if (Window is var existing && existing != 0 && !AdditionalWindowAllowed())
+        var existing = Window;
+        if (existing != 0 && !AdditionalWindowAllowed())
             return SetForegroundWindow(existing) ? 0 : 2;
         if (SetCurrentProcessExplicitAppUserModelID(AppId) != 0)
             return 2;

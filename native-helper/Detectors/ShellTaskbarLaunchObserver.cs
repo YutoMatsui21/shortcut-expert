@@ -32,25 +32,33 @@ internal sealed class ShellTaskbarLaunchObserver(
             .ToArray();
     }
 
+    internal bool OverButton(nint root, Point point) =>
+        layout() is { } current
+        && current.Snapshot.Root == (long)root
+        && current.Snapshot.Hit(point) > 0;
+
     internal ShellLaunchItem? ShiftItem(nint root, Point point)
     {
         var before = (readAtPress ?? layout)();
-        if (before is null || before.Snapshot.Root != (long)root || !before.Fresh(clock()))
+        if (before is null || !ValidTray(before, root))
             return null;
         int slot = before.Snapshot.Hit(point);
         if (slot == 0)
             return null;
         var item = before.Snapshot.Items[slot - 1];
-        if (
-            ShellTaskbarSlot.AppId(item.Id) is not { } id
-            || TaskbarAppClick.IdentifyAppId(id) is not null
-        )
-            return null;
+        return ShiftTarget(before, item);
+    }
+
+    private bool ValidTray(TaskbarLaunchLayout before, nint root) =>
+        before.Snapshot.Root == (long)root && before.Fresh(clock());
+
+    private ShellLaunchItem? ShiftTarget(TaskbarLaunchLayout before, TaskbarItem item)
+    {
         var pins = CurrentRegistration();
-        if (pins?.Resolve(id) is not { } identity)
+        if (pins?.Resolve(item) is not { } identity)
             return null;
         return new(
-            root,
+            before.Snapshot.Root,
             before.Process,
             (int)item.X,
             (int)item.Y,
@@ -73,23 +81,28 @@ internal sealed class ShellTaskbarLaunchObserver(
             return null;
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;
-        var registration = CurrentRegistration();
         var (baseline, usedShellGroup) = CaptureBaseline(identity);
         if (baseline is null)
             return null;
-        var route = item.Route switch
+        var route = LaunchRoute(item.Route);
+        var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route)
+        {
+            BaselineUsedShellGroup = usedShellGroup,
+            VerifiedAtPress = VerifiedPin(identity),
+        };
+        return launch.NeedsPin && !launch.VerifiedAtPress ? null : launch;
+    }
+
+    private bool VerifiedPin(LaunchIdentity identity) =>
+        CurrentRegistration()?.Verifies(identity) == true;
+
+    private static IndependentTaskbarRoute LaunchRoute(StandardAppLaunchRoute route) =>
+        route switch
         {
             StandardAppLaunchRoute.StartClick => IndependentTaskbarRoute.StartClick,
             StandardAppLaunchRoute.TaskbarClick => IndependentTaskbarRoute.TaskbarShiftClick,
             _ => IndependentTaskbarRoute.SearchClick,
         };
-        var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route)
-        {
-            BaselineUsedShellGroup = usedShellGroup,
-            VerifiedAtPress = registration?.Verifies(identity) == true,
-        };
-        return launch.NeedsPin && !launch.VerifiedAtPress ? null : launch;
-    }
 
     private (TaskbarWindowBaseline? Baseline, bool UsedShellGroup) CaptureBaseline(
         LaunchIdentity identity

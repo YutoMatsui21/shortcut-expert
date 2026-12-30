@@ -24,6 +24,8 @@ internal sealed class TaskbarDetector(
         internal bool IsDigitPress => Down && Key is >= 0x30 and <= 0x39;
         internal bool IsWinPress => Down && !Injected && Key is VK_LWIN or VK_RWIN;
         internal bool IsWinChord => WinDown && !Modifiers;
+
+        internal bool MatchesChord(TaskbarKeys keys) => IsWinChord && Shift == keys.Shift;
     }
 
     internal sealed record MouseFacts(
@@ -188,7 +190,7 @@ internal sealed class TaskbarDetector(
             mouse = null;
         }
         int slot = ReadSlot(facts);
-        if (slot != 0 && facts.IsWinChord && facts.Shift == keys.Shift)
+        if (slot != 0 && facts.MatchesChord(keys))
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.W12KeyChordAccepted);
             Add(new("key", slot, snapshot, snapshotAt, snapshotProcess) { Shift = facts.Shift });
@@ -224,10 +226,7 @@ internal sealed class TaskbarDetector(
     {
         if (generation == 0)
             return;
-        if (
-            PossibleTaskbarActivation(facts)
-            && !(facts.Shift && facts.ShellLaunch && facts.Message == WM_LBUTTONUP)
-        )
+        if (PossibleTaskbarActivation(facts))
             NoteTaskbarRelease(facts);
         if (facts.Injected)
         {
@@ -246,7 +245,13 @@ internal sealed class TaskbarDetector(
     }
 
     private bool PossibleTaskbarActivation(MouseFacts facts) =>
-        facts.TaskbarSurface && facts.Message is WM_LBUTTONUP or 0x208;
+        facts.TaskbarSurface
+        && facts.Message switch
+        {
+            WM_LBUTTONUP => !facts.Shift || !facts.ShellLaunch,
+            0x208 => true,
+            _ => false,
+        };
 
     private void NoteTaskbarRelease(MouseFacts input)
     {

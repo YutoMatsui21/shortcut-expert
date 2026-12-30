@@ -193,34 +193,23 @@ internal sealed class ShellTaskbarLaunch(
     {
         if (outcome.Result() is not { } result || result.Window != active)
             return null;
-        if (!result.New)
-            return baseline.Windows.Count == 1
-                ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.ExistingWindow)
-                : null;
-        if (!NeedsPin)
-            return
-                VerifiedAtPress
-                && pinConfirmed
-                && !baseline.Hidden.Contains(active)
-                && outcome.CreatedAfterRelease(active)
-                ? slot.Confirm(
-                    layout,
-                    (releasedAt, now),
-                    route,
-                    ShellTaskbarResult.AdditionalWindow
-                )
-                : null;
+        var kind = Classify(active, result.New, pinConfirmed);
+        return kind is { } value ? slot.Confirm(layout, (releasedAt, now), route, value) : null;
+    }
+
+    private ShellTaskbarResult? Classify(TaskbarWindow active, bool created, bool pinConfirmed)
+    {
+        if (!created)
+            return baseline.Windows.Count == 1 ? ShellTaskbarResult.ExistingWindow : null;
         if (!pinConfirmed)
             return null;
+        if (!NeedsPin)
+            return Additional(active) ? ShellTaskbarResult.AdditionalWindow : null;
         if (baseline.Hidden.Count == 1 && baseline.Hidden.Contains(active))
-            return slot.Confirm(
-                layout,
-                (releasedAt, now),
-                route,
-                ShellTaskbarResult.ExistingWindow
-            );
-        return baseline.Hidden.Count == 0
-            ? slot.Confirm(layout, (releasedAt, now), route, ShellTaskbarResult.NewWindow)
-            : null;
+            return ShellTaskbarResult.ExistingWindow;
+        return baseline.Hidden.Count == 0 ? ShellTaskbarResult.NewWindow : null;
     }
+
+    private bool Additional(TaskbarWindow active) =>
+        VerifiedAtPress && !baseline.Hidden.Contains(active) && outcome.CreatedAfterRelease(active);
 }

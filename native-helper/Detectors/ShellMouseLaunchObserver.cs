@@ -60,6 +60,7 @@ internal sealed class ShellMouseLaunchObserver(
             eligibleApps: taskbarLaunch == null ? null : taskbarLaunch.StartCandidateIds
         );
         start.Start();
+        pointerActiveUntil = clock() + 2000;
         taskbarLaunch?.PollPins(active: true);
         search = new(clock, readSearch, Diagnostic);
         search.Foreground(GetForegroundWindow());
@@ -112,18 +113,19 @@ internal sealed class ShellMouseLaunchObserver(
             return false;
         }
         bool injected = (data.Flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
-        if (!injected && message is WM_LBUTTONDOWN or WM_LBUTTONUP && ShiftClickAllowed())
+        if (injected)
+            return CancelButton();
+        if (message is WM_LBUTTONDOWN or WM_LBUTTONUP && ShiftClickAllowed())
             return ShiftButton(message, data);
-        if (
-            injected
-            || HasModifiers()
-            || click.PressedItem?.Route == StandardAppLaunchRoute.TaskbarClick
-        )
-        {
-            Reset();
-            return false;
-        }
+        if (HasModifiers() || click.PressedItem?.Route == StandardAppLaunchRoute.TaskbarClick)
+            return CancelButton();
         return DispatchButton(message, data);
+    }
+
+    private bool CancelButton()
+    {
+        Reset();
+        return false;
     }
 
     private bool ShiftClickAllowed() =>
@@ -170,8 +172,11 @@ internal sealed class ShellMouseLaunchObserver(
         };
     }
 
+    private long pointerActiveUntil;
+
     private void PointerMoved(Point point)
     {
+        pointerActiveUntil = clock() + 750;
         start?.Move(RootAt(point), point);
         if (hit?.Item is { } previous && !previous.Contains(point))
             hit = null;
@@ -447,8 +452,7 @@ internal sealed class ShellMouseLaunchObserver(
         long now = clock();
         start?.Poll();
         search?.Poll();
-        // A Shift click can arrive before the first hover or modifier poll.
-        taskbarLaunch?.PollPins(active: true);
+        taskbarLaunch?.PollPins(NeedsLaunchInventory(now));
         if (context != ShellContextSource.None && now - contextAt > 10000)
             Reset();
         TakeSample(now);
@@ -456,6 +460,18 @@ internal sealed class ShellMouseLaunchObserver(
             ConfirmActive();
         PollShellReader(now);
     }
+
+    private bool NeedsLaunchInventory(long now) =>
+        now <= pointerActiveUntil
+        || shiftOnly?.Invoke() == true
+        || click.Taskbar is not null
+        || start is { Root: not 0 }
+        || search is { Root: not 0 }
+        || PointerOverButton();
+
+    private bool PointerOverButton() =>
+        GetPhysicalCursorPos(out Point point)
+        && taskbarLaunch?.OverButton(RootAt(point), point) == true;
 
     private void PollShellReader(long now)
     {

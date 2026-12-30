@@ -102,8 +102,9 @@ internal sealed class TaskbarInputObserver(
 
     internal void DedicatedKeyLaunch(StandardApp app) => detector.DedicatedKeyLaunch(app);
 
-    internal void Mouse(nint message, Point point, uint flags, uint time, bool shellLaunch = false)
+    internal void Mouse(RawMouseEvent input)
     {
+        var (_, _, message, point, flags, time, shellLaunch) = input;
         if (generation == 0)
             return;
         bool injected = (flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;

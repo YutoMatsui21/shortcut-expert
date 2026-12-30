@@ -204,20 +204,12 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
                     await acceptance.Start();
                 try
                 {
-                    if (route.Contains("shift-", StringComparison.Ordinal))
-                        slot = await pin.OpenAdditional(
-                            route.Contains("shift-key-", StringComparison.Ordinal)
-                        );
-                    else
-                        await menu.ClickTaskbarApp(acceptance, async () => slot = await pin.Slot());
+                    slot = await ActivatePinned(pin, menu, acceptance);
                     Stage = "shell-taskbar-foreground";
                     await Until(() =>
                     {
-                        var active = GetForegroundWindow();
                         windowSeen |= App.Window != 0;
-                        if (additional)
-                            return App.Owns(active) && active != expected && App.Owns(expected);
-                        return App.Owns(active) && (!existing || active == expected);
+                        return PinnedWindowActive(expected, existing, additional);
                     });
                     activated = true;
                     await Task.Delay(1000);
@@ -247,6 +239,29 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             pinnedFixtureStatus = menu.PinnedFixtureStatus,
         };
         return failure ?? removed;
+    }
+
+    private bool PinnedWindowActive(nint expected, bool existing, bool additional)
+    {
+        var active = GetForegroundWindow();
+        if (!App.Owns(active))
+            return false;
+        if (additional)
+            return active != expected && App.Owns(expected);
+        return !existing || active == expected;
+    }
+
+    private async Task<int> ActivatePinned(
+        TaskbarPin pin,
+        LaunchMenu menu,
+        SearchLaunchAcceptance? acceptance
+    )
+    {
+        if (route.Contains("shift-", StringComparison.Ordinal))
+            return await pin.OpenAdditional(route.Contains("shift-key-", StringComparison.Ordinal));
+        int slot = 0;
+        await menu.ClickTaskbarApp(acceptance, async () => slot = await pin.Slot());
+        return slot;
     }
 
     private async Task<nint> PrepareTaskbarFixture(

@@ -442,8 +442,7 @@ function systemToolPassed(route, tool) {
 
 export function shellPassed(route, proof) {
   if (proof?.code !== 0 || !returnedSafely(proof)) return false;
-  if (route.startsWith("os-start-") || route.startsWith("os-shift-"))
-    return startOsPassed(route, proof);
+  if (/^os-(?:start|shift)-/.test(route)) return startOsPassed(route, proof);
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
   if (route === "search-settings-read")
     return (

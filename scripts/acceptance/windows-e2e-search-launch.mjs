@@ -45,15 +45,15 @@ function shellTaskbarLaunchPassed(route, { launch, taskbar }, results) {
       proof,
       launch.slot,
       shellProofRoute(route),
-      route.endsWith("-additional-click")
-        ? "additional-window"
-        : existing
-          ? "existing-window"
-          : "new-window",
+      expectedResult(route),
     )
   );
 }
 
+function expectedResult(route) {
+  if (route.endsWith("-additional-click")) return "additional-window";
+  return route.endsWith("-existing-click") ? "existing-window" : "new-window";
+}
 function matchingTaskbarResult(proof, slot, route, expected) {
   return (
     proof.kind === "taskbar" &&
@@ -108,19 +108,8 @@ async function recordSearchLaunch(data, messages, route, expectedShortcut) {
     resolve("src/main/storage-worker.ts"),
   );
   const notifications = [];
-  const date = new Intl.DateTimeFormat("sv-SE").format(new Date());
-  const coach = new DurableCoach({
-    repository,
-    session: repository.session,
-    date: () => date,
-    now: () => performance.now(),
-    capabilities: () => [],
-    changed: () => {},
-    notify: async ({ operation, shortcut }) => {
-      notifications.push({ operation, shortcut });
-      return true;
-    },
-  });
+  const { coach, date } = createCoach(repository, notifications);
+
   try {
     await coach.initialize();
     coach.begin(1);
@@ -130,10 +119,7 @@ async function recordSearchLaunch(data, messages, route, expectedShortcut) {
     }
     const counts = (await repository.load(date)).counts[date] ?? {};
     const passed = route.startsWith("shift-key-")
-      ? Object.keys(counts).length === 1 &&
-        counts.W18?.mouse === 0 &&
-        counts.W18?.key === 1 &&
-        notifications.length === 0
+      ? soleKeyRecord(counts, notifications)
       : soleShellRecord(counts, expected) &&
         soleShellNotice(notifications, expected, expectedShortcut);
     return { counts, notifications, passed };
@@ -142,6 +128,14 @@ async function recordSearchLaunch(data, messages, route, expectedShortcut) {
   }
 }
 
+function soleKeyRecord(counts, notifications) {
+  return (
+    Object.keys(counts).length === 1 &&
+    counts.W18?.mouse === 0 &&
+    counts.W18?.key === 1 &&
+    notifications.length === 0
+  );
+}
 function soleShellRecord(counts, expected) {
   return (
     Object.keys(counts).length === 1 &&
@@ -156,4 +150,21 @@ function soleShellNotice(notifications, expected, shortcut) {
     notifications[0].operation === expected &&
     (shortcut === null || notifications[0].shortcut === shortcut)
   );
+}
+
+function createCoach(repository, notifications) {
+  const date = new Intl.DateTimeFormat("sv-SE").format(new Date());
+  const coach = new DurableCoach({
+    repository,
+    session: repository.session,
+    date: () => date,
+    now: () => performance.now(),
+    capabilities: () => [],
+    changed: () => {},
+    notify: async ({ operation, shortcut }) => {
+      notifications.push({ operation, shortcut });
+      return true;
+    },
+  });
+  return { coach, date };
 }

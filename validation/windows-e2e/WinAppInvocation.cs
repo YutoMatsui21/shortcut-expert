@@ -54,7 +54,9 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
             return 1;
         try
         {
-            if (!Current() || !E2EWin32.GetCursorPos(out var cursor) || cursor != point)
+            if (!Current())
+                return 1;
+            if (!E2EWin32.GetCursorPos(out var cursor) || cursor != point)
                 return 1;
             if (!E2EWin32.SendPointer(null, 2))
                 return 1;
