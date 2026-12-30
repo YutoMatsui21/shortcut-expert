@@ -250,6 +250,10 @@ test("Electron cache is set before loading and Smoke runs separately from the te
   assert.match(result.stdout, /COACH_SMOKE_OK/);
   assert.match(result.stdout, /--coach-smoke/);
   assert.doesNotMatch(result.stdout, /--storage-smoke/);
+  checkFixtureBoots(root, env);
+});
+
+function checkFixtureBoots(root: string, env: NodeJS.ProcessEnv) {
   const detailed = spawnSync(
     process.execPath,
     [join(root, "scripts/test/smoke.mjs"), "--fixture-e2e"],
@@ -277,4 +281,4 @@ test("Electron cache is set before loading and Smoke runs separately from the te
       ["--storage-smoke", "--activation-smoke", "--activation-failure-smoke"],
     ],
   );
-});
+}

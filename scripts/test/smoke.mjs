@@ -44,27 +44,28 @@ for (const suite of plan) {
   runSuite(suite);
 }
 
-function runSuite(suite) {
-  const migration = suite === "migration";
-  const activation = suite === "activation";
+function suiteOptions(suite) {
   const options = [
-    migration
+    suite === "migration"
       ? "--migration-smoke"
       : suite === "smoke"
         ? "--coach-smoke"
         : "--storage-smoke",
   ];
-  if (activation) options.push("--activation-smoke");
+  if (suite === "activation") options.push("--activation-smoke");
   if (suite === "settings") options.push("--settings-smoke");
   if (suite === "comparison") options.push("--comparison-smoke");
-  const args = packaged ? options : [resolve("."), ...options];
+  return options;
+}
+
+function seedFixture(suite) {
   mkdirSync(resolve(".tools/tests"), { recursive: true });
   environment.COACH_TEST_DATA_DIR = mkdtempSync(
     join(resolve(".tools/tests"), "coach-"),
   );
   delete environment.ELECTRON_RUN_AS_NODE;
   delete environment.ELECTRON_RENDERER_URL;
-  if (migration) {
+  if (suite === "migration") {
     writeFileSync(
       join(environment.COACH_TEST_DATA_DIR, "counts.json"),
       '  {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5},"W09":{"mouse":100,"key":100}}}}\n',
@@ -74,55 +75,66 @@ function runSuite(suite) {
       '{"schemaVersion":1,"muted":["W03","W09"],"opened":true}',
     );
   }
-  if (activation)
+  if (suite === "activation")
     writeFileSync(
       join(environment.COACH_TEST_DATA_DIR, "settings.json"),
       '{"schemaVersion":1,"muted":[],"opened":true}',
     );
-  if (suite === "comparison") {
-    const today = new Date();
-    const day = (offset) => {
-      const date = new Date(today);
-      date.setDate(date.getDate() - offset);
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    };
-    writeFileSync(
-      join(environment.COACH_TEST_DATA_DIR, "counts.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        days: {
-          [day(0)]: {
-            W02: { mouse: 0, key: 2 },
-            W06: { mouse: 1, key: 0 },
-            W11: { mouse: 1, key: 3 },
-          },
-          [day(7)]: {
-            W04: { mouse: 2, key: 0 },
-            W07: { mouse: 1, key: 0 },
-            W11: { mouse: 1, key: 1 },
-          },
+  if (suite === "comparison") seedComparison();
+}
+
+function seedComparison() {
+  const today = new Date();
+  const day = (offset) => {
+    const date = new Date(today);
+    date.setDate(date.getDate() - offset);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+  writeFileSync(
+    join(environment.COACH_TEST_DATA_DIR, "counts.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      days: {
+        [day(0)]: {
+          W02: { mouse: 0, key: 2 },
+          W06: { mouse: 1, key: 0 },
+          W11: { mouse: 1, key: 3 },
         },
-      }),
-    );
-  }
-  for (let boot = 0; boot < (activation ? 5 : migration ? 2 : 1); boot++) {
-    const bootArgs =
-      !activation || boot === 0
-        ? args
-        : boot === 4
-          ? [...args, "--activation-failure-smoke"]
-          : boot === 3
-            ? [...args, "--login-startup-smoke"]
-            : [
-                ...args,
-                "--activation-stopped-smoke",
-                ...(boot === 2 ? ["--login-startup-smoke"] : []),
-              ];
+        [day(7)]: {
+          W04: { mouse: 2, key: 0 },
+          W07: { mouse: 1, key: 0 },
+          W11: { mouse: 1, key: 1 },
+        },
+      },
+    }),
+  );
+}
+
+function bootSequence(suite) {
+  if (suite === "migration") return [[], []];
+  if (suite !== "activation") return [[]];
+  const stopped = "--activation-stopped-smoke";
+  const login = "--login-startup-smoke";
+  return [
+    [],
+    [stopped],
+    [stopped, login],
+    [login],
+    ["--activation-failure-smoke"],
+  ];
+}
+
+function runSuite(suite) {
+  seedFixture(suite);
+  const options = suiteOptions(suite);
+  const args = packaged ? options : [resolve("."), ...options];
+  for (const [boot, extra] of bootSequence(suite).entries()) {
+    const bootArgs = [...args, ...extra];
     const result = spawnSync(executable, bootArgs, {
       // STARTUPINFO's hidden show state overrides the first ShowWindow on Windows.
       // Activation checks must observe the app's actual initial display request.
       encoding: "utf8",
-      windowsHide: !activation,
+      windowsHide: suite !== "activation",
       timeout: 30_000,
       maxBuffer: 65_536,
       env: environment,

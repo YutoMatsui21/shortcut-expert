@@ -23,7 +23,7 @@ export class StorageChecks {
     const generation = await observer.start();
     coach.begin(generation);
     coach.pauseNotifications(false);
-    const before = coach.snapshot().counts[localDate()]?.W03?.mouse ?? 0;
+    const before = mouseCount(coach);
     const offset = this.noticeResults.length;
     for (let sequence = 1; sequence <= 3; sequence++) {
       await observer.inject({
@@ -37,7 +37,7 @@ export class StorageChecks {
     }
     await coach.idle();
     const results = this.noticeResults.slice(offset);
-    if (coach.snapshot().counts[localDate()]?.W03?.mouse !== before + 3)
+    if (mouseCount(coach) !== before + 3)
       throw new Error("standard-notification-fixture");
     if (!noticesDelivered(results))
       throw new Error("standard-notification-fixture");
@@ -82,6 +82,10 @@ export class StorageChecks {
         }),
     );
   }
+}
+
+function mouseCount(coach: ValidationContext["coach"]) {
+  return coach.snapshot().counts[localDate()]?.W03?.mouse ?? 0;
 }
 
 function exitWasCancelled(context: ValidationContext) {
