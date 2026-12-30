@@ -76,6 +76,8 @@ node scripts/test/test.mjs native --file=native/native-operation-policy.test.ts
 
 `--file=`は`tests/`からの相対パス、またはsuite内で一意のファイル名を指定する。同名が複数ある場合は相対パスを使う。探索は再帰的に行い、`native/`配下がnative、それ以外がunitとなる（`support/`・`fixtures/`・生成物の`bin/`・`obj/`は探索対象外）。`--test-reporter=spec|tap|dot`と`--test-concurrency=1|2|4|8`も利用できる。**絞り込みの成功を全件合格とは扱わない。** `test:coverage`はimport済みNode対象だけで、RendererやC#を含む全体coverageではない。
 
+WindowsのCIと同じC#計測は `npm.cmd run test:native:coverage` で実行する。PowerShell 7、.NET SDK、Visual Studioのx64 Cビルドツールが必要。通常の `test:native` は既存のNode試験を実行し、計測コマンドでは同じ全件に加え、コールバックを隔離するObserver専用試験を実行する。[カバレッジの収集と検査](development-tools.md)
+
 テストは`operations/`（操作の検出・分類）、`records/`（集計・学習状態）、`storage/`（保存・移行・復旧）、`app/{lifecycle,window,ipc,notifications}/`（アプリ境界）、`native/`（helper連携、C# policyは`policy/`）、`integration/`（結合・受入基盤）、`tooling/`（開発補助）へ配置する。共通補助は`support/`、fixtureは`fixtures/`を使う。ファイル名はkebab-caseで検証対象と振る舞いを表す。
 
 ## 4. 検証の種類と限界

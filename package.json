@@ -14,6 +14,7 @@
     "typecheck": "node scripts/dev/dev-run.mjs tsc --noEmit",
     "test": "npm run test:unit && npm run test:native",
     "test:unit": "node scripts/test/test.mjs unit",
+    "test:native:coverage": "npm run helper:build && pwsh -NoProfile -File scripts/test/native-coverage.ps1",
     "test:native": "npm run helper:build && node scripts/test/test.mjs native",
     "test:coverage": "node scripts/test/test.mjs unit --coverage",
     "helper:build": "node scripts/dev/build-helper.mjs",
