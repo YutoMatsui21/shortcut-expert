@@ -24,37 +24,67 @@ export const searchLaunchCodes = Object.fromEntries(
     ]),
   ),
 );
+for (const surface of surfaces)
+  for (const result of ["cold", "existing"])
+    searchLaunchCodes[`${surface}-taskbar-${result}-click`] = "W12";
+
+function shellTaskbarLaunchPassed(route, { launch, taskbar }, results) {
+  const existing = route.endsWith("-existing-click");
+  const [proof] = results;
+  return (
+    launch.activated === true &&
+    launch.existing === existing &&
+    taskbar?.pinned === true &&
+    taskbar.restored === true &&
+    (!route.startsWith("start-pinned-") || launch.startPinRestored === true) &&
+    results.length === 1 &&
+    matchingTaskbarResult(proof, launch.slot, shellProofRoute(route), existing)
+  );
+}
+
+function matchingTaskbarResult(proof, slot, route, existing) {
+  return (
+    proof.kind === "taskbar" &&
+    proof.route === route &&
+    proof.slot === slot &&
+    proof.result === (existing ? "existing-window" : "new-window")
+  );
+}
+
+function shellProofRoute(route) {
+  return route.startsWith("start-") ? "start-click" : "search-click";
+}
 
 export function searchLaunchPassed(route, proof) {
   if (proof.launch?.via !== route) return false;
-  if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
-    return false;
   const candidates = proof.launch.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1) return false;
-  const [candidate] = candidates;
-  const expectedRoute = route.startsWith("start-")
-    ? "start-click"
-    : "search-click";
-  return (
-    candidate.evidence?.results?.some(
-      (item) =>
-        item.route === expectedRoute && item.kind === "standard-app-launch",
-    ) === true
+  const results = candidates[0].evidence?.results ?? [];
+  if (searchLaunchCodes[route] === "W12")
+    return shellTaskbarLaunchPassed(route, proof, results);
+  if (proof.systemTool?.opened !== true || proof.systemTool.closed !== true)
+    return false;
+  return results.some(
+    (item) =>
+      item.route === shellProofRoute(route) &&
+      item.kind === "standard-app-launch",
   );
 }
 
 export async function checkSearchRecord(config, route, report) {
+  const slot = report.shell.launch.slot;
   const messages = report.shell.launch.candidates;
   delete report.shell.launch.candidates;
   report.records = await recordSearchLaunch(
     resolve(config.work, `${route}-${report.iteration}`),
     messages,
     searchLaunchCodes[route],
+    slot === undefined ? null : `Win + ${slot === 10 ? 0 : slot}`,
   );
   return report.records.passed;
 }
 
-async function recordSearchLaunch(data, messages, expected) {
+async function recordSearchLaunch(data, messages, expected, expectedShortcut) {
   await mkdir(data);
   const repository = new SqliteRepository(
     data,
@@ -69,8 +99,8 @@ async function recordSearchLaunch(data, messages, expected) {
     now: () => performance.now(),
     capabilities: () => [],
     changed: () => {},
-    notify: async ({ operation }) => {
-      notifications.push(operation);
+    notify: async ({ operation, shortcut }) => {
+      notifications.push({ operation, shortcut });
       return true;
     },
   });
@@ -83,13 +113,26 @@ async function recordSearchLaunch(data, messages, expected) {
     }
     const counts = (await repository.load(date)).counts[date] ?? {};
     const passed =
-      Object.keys(counts).length === 1 &&
-      counts[expected]?.mouse === 1 &&
-      counts[expected]?.key === 0 &&
-      notifications.length === 1 &&
-      notifications[0] === expected;
+      soleShellRecord(counts, expected) &&
+      soleShellNotice(notifications, expected, expectedShortcut);
     return { counts, notifications, passed };
   } finally {
     await repository.close();
   }
+}
+
+function soleShellRecord(counts, expected) {
+  return (
+    Object.keys(counts).length === 1 &&
+    counts[expected]?.mouse === 1 &&
+    counts[expected]?.key === 0
+  );
+}
+
+function soleShellNotice(notifications, expected, shortcut) {
+  return (
+    notifications.length === 1 &&
+    notifications[0].operation === expected &&
+    (shortcut === null || notifications[0].shortcut === shortcut)
+  );
 }

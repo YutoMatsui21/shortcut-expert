@@ -5,9 +5,13 @@ using static ShortcutExpert.Detection.ShellAutomationTree;
 
 namespace ShortcutExpert.Detection;
 
-internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : IDisposable
+internal sealed class ShellSearchInspection(
+    Func<Reference>? connect = null,
+    RegisteredLaunchApps? catalog = null
+) : IDisposable
 {
     private Reference api;
+    private RegisteredLaunchApps registrations = catalog ?? new();
 
     private readonly record struct Surface(nint Root, uint Process, Rectangle Bounds);
 
@@ -17,7 +21,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
     {
         var reader = new ShellSearchInspection();
         var changes = new ShellSearchChanges();
-        return UiaWorker.Run(parent, ReadCommand, Cleanup);
+        return UiaWorker.Run(parent, command => reader.ReadCommand(command, changes), Cleanup);
 
         void Cleanup()
         {
@@ -30,43 +34,70 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
                 reader.Dispose();
             }
         }
+    }
 
-        object ReadCommand(string command)
+    internal Reply ReadCommand(string command, ShellSearchChanges changes)
+    {
+        try
         {
-            try
-            {
-                if (Parse(command) is not { } request)
-                    return new Reply(null);
-                var (root, id) = request;
-                if (root == 0)
-                {
-                    changes.Reset();
-                    return new Reply(null);
-                }
-                if (SearchWindow(root) is not { } surface)
-                    return new Reply(null);
-                return new Reply(
-                    reader.ReadView(
-                        surface,
-                        (client, document, area) => changes.Observe(client, document, area, id)
-                    )
-                );
-            }
-            catch (Exception)
-            {
-                return new Reply(null);
-            }
+            if (Parse(command) is not { } request)
+                return new(null);
+            var (root, id, mode) = request;
+            if (root == 0)
+                return Detach(changes);
+            if (SearchWindow(root) is not { } surface)
+                return new(null);
+            Func<nint, nint, nint, bool>? watch =
+                mode == ReadMode.Supplement
+                    ? null
+                    : (client, document, area) => changes.Observe(client, document, area, id);
+            var catalog = mode == ReadMode.Dedicated ? null : registrations;
+            return new(ReadView(surface, watch, catalog));
+        }
+        catch (Exception)
+        {
+            return new(null);
         }
     }
 
-    private static (nint Root, Guid Signal)? Parse(string command)
+    private Reply Detach(ShellSearchChanges changes)
     {
-        if (command.Split(' ') is not [var value, var signal])
-            return null;
-        if (!long.TryParse(value, out var handle))
-            return null;
-        return Guid.TryParseExact(signal, "N", out var id) ? ((nint)handle, id) : null;
+        changes.Reset();
+        registrations.Dispose();
+        registrations = new();
+        return new(null);
     }
+
+    private enum ReadMode
+    {
+        Dedicated,
+        GenericGuarded,
+        Supplement,
+    }
+
+    private static (nint Root, Guid Signal, ReadMode Mode)? Parse(string command)
+    {
+        string[] fields = command.Split(' ');
+        if (CommandMode(fields) is not { } mode)
+            return null;
+        return ParseEndpoint(fields[0], fields[1]) is { } endpoint
+            ? (endpoint.Root, endpoint.Signal, mode)
+            : null;
+    }
+
+    private static ReadMode? CommandMode(string[] fields) =>
+        fields switch
+        {
+            [_, _] => ReadMode.Dedicated,
+            [_, _, "generic"] => ReadMode.GenericGuarded,
+            [_, _, "supplement"] => ReadMode.Supplement,
+            _ => null,
+        };
+
+    private static (nint Root, Guid Signal)? ParseEndpoint(string root, string signal) =>
+        long.TryParse(root, out long handle) && Guid.TryParseExact(signal, "N", out var id)
+            ? ((nint)handle, id)
+            : null;
 
     private static Surface? SearchWindow(nint root)
     {
@@ -86,11 +117,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             )
             : null;
 
-    internal ShellLaunchHit Read(ShellLaunchTarget target)
+    internal ShellLaunchHit Read(ShellLaunchTarget target, bool includeOtherApps = false)
     {
         if (WindowBounds(target.Root, target.Process) is not { } surface)
             return ShellLaunchHit.Unresolved();
-        var view = ReadView(surface);
+        var view = ReadView(surface, catalog: includeOtherApps ? registrations : null);
         if (view is null)
             return ShellLaunchHit.Unresolved();
         var item = view.At(target.Point);
@@ -101,7 +132,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
             : ShellLaunchHit.Unresolved(ShellReadStage.VerifiedItem);
     }
 
-    private ShellSearchView? ReadView(Surface surface, Func<nint, nint, nint, bool>? observe = null)
+    private ShellSearchView? ReadView(
+        Surface surface,
+        Func<nint, nint, nint, bool>? observe = null,
+        RegisteredLaunchApps? catalog = null
+    )
     {
         if (api.Value == 0)
             api = connect?.Invoke() ?? Connect(useAutomation8: true);
@@ -111,7 +146,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         if (surface.Bounds.IsEmpty)
             return null;
         using var walker = Walker(api.Value, RawView);
-        var tree = new SearchBranch(api.Value, walker.Value);
+        var tree = new SearchBranch(api.Value, walker.Value, catalog);
         using var box = tree.Find(window, IsSearchBox);
         if (box.Value == 0 || Owner(box.Value) != surface.Process)
         {
@@ -156,7 +191,7 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
     private static bool ResultsList(nint node) =>
         Type(node) == 50008 && Text(node, 45) == "listbox" && Label(node) is "Results" or "結果";
 
-    private sealed class SearchBranch(nint api, nint walker)
+    private sealed class SearchBranch(nint api, nint walker, RegisteredLaunchApps? registrations)
     {
         private readonly ShellSearchBudget budget = new();
 
@@ -187,10 +222,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         {
             if (list.Value == 0)
                 return null;
-            using var scan = new ShellSearchRows(walker, surface.Bounds, budget);
-            return
-                scan.Read(list.Value, 0)
-                && new ShellSearchActions(api, walker).Read(document, list, scan)
+            using var scan = new ShellSearchRows(walker, surface.Bounds, budget, registrations);
+            if (!scan.Read(list.Value, 0))
+                return null;
+            scan.ReadGeneric();
+            return new ShellSearchActions(api, walker).Read(document, list, scan)
                 ? new(surface.Root.ToInt64(), surface.Process, scan.Rows.ToArray())
                 : null;
         }
@@ -208,7 +244,11 @@ internal sealed class ShellSearchInspection(Func<Reference>? connect = null) : I
         return new(pane);
     }
 
-    public void Dispose() => api.Dispose();
+    public void Dispose()
+    {
+        registrations.Dispose();
+        api.Dispose();
+    }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ReadPointer(nint element, out nint result);

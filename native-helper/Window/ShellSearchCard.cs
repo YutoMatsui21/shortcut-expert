@@ -16,9 +16,17 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
         Rectangle bounds
     )
     {
-        if (ShellSearchApp.CardApp(caption, section) is not { } app || !Enabled(row))
+        var app = ShellSearchApp.CardApp(caption, section);
+        return app is { } known
+            ? FindButton(row, bounds, label => ShellSearchApp.TitleApp(label) == known)
+            : default;
+    }
+
+    internal Reference FindButton(nint row, Rectangle bounds, Func<string, bool> titleMatches)
+    {
+        if (!Enabled(row))
             return default;
-        using var buttons = MatchingButtons(row, app, bounds).GetEnumerator();
+        using var buttons = MatchingButtons(row, titleMatches, bounds).GetEnumerator();
         if (!buttons.MoveNext())
             return default;
         var (match, area, elementBounds) = buttons.Current;
@@ -42,7 +50,7 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
 
     private IEnumerable<(nint Button, Rectangle Area, Rectangle ElementBounds)> MatchingButtons(
         nint row,
-        StandardApp app,
+        Func<string, bool> titleMatches,
         Rectangle bounds
     )
     {
@@ -50,24 +58,24 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
         {
             if (!budget.Take(0))
                 yield break;
-            if (!IsLaunchButton(button, app))
+            if (!IsLaunchButton(button, titleMatches))
                 continue;
             var elementBounds = Rectangle(button);
             var area = System.Drawing.Rectangle.Intersect(bounds, elementBounds);
-            if (area.Width > 0 && area.Height > 0 && HasTitle(button, app, area, 1))
+            if (area.Width > 0 && area.Height > 0 && HasTitle(button, titleMatches, area, 1))
                 yield return (button, area, elementBounds);
         }
     }
 
-    private static bool IsLaunchButton(nint node, StandardApp app) =>
+    private static bool IsLaunchButton(nint node, Func<string, bool> titleMatches) =>
         Type(node) == ButtonType
         && Text(node, 45) == "button"
-        && ShellSearchApp.TitleApp(Label(node)) == app
+        && titleMatches(Label(node))
         && Enabled(node)
         && !Offscreen(node)
         && Invokable(node);
 
-    private bool HasTitle(nint node, StandardApp app, Rectangle bounds, int depth)
+    private bool HasTitle(nint node, Func<string, bool> titleMatches, Rectangle bounds, int depth)
     {
         foreach (var child in Children(walker, node))
         {
@@ -75,18 +83,22 @@ internal sealed class ShellSearchCard(nint walker, ShellSearchBudget budget)
                 return false;
             if (Offscreen(child))
                 continue;
-            if (TitleNode(child, app, bounds, depth))
+            if (TitleNode(child, titleMatches, bounds, depth))
                 return true;
         }
         return false;
     }
 
-    private bool TitleNode(nint child, StandardApp app, Rectangle bounds, int depth) =>
+    private bool TitleNode(
+        nint child,
+        Func<string, bool> titleMatches,
+        Rectangle bounds,
+        int depth
+    ) =>
         Type(child) switch
         {
-            50020 => ShellSearchApp.TitleApp(Label(child)) == app
-                && bounds.IntersectsWith(Rectangle(child)),
-            50026 => HasTitle(child, app, bounds, depth + 1),
+            50020 => titleMatches(Label(child)) && bounds.IntersectsWith(Rectangle(child)),
+            50026 => HasTitle(child, titleMatches, bounds, depth + 1),
             _ => false,
         };
 }

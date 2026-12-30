@@ -94,6 +94,7 @@ internal sealed class FixtureGesture(
     internal bool CancelsSwitch => Switcher && Events.Contains(0x1b);
     internal bool Overlay { get; set; }
     internal TaskbarPointReader? TaskbarPoint { get; set; }
+    internal TaskbarPointReader? ShellTaskbarSlot { get; set; }
     internal Func<bool>? SearchPointCurrent { get; init; }
     internal int? WheelDelta { get; init; }
     internal StartRecovery? StartRecovery { get; set; }
@@ -204,8 +205,8 @@ internal sealed class FixtureGesture(
             [.. keys, .. keys.Reverse().Select(key => -key)]
         );
 
-    internal static FixtureGesture ScrollStart(Point point, nint window) =>
-        new("", [(int)MouseMessage.Wheel], point) { WheelDelta = -480, PointerWindow = window };
+    internal static FixtureGesture ScrollStart(Point point, nint window, short delta = -480) =>
+        new("", [(int)MouseMessage.Wheel], point) { WheelDelta = delta, PointerWindow = window };
 
     internal static FixtureGesture Click(FixtureAction action, Point point)
     {

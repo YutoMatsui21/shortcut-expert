@@ -330,7 +330,13 @@ export async function runShell(config, shellRoute, report, measure) {
     await driver.expect("awaiting-activation");
     const activation = await config.grant(driver.pid);
     if (!measure) {
-      await driver.expect("shell-passed", activation, 90_000);
+      // The pinned Start routes register and remove a fixture in two shell surfaces.
+      const pinnedStart = /^(?:os-)?start-pinned-taskbar-/.test(shellRoute);
+      await driver.expect(
+        "shell-passed",
+        activation,
+        pinnedStart ? 150_000 : 90_000,
+      );
     } else {
       const { token } = await driver.expect("pinned", activation, 35_000);
       reason = await measure({
@@ -420,8 +426,23 @@ function launchPassed(route, proof) {
   );
 }
 
+function startOsPassed(route, { launch, taskbar }) {
+  return (
+    launch?.via === route &&
+    launch.activated === true &&
+    launch.existing === route.endsWith("-existing-click") &&
+    taskbar?.restored === true &&
+    (!route.startsWith("os-start-pinned-") || launch.startPinRestored === true)
+  );
+}
+
+function systemToolPassed(route, tool) {
+  return tool?.route === route && confirmed(tool, "opened", "closed");
+}
+
 export function shellPassed(route, proof) {
   if (proof?.code !== 0 || !returnedSafely(proof)) return false;
+  if (route.startsWith("os-start-")) return startOsPassed(route, proof);
   if (route.startsWith("guard-")) return guardPassed(route, proof.guard);
   if (route === "search-settings-read")
     return (
@@ -430,10 +451,7 @@ export function shellPassed(route, proof) {
     );
   if (route in searchLaunchCodes) return searchLaunchPassed(route, proof);
   if (["settings", "explorer", "task-manager"].includes(route))
-    return (
-      proof.systemTool?.route === route &&
-      confirmed(proof.systemTool, "opened", "closed")
-    );
+    return systemToolPassed(route, proof.systemTool);
   return launchPassed(route, proof);
 }
 

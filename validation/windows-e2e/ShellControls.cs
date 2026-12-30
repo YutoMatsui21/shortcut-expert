@@ -150,7 +150,8 @@ internal sealed class ShellControls(string cli)
     {
         try
         {
-            await Run(window, ["scroll-into-view", item.Name!, "--type", "ListItem"]);
+            var selector = string.IsNullOrEmpty(item.AutomationId) ? item.Name! : item.AutomationId;
+            await Run(window, ["scroll-into-view", selector, "--type", "ListItem"]);
             return true;
         }
         catch (InvalidOperationException)

@@ -77,12 +77,17 @@ function closeProof(value: ObjectValue): boolean {
     nullableBounds(value.monitor)
   );
 }
+function shellTaskbarRoute(value: ObjectValue): boolean {
+  return oneOf(value.route, "start-click search-click");
+}
 function taskbarProof(value: ObjectValue): boolean {
+  const shell = shellTaskbarRoute(value);
   return (
     integer(value.slot, 10, 1) &&
     value.mappingConfirmed === true &&
     integer(value.snapshotAgeMs, 750) &&
-    integer(value.confirmationAgeMs, 2500) &&
+    integer(value.confirmationAgeMs, shell ? 5000 : 2500) &&
+    (!shell || oneOf(value.result, "new-window existing-window")) &&
     nullableBounds(value.monitor)
   );
 }
@@ -139,9 +144,12 @@ const operationProofs = {
     verify: closeProof,
   },
   taskbar: {
-    fields:
-      "kind route slot mappingConfirmed snapshotAgeMs confirmationAgeMs monitor",
-    mouseRoutes: "taskbar-click",
+    fields: (value: ObjectValue) => {
+      const base =
+        "kind route slot mappingConfirmed snapshotAgeMs confirmationAgeMs monitor";
+      return shellTaskbarRoute(value) ? base + " result" : base;
+    },
+    mouseRoutes: "taskbar-click start-click search-click",
     keyRoutes: "win-digit",
     verify: taskbarProof,
   },

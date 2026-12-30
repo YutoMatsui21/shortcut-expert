@@ -55,3 +55,90 @@ void test("the new shell click cases require the route used by the native proof"
     }
   }
 });
+
+void test("a shell W12 fixture requires the expected outcome, slot and restoration", () => {
+  const via = "search-taskbar-existing-click";
+  const base = {
+    code: 0,
+    interrupted: false,
+    releaseUnconfirmed: false,
+    foregroundRestored: true,
+    shellRestored: true,
+    taskbar: { pinned: true, restored: true },
+  };
+  const activation = {
+    kind: "taskbar",
+    route: "search-click",
+    slot: 10,
+    result: "existing-window",
+  };
+  const launch = (outcome = activation) => ({
+    via,
+    slot: 10,
+    existing: true,
+    activated: true,
+    candidates: [{ evidence: { results: [outcome] } }],
+  });
+  assert.equal(shellPassed(via, { ...base, launch: launch() }), true);
+  assert.equal(
+    shellPassed(via, {
+      ...base,
+      launch: launch({ ...activation, result: "new-window" }),
+    }),
+    false,
+  );
+  assert.equal(
+    shellPassed(via, { ...base, launch: launch({ ...activation, slot: 9 }) }),
+    false,
+  );
+  assert.equal(
+    shellPassed(via, {
+      ...base,
+      taskbar: { ...base.taskbar, restored: false },
+      launch: launch(),
+    }),
+    false,
+  );
+});
+
+void test("Start pinned validation requires the temporary Start pin to be removed", () => {
+  const base = {
+    code: 0,
+    interrupted: false,
+    releaseUnconfirmed: false,
+    foregroundRestored: true,
+    shellRestored: true,
+    taskbar: { pinned: true, restored: true },
+  };
+  for (const via of [
+    "os-start-pinned-taskbar-cold-click",
+    "start-pinned-taskbar-cold-click",
+  ]) {
+    for (const startPinRestored of [false, true]) {
+      const launch = {
+        via,
+        activated: true,
+        existing: false,
+        slot: 8,
+        startPinRestored,
+        candidates: via.startsWith("os-")
+          ? []
+          : [
+              {
+                evidence: {
+                  results: [
+                    {
+                      kind: "taskbar",
+                      route: "start-click",
+                      slot: 8,
+                      result: "new-window",
+                    },
+                  ],
+                },
+              },
+            ],
+      };
+      assert.equal(shellPassed(via, { ...base, launch }), startPinRestored);
+    }
+  }
+});

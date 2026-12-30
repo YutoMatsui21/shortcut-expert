@@ -95,12 +95,20 @@ internal sealed class ShellFixture(Guid id)
 
     private int Show(EventWaitHandle stop)
     {
-        if (stop.WaitOne(0) || Window != 0)
+        if (stop.WaitOne(0))
             return 2;
+        if (Window is var existing && existing != 0)
+            return SetForegroundWindow(existing) ? 0 : 2;
         if (SetCurrentProcessExplicitAppUserModelID(AppId) != 0)
             return 2;
+        return ShowNewWindow(stop);
+    }
+
+    private int ShowNewWindow(EventWaitHandle stop)
+    {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         using var form = new Target(FixtureAction.Close) { Text = Label };
+        // The shell groups this process through its registration, without a window-level ID.
         if (!SetPropW(form.Handle, AppId, 1))
             return 2;
         long deadline = Environment.TickCount64 + 90_000;

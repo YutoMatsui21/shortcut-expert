@@ -7,6 +7,8 @@ internal enum ShellPoint
 {
     Taskbar,
     Start,
+    RegisteredStartAll,
+    RegisteredStartPinned,
     Search,
     OtherCategory,
     StandardStartPinned,
@@ -75,17 +77,20 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
     internal string? Problem(nint tray, Point point) =>
         ready ? ReadPoint(tray, point, Phase.Press) : "taskbar-point-worker-unconfirmed";
 
+    private static readonly Dictionary<ShellPoint, string> prefixes = new()
+    {
+        [ShellPoint.Start] = "start-",
+        [ShellPoint.RegisteredStartAll] = "registered-start-all-",
+        [ShellPoint.RegisteredStartPinned] = "registered-start-pinned-",
+        [ShellPoint.Search] = "search-",
+        [ShellPoint.OtherCategory] = "category-",
+        [ShellPoint.StandardStartPinned] = "standard-pinned-",
+        [ShellPoint.StandardStartAll] = "standard-all-",
+    };
+
     private string? ReadPoint(nint window, Point point, Phase phase)
     {
-        var prefix = target switch
-        {
-            ShellPoint.Start => "start-",
-            ShellPoint.Search => "search-",
-            ShellPoint.OtherCategory => "category-",
-            ShellPoint.StandardStartPinned => "standard-pinned-",
-            ShellPoint.StandardStartAll => "standard-all-",
-            _ => "",
-        };
+        var prefix = prefixes.GetValueOrDefault(target, "");
         string mode = phase == Phase.Prepare ? "prepare" : "press";
         return Run($"{prefix}{mode} {window.ToInt64()} {point.X} {point.Y} {appId}", phase);
     }
@@ -215,18 +220,28 @@ internal sealed class TaskbarPointReader(string appId, ShellPoint target = Shell
             ?? (IsTray(bar) ? "matched" : "taskbar-number-expired");
     }
 
-    private static string InspectPoint(NativeTaskbarPoint native, string mode, ShellHit hit) =>
-        mode switch
+    private static string InspectPoint(NativeTaskbarPoint native, string mode, ShellHit hit)
+    {
+        if (StartPointTarget(mode) is { } start)
+            return CheckStart(native, hit, start);
+        return mode switch
         {
-            "start-prepare" or "start-press" => CheckStart(native, hit, ShellPoint.Start),
             "search-prepare" or "search-press" => CheckSearch(native, hit),
-            "category-prepare" or "category-press" => CheckStart(
-                native,
-                hit,
-                ShellPoint.OtherCategory
-            ),
             "prepare" or "press" => CheckButton(native, hit),
             _ => Invalid,
+        };
+    }
+
+    private static ShellPoint? StartPointTarget(string mode) =>
+        mode switch
+        {
+            "start-prepare" or "start-press" => ShellPoint.Start,
+            "registered-start-all-prepare" or "registered-start-all-press" =>
+                ShellPoint.RegisteredStartAll,
+            "registered-start-pinned-prepare" or "registered-start-pinned-press" =>
+                ShellPoint.RegisteredStartPinned,
+            "category-prepare" or "category-press" => ShellPoint.OtherCategory,
+            _ => null,
         };
 
     private static string CheckStart(NativeTaskbarPoint native, ShellHit hit, ShellPoint target)

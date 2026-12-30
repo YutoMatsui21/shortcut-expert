@@ -24,6 +24,7 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
     internal static int RunWorker(int parentId, bool fixture = false)
     {
         NativeUia.Reference? client = null;
+        using var windowGroups = new TaskbarWindowGroups();
         TaskbarSnapshot Read()
         {
             client ??= NativeUia.Connect();
@@ -36,6 +37,7 @@ internal sealed class TaskbarQuery(bool fixture = false) : IDisposable
                 {
                     "snapshot" => WorkerSnapshot(Read, fixture, delay: false),
                     "standard-launch-pins" when !fixture => PinnedTaskbarLaunch.Verify(),
+                    "shell-launch-pins" when !fixture => windowGroups.Read(),
                     "delay" when fixture => WorkerSnapshot(Read, fixture, delay: true),
                     _ => null,
                 },
