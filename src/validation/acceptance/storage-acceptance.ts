@@ -4,3 +4,4 @@ export { SqliteRepository } from "../../main/sqlite-repository.ts";
 export { StorageStore } from "../../main/storage-store.ts";
 export { readLegacy } from "../../main/storage-migration.ts";
 export { DurableCoach } from "../../core/durable-coach.ts";
+export { recordOperations } from "../../shared/storage.ts";
