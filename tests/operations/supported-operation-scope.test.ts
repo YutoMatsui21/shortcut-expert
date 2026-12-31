@@ -3,8 +3,11 @@ import { test } from "node:test";
 import { classify as classifyV2 } from "../../src/core/detector.ts";
 import { learningReadModel } from "../../src/core/learning.ts";
 import { recordsReadModel } from "../../src/core/records.ts";
+import { learningGroups } from "../../src/renderer/src/shortcut-display.ts";
 import { learningOperations } from "../../src/shared/learning.ts";
+import { operationRegistry } from "../../src/shared/operation-registry.ts";
 import { defaultRecordsQuery } from "../../src/shared/records.ts";
+import { recordOperations } from "../../src/shared/storage.ts";
 import { snapFixture, v2Fixture } from "../support/fixtures.ts";
 import type { Candidate } from "../support/fixtures.ts";
 
@@ -25,7 +28,19 @@ const ids = [
   "W02",
   "W11",
 ];
-test("現行操作を表示・集計し、旧W05/W08/W10を合算しない", () => {
+test("学習・記録の登録順と全カテゴリの操作が現行12操作を過不足なく含む", () => {
+  assert.deepEqual(
+    operationRegistry.map((op) => op.id),
+    ids,
+  );
+  assert.deepEqual(recordOperations, ids);
+  const displayed = learningGroups.flatMap((group) =>
+    group.operations.map((op) => op.id),
+  );
+  assert.deepEqual(displayed.sort(), [...ids].sort());
+});
+
+test("現行操作を表示・集計する", () => {
   assert.deepEqual(
     learningOperations.map((v) => v.id),
     ids,
@@ -34,9 +49,6 @@ test("現行操作を表示・集計し、旧W05/W08/W10を合算しない", () 
     counts: {
       "2026-10-27": {
         W04: { mouse: 1, key: 2 },
-        W05: { mouse: 100, key: 100 },
-        W08: { mouse: 100, key: 100 },
-        W10: { mouse: 100, key: 100 },
       },
     },
     coverage: {},

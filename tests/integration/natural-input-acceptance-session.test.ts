@@ -24,7 +24,7 @@ function startSessionWithBlockedRead() {
     quit = 0;
   const snapshot: Snapshot = {
     counts: {},
-    settings: { muted: [], opened: true, states: { W08: "learning" } },
+    settings: { muted: [], opened: true, states: { W12: "learning" } },
     observing: false,
     notificationsPaused: false,
     error: null,
@@ -37,6 +37,7 @@ function startSessionWithBlockedRead() {
           action: "arm",
           plan: {
             kind: "negative",
+            slot: 0,
             application: "standard",
             state: "learning",
             paused: false,
@@ -59,6 +60,7 @@ function startSessionWithBlockedRead() {
     async () => {
       quit++;
     },
+    "W12",
   );
   return { controller, heldRead, snapshot, quitCount: () => quit };
 }

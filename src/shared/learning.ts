@@ -1,7 +1,7 @@
 import type { OperationId, Settings } from "./coach.ts";
 export type { LearningState } from "./coach.ts";
 import type { LearningState } from "./coach.ts";
-import { standardAppLaunches } from "./standard-app-launch.ts";
+import { operationRegistry } from "./operation-registry.ts";
 
 export function isLearningState(value: unknown): value is LearningState {
   return value === "learning" || value === "mastered" || value === "excluded";
@@ -29,77 +29,17 @@ export function withLearningState(
         : [...new Set([...settings.muted, id])],
   };
 }
-// Static keycaps describe the intended shortcut, never detector evidence.
 export const learningOperations: {
   id: OperationId;
   label: string;
   keys: string[];
   hint?: string;
   availability: "preparing";
-}[] = [
-  {
-    id: "W12",
-    label: "タスクバーのアプリを開く",
-    keys: ["Win", "1–9"],
-    availability: "preparing",
-  },
-  {
-    id: "W18",
-    label: "新しいウィンドウを開く",
-    keys: ["Win", "Shift", "1–9 / 0"],
-    availability: "preparing",
-  },
-  {
-    id: "W01",
-    label: "ウィンドウを切り替える",
-    keys: ["Alt", "Tab"],
-    availability: "preparing",
-  },
-  ...Object.values(standardAppLaunches).map(({ id, label, keys }) => ({
-    id,
-    label,
-    keys: [...keys],
-    availability: "preparing" as const,
-  })),
-  {
-    id: "W03",
-    label: "ウィンドウを最大化する",
-    keys: ["Win", "↑"],
-    availability: "preparing",
-  },
-  {
-    id: "W04",
-    label: "最大化解除・最小化",
-    keys: ["Win", "↓"],
-    hint: "同じウィンドウで必要に応じて繰り返す",
-    availability: "preparing",
-  },
-  {
-    id: "W06",
-    label: "左右半分に配置する",
-    keys: ["Win", "← / →"],
-    availability: "preparing",
-  },
-  {
-    id: "W07",
-    label: "画面の四隅に配置する",
-    keys: ["Win", "方向キー"],
-    hint: "Winを押したまま ← / →、続けて ↑ / ↓",
-    availability: "preparing",
-  },
-  {
-    id: "W02",
-    label: "別画面に移動する",
-    keys: ["Win", "Shift", "← / →"],
-    availability: "preparing",
-  },
-  {
-    id: "W11",
-    label: "ウィンドウを閉じる",
-    keys: ["Alt", "F4"],
-    availability: "preparing",
-  },
-];
+}[] = operationRegistry.map((operation) => ({
+  ...operation,
+  keys: [...operation.keys],
+  availability: "preparing",
+}));
 export type LearningRow = {
   id: OperationId;
   state: LearningState;

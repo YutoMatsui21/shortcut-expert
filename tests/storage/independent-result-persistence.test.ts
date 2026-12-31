@@ -330,7 +330,15 @@ test("batch validation allows same-origin supported operations and rejects dupli
       counts: [counts[0], { ...counts[1], origin: "mouse" as const }],
     },
     { ...batch, counts: [counts[0], { ...counts[1], day: "2026-11-12" }] },
-    { ...batch, counts: [{ ...counts[0], operation: "W05" as const }] },
+    {
+      ...batch,
+      counts: [
+        {
+          ...counts[0],
+          operation: "W05" as (typeof counts)[number]["operation"],
+        },
+      ],
+    },
   ])
     assert.throws(() => store.commit(invalid));
   store.commit(batch);

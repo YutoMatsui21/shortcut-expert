@@ -12,11 +12,8 @@ import {
 import { join, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { validDate } from "../core/dates.ts";
-import {
-  operations,
-  type OperationId,
-  type Settings,
-} from "../shared/coach.ts";
+import type { Settings } from "../shared/coach.ts";
+import { isOperationId } from "../shared/operation-registry.ts";
 import type {
   Coverage,
   RecordMutation,
@@ -28,7 +25,6 @@ import { isNormalBounds } from "../shared/window.ts";
 import { fileExists } from "./storage-files.ts";
 import type { LegacyImport } from "./storage-migration.ts";
 
-const ids = [...operations.map((op) => op.id), "W12", "W13", "W14"];
 const check = (ok: unknown, message: string): void => {
   if (!ok) throw new Error(message);
 };
@@ -40,7 +36,7 @@ function validateSettings(settings: Settings): void {
       !Array.isArray(settings) &&
       typeof settings.opened === "boolean" &&
       Array.isArray(settings.muted) &&
-      settings.muted.every((id) => ids.includes(id)) &&
+      settings.muted.every(isOperationId) &&
       new Set(settings.muted).size === settings.muted.length,
     "INVALID_SETTINGS",
   );
@@ -80,7 +76,7 @@ function validateLearningStates(states: NonNullable<Settings["states"]>): void {
       !Array.isArray(states) &&
       Object.entries(states).every(
         ([id, state]) =>
-          ids.includes(id) &&
+          isOperationId(id) &&
           ["learning", "mastered", "excluded"].includes(state),
       ),
     "INVALID_STATES",
@@ -115,7 +111,7 @@ function validateCoverageRow(
   check(
     validDate(row.day) &&
       row.day <= today &&
-      ids.includes(row.operation) &&
+      isOperationId(row.operation) &&
       integer(row.value.activeMs) &&
       ["observed", "not-observed", "legacy-unknown"].includes(
         row.value.knowledge,
@@ -169,7 +165,7 @@ function validateCountRow(
   check(
     validDate(c.day) &&
       c.day <= today &&
-      ids.includes(c.operation) &&
+      isOperationId(c.operation) &&
       ["mouse", "key"].includes(c.origin),
     "INVALID_COUNT",
   );
@@ -417,9 +413,9 @@ export class StorageStore {
     return {
       ...settings,
       states: Object.fromEntries(
-        ids.map((id) => [
+        recordOperations.map((id) => [
           id,
-          settings.muted.includes(id as OperationId) ? "excluded" : "learning",
+          settings.muted.includes(id) ? "excluded" : "learning",
         ]),
       ),
     };
@@ -517,15 +513,32 @@ export class StorageStore {
         this.db.exec("UPDATE deletion_cleanup SET pending=0 WHERE id=1");
     });
   }
-  load(today: string): StorageState {
-    check(validDate(today), "INVALID_DAY");
-    const meta = this.meta();
+  private readSettings(): Settings {
     const settings: Settings = JSON.parse(
       String(
         this.db.prepare("SELECT value FROM settings WHERE id=1").get()!.value,
       ),
     );
+    // Only project current IDs on read. New settings are validated before writing.
+    if (Array.isArray(settings?.muted)) {
+      settings.muted = settings.muted.filter(isOperationId);
+    }
+    if (
+      settings?.states &&
+      typeof settings.states === "object" &&
+      !Array.isArray(settings.states)
+    ) {
+      for (const id of Object.keys(settings.states)) {
+        if (!isOperationId(id)) Reflect.deleteProperty(settings.states, id);
+      }
+    }
     validateSettings(settings);
+    return settings;
+  }
+  load(today: string): StorageState {
+    check(validDate(today), "INVALID_DAY");
+    const meta = this.meta();
+    const settings = this.readSettings();
     return {
       ...this.query(daysBefore(today, 59), today),
       settings,
@@ -557,7 +570,8 @@ export class StorageStore {
         "SELECT * FROM counts WHERE day>=? AND day<=? ORDER BY day,operation",
       )
       .all(from, to)) {
-      (result.counts[String(row.day)] ??= {})[row.operation as OperationId] = {
+      if (!isOperationId(row.operation)) continue;
+      (result.counts[String(row.day)] ??= {})[row.operation] = {
         mouse: Number(row.mouse),
         key: Number(row.key),
       };
@@ -567,13 +581,13 @@ export class StorageStore {
         "SELECT * FROM coverage WHERE day>=? AND day<=? ORDER BY day,operation",
       )
       .all(from, to)) {
-      (result.coverage[String(row.day)] ??= {})[row.operation as OperationId] =
-        {
-          knowledge: row.knowledge as Coverage["knowledge"],
-          activeMs: Number(row.activeMs),
-          gap: Boolean(row.gap),
-          capabilityRevision: String(row.capabilityRevision),
-        };
+      if (!isOperationId(row.operation)) continue;
+      (result.coverage[String(row.day)] ??= {})[row.operation] = {
+        knowledge: row.knowledge as Coverage["knowledge"],
+        activeMs: Number(row.activeMs),
+        gap: Boolean(row.gap),
+        capabilityRevision: String(row.capabilityRevision),
+      };
     }
     return result;
   }
@@ -701,12 +715,7 @@ export class StorageStore {
   saveSettings(settings: Settings): void {
     validateSettings(settings);
     this.transaction(() => {
-      const previous: Settings = JSON.parse(
-        String(
-          this.db.prepare("SELECT value FROM settings WHERE id=1").get()!.value,
-        ),
-      );
-      validateSettings(previous);
+      const previous = this.readSettings();
       const readModelSettings = (value: Settings) =>
         JSON.stringify({
           muted: value.muted,

@@ -52,7 +52,6 @@ function verifyNaturalIsolation(
   for (const flag of [
     "--final-natural-acceptance",
     "--w01-natural-acceptance",
-    "--w08-natural-acceptance",
     "--w12-natural-acceptance",
   ]) {
     const mode = startupMode([flag]);

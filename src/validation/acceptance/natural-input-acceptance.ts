@@ -18,7 +18,7 @@ type Plan = {
   slot?: number;
   scenario?: string;
 };
-type NaturalOperation = "W01" | "W08" | "W12";
+type NaturalOperation = "W01" | "W12";
 const switchScenarios = [
   "direct",
   "alt-tab",
@@ -85,8 +85,6 @@ function operationPlan(
       return { slot: readTaskbarSlot(plan) };
     case "W01":
       return { scenario: readSwitchScenario(plan) };
-    default:
-      return {};
   }
 }
 
@@ -219,7 +217,7 @@ export class NaturalInputTrials {
   }
   private deps: Deps;
   private operation: NaturalOperation;
-  constructor(deps: Deps, operation: NaturalOperation = "W08") {
+  constructor(deps: Deps, operation: NaturalOperation) {
     this.deps = deps;
     this.operation = operation;
   }
@@ -331,7 +329,7 @@ export function runNaturalInputAcceptance(
   directory: string,
   deps: Deps,
   quit: () => Promise<void>,
-  operation: NaturalOperation = "W08",
+  operation: NaturalOperation,
 ) {
   return runTrialControl(
     directory,

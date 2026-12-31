@@ -10,4 +10,4 @@
 
 **設計と証拠は分ける**：採用方式のprobeは[技術検証](../research/sqlite-storage-validation.md)、同梱製品のV02受入と未試験条件は[配布版受入](https://github.com/YutoMatsui21/shortcut-expert/issues/45)。個別のIssue・PRの実行履歴はここへコピーしない。
 
-初回公開の画面は**8操作**だが、SQLiteは互換性のため旧IDの記録も保持する。保存可能なID集合を画面対象・検出可能操作と混同しない。
+保存対象は[操作定義](../../src/shared/operation-registry.ts)の現行12操作。検出には操作ごとの成立条件を適用する。

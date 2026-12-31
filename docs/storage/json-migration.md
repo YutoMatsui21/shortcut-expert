@@ -4,7 +4,7 @@
 
 ## 1. 移行の前提と原本保護
 
-- 通常起動は保存先を選択して**単一writer排他を取得した後**、Worker内で旧counts／settingsのv1 JSONを厳格検査する。実在暦日、旧操作ID、非負安全整数、設定、未知field・未知schema版を検査し、**ENOENTのみ「未作成」**として扱う。ACL／I/O失敗や不正原本を空値に変換しない。
+- 通常起動は保存先を選択して**単一writer排他を取得した後**、Worker内で旧counts／settingsのv1 JSONを厳格検査する。実在暦日、現行操作ID、非負安全整数、設定、未知field・未知schema版を検査し、**ENOENTのみ「未作成」**として扱う。ACL／I/O失敗や不正原本を空値に変換しない。
 - 旧JSONは**元のbytesのまま**保持し、欠落していた文書を作成しない。両ファイルの存在有無・長さ・SHA-256（path・キー列なし）で`source identity`を決める。移行中にsourceが変化したら停止する。
 
 ## 2. stagingとデータ変換
@@ -12,7 +12,7 @@
 1. `migration-init-*`にidentityを同期保存し、所有markerのある`migration-v1/`へdirectoryを原子的に公開する。所有markerのないstage・不一致は再初期化せず停止。
 2. **ひとつのtransaction**で旧日別件数・全日付（空日を含む`legacy_days`）・状態・時計高水位・移行identityを取り込む。
 3. 旧件数のcoverageは**legacy-unknown（`activeMs=0 / gap=true`）**。過去の観測能力・既知0回・習得済みを推定せず、新操作へ旧回数を合算しない。
-4. 旧`muted`は`excluded`へ、その他は学習中へ写す。旧W09など対象外の記録もDBへ保全するが、**現行の12操作UIには含めない**。旧IDの再採番はしない。
+4. 旧`muted`は`excluded`へ、その他は学習中へ写す。現行外の操作IDを含むJSONは不正として移行を中断し、原本を保持する。
 
 ## 3. 全行照合とauthorityの切替
 
