@@ -10,9 +10,11 @@ import {
   rmSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { validDate } from "../core/dates.ts";
-import type { Settings } from "../shared/coach.ts";
+import type { OperationId, Settings } from "../shared/coach.ts";
+import { isLearningState } from "../shared/learning.ts";
 import { isOperationId } from "../shared/operation-registry.ts";
 import type {
   Coverage,
@@ -29,6 +31,40 @@ const check = (ok: unknown, message: string): void => {
   if (!ok) throw new Error(message);
 };
 const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
+type StoredRow = Record<string, SQLOutputValue>;
+
+function hasCurrentOperation(
+  row: StoredRow,
+): row is StoredRow & { operation: OperationId } {
+  return isOperationId(row.operation);
+}
+
+function isStateMap(value: unknown): value is NonNullable<Settings["states"]> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every(isLearningState)
+  );
+}
+
+// An older import initialized states for every operation known to that build.
+function projectSettings(settings: Settings): Settings {
+  if (
+    Array.isArray(settings?.muted) &&
+    settings.muted.every((id) => typeof id === "string")
+  ) {
+    settings.muted = settings.muted.filter(isOperationId);
+  }
+  if (isStateMap(settings?.states)) {
+    settings.states = Object.fromEntries(
+      Object.entries(settings.states).filter(([id]) => isOperationId(id)),
+    );
+  }
+  validateSettings(settings);
+  return settings;
+}
+
 function validateSettings(settings: Settings): void {
   check(
     settings &&
@@ -75,9 +111,7 @@ function validateLearningStates(states: NonNullable<Settings["states"]>): void {
       typeof states === "object" &&
       !Array.isArray(states) &&
       Object.entries(states).every(
-        ([id, state]) =>
-          isOperationId(id) &&
-          ["learning", "mastered", "excluded"].includes(state),
+        ([id, state]) => isOperationId(id) && isLearningState(state),
       ),
     "INVALID_STATES",
   );
@@ -179,7 +213,7 @@ type LegacyCountRow = {
 };
 
 function matchesLegacyCoverage(
-  row: ReturnType<ReturnType<DatabaseSync["prepare"]>["all"]>[number],
+  row: StoredRow,
   expected: LegacyCountRow,
 ): boolean {
   return (
@@ -480,8 +514,10 @@ export class StorageStore {
 
   private verifyLegacySettingsAndMeta(source: LegacyImport): void {
     check(
-      this.db.prepare("SELECT value FROM settings WHERE id=1").get()?.value ===
-        JSON.stringify(this.legacySettings(source.settings)),
+      isDeepStrictEqual(
+        this.readSettings(),
+        this.legacySettings(source.settings),
+      ),
       "MIGRATION_SETTINGS",
     );
     check(
@@ -519,21 +555,7 @@ export class StorageStore {
         this.db.prepare("SELECT value FROM settings WHERE id=1").get()!.value,
       ),
     );
-    // Only project current IDs on read. New settings are validated before writing.
-    if (Array.isArray(settings?.muted)) {
-      settings.muted = settings.muted.filter(isOperationId);
-    }
-    if (
-      settings?.states &&
-      typeof settings.states === "object" &&
-      !Array.isArray(settings.states)
-    ) {
-      for (const id of Object.keys(settings.states)) {
-        if (!isOperationId(id)) Reflect.deleteProperty(settings.states, id);
-      }
-    }
-    validateSettings(settings);
-    return settings;
+    return projectSettings(settings);
   }
   load(today: string): StorageState {
     check(validDate(today), "INVALID_DAY");
@@ -569,8 +591,8 @@ export class StorageStore {
       .prepare(
         "SELECT * FROM counts WHERE day>=? AND day<=? ORDER BY day,operation",
       )
-      .all(from, to)) {
-      if (!isOperationId(row.operation)) continue;
+      .all(from, to)
+      .filter(hasCurrentOperation)) {
       (result.counts[String(row.day)] ??= {})[row.operation] = {
         mouse: Number(row.mouse),
         key: Number(row.key),
@@ -580,8 +602,8 @@ export class StorageStore {
       .prepare(
         "SELECT * FROM coverage WHERE day>=? AND day<=? ORDER BY day,operation",
       )
-      .all(from, to)) {
-      if (!isOperationId(row.operation)) continue;
+      .all(from, to)
+      .filter(hasCurrentOperation)) {
       (result.coverage[String(row.day)] ??= {})[row.operation] = {
         knowledge: row.knowledge as Coverage["knowledge"],
         activeMs: Number(row.activeMs),

@@ -115,6 +115,53 @@ test("missing documents keep defaults and stay missing; malformed, extra fields,
     assert.equal(readFileSync(join(root, "counts.json"), "utf8"), document);
   }
 });
+test("移行確定直後の旧版ステージを現行操作の状態まで照合して再開する", (t) => {
+  const h = fixture(t);
+  const source = readLegacy(h.root);
+  const stage = join(h.root, "migration-v1");
+  mkdirSync(stage);
+  writeFileSync(
+    join(stage, "source.json"),
+    JSON.stringify({ schemaVersion: 1, identity: source.identity }),
+  );
+  const store = new StorageStore(stage, "staging");
+  store.importLegacy(source);
+  store.close();
+  const db = new DatabaseSync(join(stage, "records.sqlite"));
+  try {
+    const saved = JSON.parse(
+      String(db.prepare("SELECT value FROM settings WHERE id=1").get()!.value),
+    );
+    const states = { W14: "learning", ...saved.states };
+    const update = db.prepare("UPDATE settings SET value=? WHERE id=1");
+    update.run(
+      JSON.stringify({ ...saved, states: { ...states, W03: "learning" } }),
+    );
+    assert.throws(() => prepareStorage(h.target), /MIGRATION_SETTINGS/);
+    update.run(
+      JSON.stringify({
+        ...saved,
+        states: Object.fromEntries(Object.entries(states).reverse()),
+      }),
+    );
+  } finally {
+    db.close();
+  }
+  prepareStorage(h.target);
+  const active = new StorageStore(h.target);
+  try {
+    const settings = active.load("2026-10-19").settings;
+    assert.equal(settings.states?.W03, "excluded");
+    assert.equal(Object.hasOwn(settings.states!, "W14"), false);
+    assert.deepEqual(
+      active.query("2020-01-02", "2020-01-02").counts["2020-01-02"],
+      h.counts.days["2020-01-02"],
+    );
+  } finally {
+    active.close();
+  }
+});
+
 test("owned interrupted stage resumes idempotently; all-row mismatch and source changes never activate", (t) => {
   const h = fixture(t),
     source = readLegacy(h.root),

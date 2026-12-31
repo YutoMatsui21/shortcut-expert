@@ -482,11 +482,13 @@ async function legacyFixture(name) {
                 { mouse: op, key: op + 1 },
               ]),
             )
-          : { W03: { mouse: i, key: i + 1 }, W18: { mouse: 0, key: 0 } };
+          : { W03: { mouse: i, key: i + 1 }, W09: { mouse: 0, key: 0 } };
   }
   const bytes = [
     Buffer.from(JSON.stringify({ schemaVersion: 1, days }, null, 2) + "\r\n"),
-    Buffer.from('{ "schemaVersion":1, "muted":["W03"], "opened":true }\r\n'),
+    Buffer.from(
+      '{ "schemaVersion":1, "muted":["W03","W09"], "opened":true }\r\n',
+    ),
   ];
   await writeFile(join(directory, "counts.json"), bytes[0]);
   await writeFile(join(directory, "settings.json"), bytes[1]);

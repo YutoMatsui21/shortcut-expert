@@ -187,8 +187,9 @@ test("manual negative, incorrect input, timeout/cancel, storage fault and suppre
     const h = harness();
     const p = {
       ...plan,
-      slot: scenario === "negative" ? 0 : 1,
-      kind: scenario === "negative" ? "negative" : "mouse",
+      ...(scenario === "negative"
+        ? { slot: 0, kind: "negative" }
+        : { slot: 1, kind: "mouse" }),
       state: scenario === "mastered" ? "mastered" : "learning",
       paused: scenario === "paused",
     };
