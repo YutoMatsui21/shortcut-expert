@@ -121,9 +121,11 @@ function classifyCloseProof(
 function classifyTaskbarProof(
   proof: Extract<IndependentProof, { kind: "taskbar" }>,
 ): ClassifiedProof {
+  const additional =
+    proof.route === "win-shift-digit" || proof.result === "additional-window";
   return {
-    operation: "W12",
-    shortcut: `Win + ${proof.slot === 10 ? 0 : proof.slot}`,
+    operation: additional ? "W18" : "W12",
+    shortcut: `${additional ? "Win + Shift" : "Win"} + ${proof.slot === 10 ? 0 : proof.slot}`,
     monitor: proof.monitor,
   };
 }

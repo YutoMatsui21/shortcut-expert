@@ -57,8 +57,10 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         || GuardTrial.Supports(name);
 
     private static bool IsStartOsRoute(string route) =>
-        route.StartsWith("os-start-", StringComparison.Ordinal)
-        && SearchLaunchAcceptance.TaskbarRoute(route[3..]);
+        (
+            route.StartsWith("os-start-", StringComparison.Ordinal)
+            || route.StartsWith("os-shift-", StringComparison.Ordinal)
+        ) && SearchLaunchAcceptance.TaskbarRoute(route[3..]);
 
     internal static int Run(string route, string cli)
     {
@@ -183,6 +185,8 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         var menu = new LaunchMenu(this, osOnly ? route[3..] : route);
         using var acceptance = osOnly ? null : new SearchLaunchAcceptance();
         bool existing = route.EndsWith("-existing-click", StringComparison.Ordinal);
+        bool additional = route.EndsWith("-additional-click", StringComparison.Ordinal);
+        using var permitAdditional = additional ? App.AllowAdditionalWindow() : null;
         int slot = 0;
         bool activated = false;
         bool windowSeen = false;
@@ -190,18 +194,22 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
         var failure = await ExerciseWithCleanup(
             async () =>
             {
-                nint expected = await PrepareTaskbarFixture(shortcut, pin, menu, existing);
+                nint expected = await PrepareTaskbarFixture(
+                    shortcut,
+                    pin,
+                    menu,
+                    existing || additional
+                );
                 if (acceptance != null)
                     await acceptance.Start();
                 try
                 {
-                    await menu.ClickTaskbarApp(acceptance, async () => slot = await pin.Slot());
+                    slot = await ActivatePinned(pin, menu, acceptance);
                     Stage = "shell-taskbar-foreground";
                     await Until(() =>
                     {
-                        var active = GetForegroundWindow();
                         windowSeen |= App.Window != 0;
-                        return App.Owns(active) && (!existing || active == expected);
+                        return PinnedWindowActive(expected, existing, additional);
                     });
                     activated = true;
                     await Task.Delay(1000);
@@ -231,6 +239,29 @@ internal sealed class ShellTrial(string cli, DriverCommands commands, string rou
             pinnedFixtureStatus = menu.PinnedFixtureStatus,
         };
         return failure ?? removed;
+    }
+
+    private bool PinnedWindowActive(nint expected, bool existing, bool additional)
+    {
+        var active = GetForegroundWindow();
+        if (!App.Owns(active))
+            return false;
+        if (additional)
+            return active != expected && App.Owns(expected);
+        return !existing || active == expected;
+    }
+
+    private async Task<int> ActivatePinned(
+        TaskbarPin pin,
+        LaunchMenu menu,
+        SearchLaunchAcceptance? acceptance
+    )
+    {
+        if (route.Contains("shift-", StringComparison.Ordinal))
+            return await pin.OpenAdditional(route.Contains("shift-key-", StringComparison.Ordinal));
+        int slot = 0;
+        await menu.ClickTaskbarApp(acceptance, async () => slot = await pin.Slot());
+        return slot;
     }
 
     private async Task<nint> PrepareTaskbarFixture(

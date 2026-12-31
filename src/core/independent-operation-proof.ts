@@ -78,7 +78,7 @@ function closeProof(value: ObjectValue): boolean {
   );
 }
 function shellTaskbarRoute(value: ObjectValue): boolean {
-  return oneOf(value.route, "start-click search-click");
+  return oneOf(value.route, "start-click search-click taskbar-shift-click");
 }
 function taskbarProof(value: ObjectValue): boolean {
   const shell = shellTaskbarRoute(value);
@@ -87,7 +87,8 @@ function taskbarProof(value: ObjectValue): boolean {
     value.mappingConfirmed === true &&
     integer(value.snapshotAgeMs, 750) &&
     integer(value.confirmationAgeMs, shell ? 5000 : 2500) &&
-    (!shell || oneOf(value.result, "new-window existing-window")) &&
+    (!shell ||
+      oneOf(value.result, "new-window existing-window additional-window")) &&
     nullableBounds(value.monitor)
   );
 }
@@ -149,8 +150,8 @@ const operationProofs = {
         "kind route slot mappingConfirmed snapshotAgeMs confirmationAgeMs monitor";
       return shellTaskbarRoute(value) ? base + " result" : base;
     },
-    mouseRoutes: "taskbar-click start-click search-click",
-    keyRoutes: "win-digit",
+    mouseRoutes: "taskbar-click taskbar-shift-click start-click search-click",
+    keyRoutes: "win-digit win-shift-digit",
     verify: taskbarProof,
   },
   "standard-app-launch": {

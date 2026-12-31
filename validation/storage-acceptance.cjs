@@ -106,6 +106,7 @@ async function verifyLegacy(root, repo) {
       W15: "learning",
       W16: "learning",
       W17: "learning",
+      W18: "learning",
     },
   });
 }

@@ -11,7 +11,7 @@ internal sealed record TaskbarWindowBaseline(nint Foreground, HashSet<TaskbarWin
 internal sealed class LaunchWindowResult(TaskbarWindowBaseline baseline, uint press)
 {
     internal const int ResultDeadlineMs = 5000;
-    private readonly HashSet<TaskbarWindow> created = new();
+    private readonly Dictionary<TaskbarWindow, uint> created = new();
     private readonly HashSet<nint> destroyed = new();
     private uint? release;
     private bool ambiguous;
@@ -32,8 +32,11 @@ internal sealed class LaunchWindowResult(TaskbarWindowBaseline baseline, uint pr
         if (created.Count >= 64)
             ambiguous = true;
         else
-            created.Add(window);
+            created.TryAdd(window, time);
     }
+
+    internal bool CreatedAfterRelease(TaskbarWindow window) =>
+        release is { } at && created.TryGetValue(window, out uint time) && Within(time, at);
 
     internal void Destroyed(nint window, uint time)
     {
@@ -65,7 +68,7 @@ internal sealed class LaunchWindowResult(TaskbarWindowBaseline baseline, uint pr
         if (window.Handle == baseline.Foreground || destroyed.Contains(window.Handle))
             return null;
         bool known = baseline.Windows.Contains(window);
-        bool made = created.Contains(window) || baseline.Hidden.Contains(window);
+        bool made = created.ContainsKey(window) || baseline.Hidden.Contains(window);
         if (known == made)
             return null;
         return (window, made);

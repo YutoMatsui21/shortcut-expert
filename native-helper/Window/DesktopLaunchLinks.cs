@@ -189,9 +189,16 @@ internal sealed record TaskbarPinInventory(TaskbarPinEntry[] Entries)
     internal string? Group(TaskbarWindow window) =>
         Array.Find(WindowGroups, source => source.Matches(window))?.AppId;
 
-    internal bool HasPresentedCompetitor(TaskbarWindow window, string appId) =>
+    internal bool HasPresentedCompetitor(
+        TaskbarWindow window,
+        string appId,
+        IReadOnlySet<TaskbarWindow>? known = null
+    ) =>
         WindowGroups.Any(source =>
-            source.Presented && !source.Matches(window) && Same(source.AppId, appId)
+            source.Presented
+            && known?.Any(source.Matches) != true
+            && !source.Matches(window)
+            && Same(source.AppId, appId)
         );
 
     internal bool Verifies(LaunchIdentity app)

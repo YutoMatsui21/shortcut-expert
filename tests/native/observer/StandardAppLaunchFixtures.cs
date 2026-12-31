@@ -669,9 +669,9 @@ internal static partial class Program
         Equal(1, pinReads);
         var point = new Point { X = 10, Y = 10 };
         uint at = unchecked((uint)Environment.TickCount);
-        observer.Mouse(WM_LBUTTONDOWN, point, 0, at);
+        observer.Mouse(new(1, clock, WM_LBUTTONDOWN, point, 0, at));
         ++clock;
-        observer.Mouse(WM_LBUTTONUP, point, 0, at);
+        observer.Mouse(new(1, clock, WM_LBUTTONUP, point, 0, at));
         observer.WindowEvent(EVENT_OBJECT_CREATE, SettingsTarget, at);
         observer.WindowEvent(EVENT_OBJECT_DESTROY, SettingsTarget, at);
         observer.WindowEvent(EVENT_OBJECT_SHOW, SettingsTarget, at);

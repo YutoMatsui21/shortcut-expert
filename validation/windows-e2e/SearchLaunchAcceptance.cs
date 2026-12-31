@@ -52,9 +52,12 @@ internal sealed class SearchLaunchAcceptance : IDisposable
 
     internal static bool TaskbarRoute(string route)
     {
+        if (route is "shift-key-taskbar-additional-click" or "shift-mouse-taskbar-additional-click")
+            return true;
         var surface =
             route.EndsWith("-taskbar-cold-click", StringComparison.Ordinal) ? route[..^19]
             : route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal) ? route[..^23]
+            : route.EndsWith("-taskbar-additional-click", StringComparison.Ordinal) ? route[..^25]
             : "";
         return surface
             is "search"

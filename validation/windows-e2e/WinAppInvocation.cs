@@ -25,6 +25,11 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
         scope?.Set();
         if (heldKeys != null)
             return true;
+        if (gesture.ShiftClick && gesture.Start is { } point)
+        {
+            drag = Task.Run(() => SendShiftClick(point, window, dragCancellation.Token));
+            return true;
+        }
         if (gesture.WheelDelta is { } delta)
         {
             var token = dragCancellation.Token;
@@ -37,6 +42,30 @@ internal sealed class WinAppInvocation(EventWaitHandle? scope, Observations obse
             return true;
         }
         return child.Start(executable, $"ui {gesture.Arguments} -w {window} --json", hide: true);
+    }
+
+    private static uint SendShiftClick(E2EWin32.Point point, nint window, CancellationToken token)
+    {
+        bool Current() =>
+            !token.IsCancellationRequested && E2EWin32.GetForegroundWindow() == window;
+        if (!Current() || !E2EWin32.SetCursorPos(point.X, point.Y))
+            return 1;
+        if (!Current() || E2EWin32.SendKeySequence([0x10]) != 1)
+            return 1;
+        try
+        {
+            if (!Current())
+                return 1;
+            if (!E2EWin32.GetCursorPos(out var cursor) || cursor != point)
+                return 1;
+            if (!E2EWin32.SendPointer(null, 2))
+                return 1;
+            return E2EWin32.SendPointer(null, 4) ? 0u : 1u;
+        }
+        finally
+        {
+            E2EWin32.SendKeySequence([-0x10]);
+        }
     }
 
     private static uint SendWheel(

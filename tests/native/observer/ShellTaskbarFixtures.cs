@@ -15,6 +15,9 @@ internal static partial class Program
         [LibraryImport(Library)]
         private static partial void FixtureNewAppWindow(int ready);
 
+        [LibraryImport(Library)]
+        private static partial void FixtureShift(int pressed);
+
         internal static void Run()
         {
             var app = new LaunchIdentity(AppId, true, AppId);
@@ -25,6 +28,20 @@ internal static partial class Program
                 Equal<bool?>(false, LaunchIdentityWindow.Matches(SearchSurface, app));
                 Equal<bool?>(false, LaunchIdentityWindow.Matches(713, app));
                 Equal<bool?>(false, LaunchIdentityWindow.Matches(721, app));
+                foreach (
+                    var route in new[]
+                    {
+                        StandardAppLaunchRoute.TaskbarClick,
+                        StandardAppLaunchRoute.DesktopShortcut,
+                        (StandardAppLaunchRoute)999,
+                    }
+                )
+                    RejectUnconfirmedRoute(app, route);
+                ConfirmButtonRoute(app, IndependentTaskbarRoute.StartClick);
+                ConfirmButtonRoute(app, IndependentTaskbarRoute.TaskbarShiftClick);
+                ShiftButtonEvidence(app);
+                DirectPinResolution();
+                GroupedPinResolution();
                 Observe(app, existing: true, eligibleBefore: true, changedPin: false);
                 Observe(app, existing: false, eligibleBefore: true, changedPin: false);
                 Observe(app, existing: false, eligibleBefore: true, changedPin: true);
@@ -40,6 +57,214 @@ internal static partial class Program
             {
                 FixtureNewAppWindow(0);
             }
+        }
+
+        private static TaskbarLaunchLayout PinnedLayout(LaunchIdentity app)
+        {
+            var button = new TaskbarItem("Appid: " + app.AppId, 0, 0, 40, 40);
+            var snapshot = new TaskbarSnapshot(null, TaskbarSurface, 0, 0, 100, 40, [button]);
+            return new(snapshot, 100, 1, 2, null);
+        }
+
+        private static void RejectUnconfirmedRoute(LaunchIdentity app, StandardAppLaunchRoute route)
+        {
+            var capture = LaunchCapture();
+            FixtureNewAppWindow(1);
+            FixturePointer(10, 10);
+            FixtureTargets(ExplorerTarget, TaskbarSurface, TaskbarSurface);
+            var item = new ShellLaunchItem(TaskbarSurface, 2, 0, 0, 40, 40, null, route, false)
+            {
+                Identity = app,
+            };
+            var layout = PinnedLayout(app);
+            using var detector = new ShellMouseLaunchObserver(
+                capture.Session,
+                capture.Sink,
+                _ =>
+                    Task.FromResult<ShellLaunchHit?>(
+                        new(item, ShellContextSource.None, ShellReadStage.VerifiedItem)
+                    ),
+                () => 100,
+                taskbarLaunch: new(
+                    () => layout,
+                    () => 100,
+                    () => Task.FromResult<TaskbarPinInventory?>(new([]))
+                )
+            );
+            detector.Start(1);
+            detector.Poll();
+            detector.Poll();
+            var input = new MouseData
+            {
+                Point = new() { X = 10, Y = 10 },
+                Time = 100,
+            };
+            Equal(false, detector.Mouse(WM_LBUTTONDOWN, input));
+            Equal(false, detector.Mouse(WM_LBUTTONUP, input with { Time = 110 }));
+            Equal(false, detector.Waiting);
+            Equal(0, capture.Output.Count);
+        }
+
+        private static void ConfirmButtonRoute(LaunchIdentity app, IndependentTaskbarRoute expected)
+        {
+            var capture = LaunchCapture();
+            bool shift = expected == IndependentTaskbarRoute.TaskbarShiftClick;
+            var surface = shift ? TaskbarSurface : StartSurface;
+            FixtureNewAppWindow(0);
+            FixturePointer(10, 10);
+            FixtureTargets(surface, surface, surface);
+            var item = new ShellLaunchItem(
+                StartSurface,
+                714,
+                0,
+                0,
+                40,
+                40,
+                null,
+                StandardAppLaunchRoute.StartClick,
+                false
+            )
+            {
+                Identity = app,
+            };
+            var layout = PinnedLayout(app);
+            long clock = 100;
+            using var detector = new ShellMouseLaunchObserver(
+                capture.Session,
+                capture.Sink,
+                now: () => clock,
+                readStart: _ => Task.FromResult<StartMenuLaunchView?>(new(StartSurface, [item])),
+                taskbarLaunch: new(
+                    () => layout,
+                    () => clock,
+                    () => Task.FromResult<TaskbarPinInventory?>(new([]))
+                ),
+                shiftOnly: () => shift
+            );
+            detector.Start(1);
+            clock = 200;
+            detector.Poll();
+            detector.Poll();
+            var input = new MouseData
+            {
+                Point = new() { X = 10, Y = 10 },
+                Time = 200,
+            };
+            FixtureShift(shift ? 1 : 0);
+            try
+            {
+                Equal(true, detector.Mouse(WM_LBUTTONDOWN, input));
+                clock = 220;
+                Equal(true, detector.Mouse(WM_LBUTTONUP, input with { Time = 220 }));
+            }
+            finally
+            {
+                FixtureShift(0);
+            }
+            FixtureNewAppWindow(1);
+            detector.WindowEvent(new(EVENT_OBJECT_CREATE, AppWindow, (0, 0), (1, 225)));
+            FixtureTargets(AppWindow, AppWindow, AppWindow);
+            detector.WindowEvent(new(EVENT_SYSTEM_FOREGROUND, AppWindow, (0, 0), (1, 230)));
+            clock = 500;
+            layout = layout with { ObservedAt = 490 };
+            detector.Poll();
+            detector.Poll();
+            VerifyProof(capture.Output, true, false, expected);
+        }
+
+        private static void ShiftButtonEvidence(LaunchIdentity app)
+        {
+            var button = new TaskbarItem("Appid: " + app.AppId, 0, 0, 40, 40);
+            var snapshot = new TaskbarSnapshot(null, TaskbarSurface, 0, 0, 100, 40, [button]);
+            var layout = new TaskbarLaunchLayout(snapshot, 100, 1, 719, null);
+            long now = 100;
+            using var observer = new ShellTaskbarLaunchObserver(
+                () => layout,
+                () => now,
+                () => Task.FromResult<TaskbarPinInventory?>(new([]))
+            );
+            var point = new Point { X = 10, Y = 10 };
+            Equal(true, observer.OverButton(TaskbarSurface, point));
+            Equal(false, observer.OverButton(SearchSurface, point));
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, point));
+            observer.PollPins(true);
+            observer.PollPins(true);
+            foreach (
+                var unsupported in new[]
+                {
+                    IndependentTaskbarRoute.TaskbarClick,
+                    IndependentTaskbarRoute.WinDigit,
+                    IndependentTaskbarRoute.WinShiftDigit,
+                    (IndependentTaskbarRoute)999,
+                }
+            )
+                Equal<ShellTaskbarLaunch?>(
+                    null,
+                    observer.Begin(app, unsupported, 100, "2026-12-31")
+                );
+            var hit = observer.ShiftItem(TaskbarSurface, point)!;
+            Equal<LaunchIdentity?>(app with { Value = app.Value.ToUpperInvariant() }, hit.Identity);
+            Equal(StandardAppLaunchRoute.TaskbarClick, hit.Route);
+            Equal(true, hit.Contains(point));
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(SearchSurface, point));
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, new Point { X = 41 }));
+            now = 851;
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, point));
+            layout = layout with { ObservedAt = now };
+            Equal<ShellLaunchItem?>(null, observer.ShiftItem(TaskbarSurface, point));
+        }
+
+        private static void DirectPinResolution()
+        {
+            var button = new TaskbarItem("Appid: fixture.desktop", 0, 0, 40, 40);
+            var pin = new TaskbarPinEntry("fixture.desktop", @"C:\Fixture\App.exe", true);
+            var valid = new TaskbarPinInventory([pin]);
+            Equal<LaunchIdentity?>(
+                new LaunchIdentity(pin.Image!.ToUpperInvariant(), false, "fixture.desktop"),
+                valid.Resolve(button)
+            );
+            Equal<LaunchIdentity?>(null, valid.Resolve(button with { Id = "unknown" }));
+            Equal<LaunchIdentity?>(
+                null,
+                valid.Resolve(button with { Id = "Appid: Microsoft.Windows.Explorer" })
+            );
+            TaskbarPinEntry[][] invalid =
+            [
+                [],
+                [pin, pin],
+                [pin with { ArgumentFree = false }],
+                [pin with { CustomRelaunch = true }],
+                [pin with { Image = null }],
+                [pin with { Image = "relative.exe" }],
+                [pin with { Image = @"C:\Fixture\doc.txt" }],
+            ];
+            foreach (var entries in invalid)
+                Equal<LaunchIdentity?>(null, new TaskbarPinInventory(entries).Resolve(button));
+        }
+
+        private static void GroupedPinResolution()
+        {
+            var owner = TaskbarLaunchWindows.Identity(AppWindow)!.Value;
+            var image = StandardAppWindow.Image(AppWindow)!;
+            var button = new TaskbarItem("Appid: fixture.group", 0, 0, 40, 40);
+            var pin = new TaskbarPinEntry(null, image, true);
+            var group = new TaskbarWindowGroup(new(owner), "fixture.group") { Presented = true };
+            var pins = new TaskbarPinInventory([pin])
+            {
+                PresentedGroupsComplete = true,
+                WindowGroups = [group],
+            };
+            Equal<LaunchIdentity?>(
+                new LaunchIdentity(image.ToUpperInvariant(), false, group.AppId),
+                pins.Resolve(button)
+            );
+            Equal<LaunchIdentity?>(null, (pins with { WindowGroups = [] }).Resolve(button));
+            Equal<LaunchIdentity?>(
+                null,
+                (pins with { PresentedGroupsComplete = false }).Resolve(button)
+            );
+            var stale = group with { Key = new(owner with { Thread = owner.Thread + 1 }) };
+            Equal<LaunchIdentity?>(null, (pins with { WindowGroups = [stale] }).Resolve(button));
         }
 
         private static void SupplementalStartUsesOnlyMatchingTarget(LaunchIdentity app)
@@ -346,16 +571,7 @@ internal static partial class Program
                 715,
                 [new(new(0, 0, 40, 40), null, Identity: app)]
             );
-            var snapshot = new TaskbarSnapshot(
-                null,
-                TaskbarSurface,
-                0,
-                0,
-                100,
-                40,
-                [new("Appid: " + AppId, 0, 0, 40, 40)]
-            );
-            var layout = new TaskbarLaunchLayout(snapshot, 100, 1, 2, null);
+            var layout = PinnedLayout(app);
             var goodPins = new TaskbarPinInventory([]);
             var wrongPins = new TaskbarPinInventory([new(AppId, null, false)]);
             var pins = eligibleBefore ? goodPins : wrongPins;
@@ -398,10 +614,20 @@ internal static partial class Program
             layout = layout with { ObservedAt = 490 };
             detector.Poll();
             detector.Poll();
-            VerifyProof(capture.Output, eligibleBefore && !changedPin, existing);
+            VerifyProof(
+                capture.Output,
+                eligibleBefore && !changedPin,
+                existing,
+                IndependentTaskbarRoute.SearchClick
+            );
         }
 
-        private static void VerifyProof(List<object> output, bool expected, bool existing)
+        private static void VerifyProof(
+            List<object> output,
+            bool expected,
+            bool existing,
+            IndependentTaskbarRoute route
+        )
         {
             if (!expected)
             {
@@ -411,7 +637,7 @@ internal static partial class Program
             var evidence = (IndependentResultsEvidence)
                 ((CandidateEnvelope)output.Single()).evidence;
             var proof = (IndependentTaskbarProof)evidence.results.Single();
-            Equal(IndependentTaskbarRoute.SearchClick, proof.route);
+            Equal(route, proof.route);
             Equal(1, proof.slot);
             Equal<ShellTaskbarResult?>(
                 existing ? ShellTaskbarResult.ExistingWindow : ShellTaskbarResult.NewWindow,

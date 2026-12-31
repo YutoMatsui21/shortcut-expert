@@ -15,12 +15,17 @@ internal sealed class TaskbarDetector(
 {
     internal const int NeutralPollMilliseconds = 50;
 
+    internal bool ShiftOnly => keys.ShiftOnly;
+
     internal sealed record KeyFacts(uint Key, bool Down, bool Injected, bool Modifiers)
     {
+        internal bool Shift { get; init; }
         internal bool WinDown { get; init; }
         internal bool IsDigitPress => Down && Key is >= 0x30 and <= 0x39;
         internal bool IsWinPress => Down && !Injected && Key is VK_LWIN or VK_RWIN;
         internal bool IsWinChord => WinDown && !Modifiers;
+
+        internal bool MatchesChord(TaskbarKeys keys) => IsWinChord && Shift == keys.Shift;
     }
 
     internal sealed record MouseFacts(
@@ -31,7 +36,9 @@ internal sealed class TaskbarDetector(
         bool Modifiers
     )
     {
+        internal bool Shift { get; init; }
         internal uint Time { get; init; }
+        internal bool ShellLaunch { get; init; }
         internal bool TaskbarSurface { get; init; }
     }
 
@@ -43,6 +50,7 @@ internal sealed class TaskbarDetector(
         uint Process
     )
     {
+        internal bool Shift { get; init; }
         internal TaskbarAppClick? AppClick { get; init; }
     }
 
@@ -64,6 +72,11 @@ internal sealed class TaskbarDetector(
         TaskbarAppClick? AppClick
     )
     {
+        internal bool Shift { get; init; }
+        internal IndependentTaskbarRoute Route =>
+            Fact.Origin == "mouse" ? IndependentTaskbarRoute.TaskbarClick
+            : Shift ? IndependentTaskbarRoute.WinShiftDigit
+            : IndependentTaskbarRoute.WinDigit;
         internal Completion? TaskbarMatch { get; set; }
     }
 
@@ -177,10 +190,10 @@ internal sealed class TaskbarDetector(
             mouse = null;
         }
         int slot = ReadSlot(facts);
-        if (slot != 0 && facts.IsWinChord)
+        if (slot != 0 && facts.MatchesChord(keys))
         {
             Diagnostic?.Invoke(WindowDiagnosticReason.W12KeyChordAccepted);
-            Add(new("key", slot, snapshot, snapshotAt, snapshotProcess));
+            Add(new("key", slot, snapshot, snapshotAt, snapshotProcess) { Shift = facts.Shift });
         }
         else if (facts.IsDigitPress)
             ReportRejected(facts);
@@ -232,7 +245,13 @@ internal sealed class TaskbarDetector(
     }
 
     private bool PossibleTaskbarActivation(MouseFacts facts) =>
-        facts.TaskbarSurface && facts.Message is WM_LBUTTONUP or 0x208;
+        facts.TaskbarSurface
+        && facts.Message switch
+        {
+            WM_LBUTTONUP => !facts.Shift || !facts.ShellLaunch,
+            0x208 => true,
+            _ => false,
+        };
 
     private void NoteTaskbarRelease(MouseFacts input)
     {
@@ -261,26 +280,30 @@ internal sealed class TaskbarDetector(
         int slot = MouseSlot(facts);
         if (facts.Message == WM_LBUTTONDOWN)
         {
-            mouse = PressMouse(slot, facts.Time);
+            mouse = PressMouse(slot, facts.Time, facts.Shift);
             return;
         }
-        ReleaseMouse(slot, facts.Time);
+        ReleaseMouse(mouse?.Admission.Shift == facts.Shift ? slot : 0, facts.Time);
     }
 
     private int MouseSlot(MouseFacts facts) =>
         now() - snapshotAt is >= 0 and <= 750
         && facts.Root.ToInt64() == snapshot.Root
         && !facts.Modifiers
+        && (!facts.Shift || ShiftOnly)
             ? snapshot.Hit(facts.Point)
             : 0;
 
-    private Press? PressMouse(int slot, uint time)
+    private Press? PressMouse(int slot, uint time, bool shift)
     {
         if (slot <= 0)
             return null;
-        var admission = new Admission("mouse", slot, snapshot, snapshotAt, snapshotProcess);
+        var admission = new Admission("mouse", slot, snapshot, snapshotAt, snapshotProcess)
+        {
+            Shift = shift,
+        };
         if (AppButton(admission) is not { } app)
-            return new(admission, null);
+            return shift ? null : new(admission, null);
         if (
             now() < appClickBlockedUntil.GetValueOrDefault(app)
             || now() < dedicatedKeyBlockedUntil.GetValueOrDefault(app)
@@ -401,7 +424,10 @@ internal sealed class TaskbarDetector(
             new(input, fact.Date, deadline, () => true),
             new[] { new ResultComposer.Subscription("taskbar", deadline) }
         );
-        return new(fact, admission.Process, manager, input, result, admission.AppClick);
+        return new(fact, admission.Process, manager, input, result, admission.AppClick)
+        {
+            Shift = admission.Shift,
+        };
     }
 
     private bool Admissible(Admission input) =>
@@ -662,9 +688,7 @@ internal sealed class TaskbarDetector(
             input.Gesture,
             (IndependentProof?)launch
                 ?? new IndependentTaskbarProof(
-                    item.Fact.Origin == "key"
-                        ? IndependentTaskbarRoute.WinDigit
-                        : IndependentTaskbarRoute.TaskbarClick,
+                    item.Route,
                     item.Fact.Slot,
                     true,
                     item.Fact.At - item.Fact.SnapshotAt,

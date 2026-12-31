@@ -40,7 +40,11 @@ internal sealed partial class LaunchMenu(ShellTrial trial, string route)
     private nint host;
     private nint foreground;
     private bool FixtureReady =>
-        !preparingStartPin && route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal)
+        !preparingStartPin
+        && (
+            route.EndsWith("-taskbar-existing-click", StringComparison.Ordinal)
+            || route.EndsWith("-taskbar-additional-click", StringComparison.Ordinal)
+        )
             ? trial.App.Owns(trial.App.Window)
             : trial.App.Stopped;
     private string Label =>

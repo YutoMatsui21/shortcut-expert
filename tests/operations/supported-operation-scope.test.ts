@@ -13,6 +13,7 @@ const classify = (value: Parameters<typeof v2Fixture>[0]) =>
 
 const ids = [
   "W12",
+  "W18",
   "W01",
   "W15",
   "W16",

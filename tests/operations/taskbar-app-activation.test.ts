@@ -8,13 +8,20 @@ import { classify } from "../../src/core/detector.ts";
 import { DurableCoach } from "../../src/core/durable-coach.ts";
 import { proof } from "../../src/core/independent-operation-proof.ts";
 import { SqliteRepository } from "../../src/main/sqlite-repository.ts";
-import { taskbarFixture } from "../support/fixtures.ts";
+import {
+  independentTaskbarFixture,
+  taskbarFixture,
+} from "../support/fixtures.ts";
 mock.module("electron", { namedExports: { app: {} } });
 const { candidateV2 } = await import("../../src/main/observer.ts");
 
-test("shell launches require a confirmed eligible outcome and the pre-click W12 slot", () => {
-  for (const route of ["start-click", "search-click"]) {
-    for (const result of ["new-window", "existing-window"]) {
+test("shell launches require a confirmed eligible outcome and the pre-click taskbar slot", () => {
+  for (const route of ["start-click", "search-click", "taskbar-shift-click"]) {
+    for (const [result, operation, shortcut] of [
+      ["new-window", "W12", "Win + 0"],
+      ["existing-window", "W12", "Win + 0"],
+      ["additional-window", "W18", "Win + Shift + 0"],
+    ] as const) {
       const facts = {
         kind: "taskbar",
         route,
@@ -27,14 +34,14 @@ test("shell launches require a confirmed eligible outcome and the pre-click W12 
       };
       assert.ok(proof(facts, "mouse"));
       assert.deepEqual(classifyProof(facts, "mouse"), {
-        operation: "W12",
-        shortcut: "Win + 0",
+        operation,
+        shortcut,
         monitor: null,
       });
       assert.equal(proof(facts, "key"), false);
       for (const invalid of [
         { result: undefined },
-        { result: "additional-window" },
+        { result: "unknown-window" },
         { slot: 11 },
         { mappingConfirmed: false },
         { snapshotAgeMs: 751 },
@@ -177,11 +184,34 @@ test("W12 real SQLite: both origins, three states, save-before-notify, replay, p
   assert.deepEqual(records.counts["2026-10-21"].W12, { mouse: 5, key: 4 });
   const learning = await coach.getLearning("2026-10-21");
   assert.ok(JSON.stringify(learning).includes("W12"));
+  await verifyAdditionalWindowStates(coach, notices);
   assert.equal(
     coach.snapshot().coverage?.["2026-10-21"].W12?.knowledge,
     "not-observed",
   );
 });
+
+async function verifyAdditionalWindowStates(
+  coach: DurableCoach,
+  notices: string[],
+) {
+  let sequence = 1;
+  for (const state of ["learning", "mastered", "excluded"] as const) {
+    await coach.setLearningState("W18", state);
+    for (const origin of ["mouse", "key"] as const) {
+      await coach.accept(additionalFixture(origin, ++sequence));
+    }
+  }
+  assert.deepEqual(coach.snapshot().counts["2026-10-21"].W18, {
+    mouse: 3,
+    key: 3,
+  });
+  assert.deepEqual(coach.snapshot().counts["2026-10-21"].W12, {
+    mouse: 5,
+    key: 4,
+  });
+  assert.deepEqual(notices, ["Win + 0", "Win + Shift + 3"]);
+}
 
 async function checkWriteRecovery(
   coach: DurableCoach,
@@ -216,4 +246,14 @@ async function deliverTaskbarStates(coach: DurableCoach) {
     }
   }
   return seq;
+}
+
+function additionalFixture(origin: "mouse" | "key", seq: number) {
+  const event = independentTaskbarFixture(origin, seq, 3);
+  assert.equal(event.evidence.kind, "independent-results");
+  const [result] = event.evidence.results;
+  assert.equal(result.kind, "taskbar");
+  result.route = origin === "mouse" ? "taskbar-shift-click" : "win-shift-digit";
+  if (origin === "mouse") result.result = "additional-window";
+  return { ...event, generation: 3 };
 }

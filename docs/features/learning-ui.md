@@ -1,6 +1,6 @@
 # ショートカット一覧・学習状態
 
-**責務**：現行11操作の学習状況と直近7日の利用実績を表示し、操作ごとの学習状態を安全に更新する。見た目・初期値は[製品要件](../ui-requirements.md)と[Figmaの一覧画面](https://www.figma.com/design/mMfK6fQQzfhUqRHR7jsGne?node-id=275-6498)を正本とする。
+**責務**：現行12操作の学習状況と直近7日の利用実績を表示し、操作ごとの学習状態を安全に更新する。見た目・初期値は[製品要件](../ui-requirements.md)と[Figmaの一覧画面](https://www.figma.com/design/mMfK6fQQzfhUqRHR7jsGne?node-id=275-6498)を正本とする。
 
 ## 1. 表示と画面状態
 

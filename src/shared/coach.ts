@@ -17,6 +17,7 @@ export type OperationId =
   | "W10"
   | "W11"
   | "W12"
+  | "W18"
   | "W13"
   | "W14"
   | StandardAppLaunch["id"];
@@ -131,8 +132,14 @@ export type IndependentProof =
     ))
   | {
       kind: "taskbar";
-      route: "taskbar-click" | "win-digit" | "start-click" | "search-click";
-      result?: "new-window" | "existing-window";
+      route:
+        | "taskbar-click"
+        | "taskbar-shift-click"
+        | "win-shift-digit"
+        | "win-digit"
+        | "start-click"
+        | "search-click";
+      result?: "additional-window" | "new-window" | "existing-window";
       slot: number;
       mappingConfirmed: true;
       snapshotAgeMs: number;
@@ -426,6 +433,12 @@ export const operations: {
     id: "W12",
     label: "タスクバーのアプリを開く",
     shortcut: "Win + 1–9 / 0",
+    implemented: true,
+  },
+  {
+    id: "W18",
+    label: "新しいウィンドウを開く",
+    shortcut: "Win + Shift + 1–9 / 0",
     implemented: true,
   },
   ...Object.values(standardAppLaunches).map(({ id, label, keys }) => ({

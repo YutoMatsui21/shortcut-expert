@@ -3,6 +3,7 @@ import { learningOperations } from "../../shared/learning.ts";
 
 // Registry order breaks ties in records, and its labels are used in notifications.
 const displayLabels: Partial<Record<OperationId, string>> = {
+  W18: "新しいウィンドウを開く",
   W12: "タスクバーからアプリを開く",
   W01: "切り替え",
   W03: "最大化",
@@ -27,7 +28,7 @@ export const learningGroups = [
   {
     label: "アプリ操作",
     icon: "imgCategoryIcon",
-    operations: operations("W12", "W15", "W16", "W17"),
+    operations: operations("W12", "W18", "W15", "W16", "W17"),
   },
   {
     label: "ウィンドウ操作",

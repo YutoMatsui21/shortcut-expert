@@ -12,7 +12,7 @@
 1. `migration-init-*`にidentityを同期保存し、所有markerのある`migration-v1/`へdirectoryを原子的に公開する。所有markerのないstage・不一致は再初期化せず停止。
 2. **ひとつのtransaction**で旧日別件数・全日付（空日を含む`legacy_days`）・状態・時計高水位・移行identityを取り込む。
 3. 旧件数のcoverageは**legacy-unknown（`activeMs=0 / gap=true`）**。過去の観測能力・既知0回・習得済みを推定せず、新操作へ旧回数を合算しない。
-4. 旧`muted`は`excluded`へ、その他は学習中へ写す。旧W09など対象外の記録もDBへ保全するが、**現行の11操作UIには含めない**。旧IDの再採番はしない。
+4. 旧`muted`は`excluded`へ、その他は学習中へ写す。旧W09など対象外の記録もDBへ保全するが、**現行の12操作UIには含めない**。旧IDの再採番はしない。
 
 ## 3. 全行照合とauthorityの切替
 

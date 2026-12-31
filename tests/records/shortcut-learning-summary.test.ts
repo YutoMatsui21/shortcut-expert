@@ -11,6 +11,7 @@ test("一覧の2カテゴリと操作名を確認し、記録の同順位に使�
     learningOperations.map((op) => op.id),
     [
       "W12",
+      "W18",
       "W01",
       "W15",
       "W16",
@@ -33,6 +34,7 @@ test("一覧の2カテゴリと操作名を確認し、記録の同順位に使�
         "アプリ操作",
         [
           ["W12", "タスクバーからアプリを開く"],
+          ["W18", "新しいウィンドウを開く"],
           ["W15", "エクスプローラーを開く"],
           ["W16", "設定を開く"],
           ["W17", "タスクマネージャーを開く"],
@@ -59,7 +61,7 @@ test("一覧の2カテゴリと操作名を確認し、記録の同順位に使�
     "2026-10-19",
   );
   assert.equal(model.rows.find((row) => row.id === "W03")?.state, "excluded");
-  assert.equal(model.rows.filter((row) => row.state === "learning").length, 10);
+  assert.equal(model.rows.filter((row) => row.state === "learning").length, 11);
   assert.equal(model.rows.filter((row) => row.state === "mastered").length, 0);
 });
 

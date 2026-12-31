@@ -96,6 +96,7 @@ internal sealed class FixtureGesture(
     internal TaskbarPointReader? TaskbarPoint { get; set; }
     internal TaskbarPointReader? ShellTaskbarSlot { get; set; }
     internal Func<bool>? SearchPointCurrent { get; init; }
+    internal bool ShiftClick { get; init; }
     internal int? WheelDelta { get; init; }
     internal StartRecovery? StartRecovery { get; set; }
     internal SwitchPreview? SwitchSelection { get; set; }

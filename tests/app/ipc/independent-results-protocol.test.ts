@@ -496,3 +496,25 @@ test("inactive caption routes preserve unknown arrangement and reject unrelated 
   assert.equal(accepts({ ...proofs[2], beforeArranged: null }), null);
   assert.equal(accepts({ ...proofs[2], route: "inactive-min-button" }), null);
 });
+
+test("W18 requires the shifted key or an additional window on a launch route", () => {
+  for (const route of [
+    "win-shift-digit",
+    "start-click",
+    "search-click",
+    "taskbar-shift-click",
+  ]) {
+    const key = route === "win-shift-digit";
+    const origin = key ? "key" : "mouse";
+    const proof = { ...proofs[5], route, slot: 10 };
+    const candidate = accepts(
+      key ? proof : { ...proof, result: "additional-window" },
+      origin,
+    );
+    assert.ok(candidate, route);
+    const [result] = classifyGesture(candidate);
+    assert.equal(result.operation, "W18");
+    assert.equal(result.shortcut, "Win + Shift + 0");
+    assert.equal(accepts(proof, key ? "mouse" : origin), null);
+  }
+});

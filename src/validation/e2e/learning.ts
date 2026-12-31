@@ -150,7 +150,7 @@ async function checkLearningLayout(window: BrowserWindow, width: number) {
   })()`);
   assert.equal(geometry.title.height, 32);
   assert.equal(geometry.nav.width, 48);
-  assert.deepEqual(geometry.groups, [4, 7]);
+  assert.deepEqual(geometry.groups, [5, 7]);
   assert.equal(geometry.expanded, 2);
   assert.equal(geometry.ready, 0);
   assert.deepEqual(geometry.assets, []);
