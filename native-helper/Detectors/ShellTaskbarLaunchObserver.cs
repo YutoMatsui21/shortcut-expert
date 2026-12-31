@@ -73,18 +73,31 @@ internal sealed class ShellTaskbarLaunchObserver(
         };
     }
 
-    internal ShellTaskbarLaunch? Begin(ShellLaunchItem item, uint time, string date)
+    internal ShellTaskbarLaunch? Begin(
+        LaunchIdentity identity,
+        IndependentTaskbarRoute route,
+        uint time,
+        string date
+    )
     {
+        if (
+            route
+            is not (
+                IndependentTaskbarRoute.StartClick
+                or IndependentTaskbarRoute.SearchClick
+                or IndependentTaskbarRoute.TaskbarShiftClick
+            )
+        )
+            return null;
         if (clock() < priorReleaseUntil)
             return null;
-        if (item.Identity is not { } identity || (readAtPress ?? layout)() is not { } before)
+        if ((readAtPress ?? layout)() is not { } before)
             return null;
         if (ShellTaskbarSlot.Bind(before, identity.AppId, clock()) is not { } slot)
             return null;
         var (baseline, usedShellGroup) = CaptureBaseline(identity);
         if (baseline is null)
             return null;
-        var route = LaunchRoute(item.Route);
         var launch = new ShellTaskbarLaunch(identity, slot, baseline, time, date, route)
         {
             BaselineUsedShellGroup = usedShellGroup,
@@ -95,14 +108,6 @@ internal sealed class ShellTaskbarLaunchObserver(
 
     private bool VerifiedPin(LaunchIdentity identity) =>
         CurrentRegistration()?.Verifies(identity) == true;
-
-    private static IndependentTaskbarRoute LaunchRoute(StandardAppLaunchRoute route) =>
-        route switch
-        {
-            StandardAppLaunchRoute.StartClick => IndependentTaskbarRoute.StartClick,
-            StandardAppLaunchRoute.TaskbarClick => IndependentTaskbarRoute.TaskbarShiftClick,
-            _ => IndependentTaskbarRoute.SearchClick,
-        };
 
     private (TaskbarWindowBaseline? Baseline, bool UsedShellGroup) CaptureBaseline(
         LaunchIdentity identity

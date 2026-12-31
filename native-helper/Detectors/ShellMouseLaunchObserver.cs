@@ -141,7 +141,7 @@ internal sealed class ShellMouseLaunchObserver(
             return false;
         }
         if (message == WM_LBUTTONDOWN)
-            return PressItem(data, item);
+            return PressItem(data, item, IndependentTaskbarRoute.TaskbarShiftClick);
         if (click.PressedItem != item)
         {
             Reset();
@@ -166,7 +166,7 @@ internal sealed class ShellMouseLaunchObserver(
         var sample = CurrentHit(root);
         return message switch
         {
-            WM_LBUTTONDOWN => PressLaunchItem(data, sample),
+            WM_LBUTTONDOWN => PressLaunchItem(data, sample, null),
             WM_LBUTTONUP => ReleaseLaunchItem(data, sample, root),
             _ => ContextButton(message, data, sample),
         };
@@ -209,7 +209,7 @@ internal sealed class ShellMouseLaunchObserver(
         }
         var sample = menu.Hit(menu.Root, data.Point);
         if (message == WM_LBUTTONDOWN && sample is not null)
-            return PressLaunchItem(data, sample);
+            return PressLaunchItem(data, sample, IndependentTaskbarRoute.StartClick);
         if (message == WM_LBUTTONUP)
         {
             if (click.PressedItem?.Route == StandardAppLaunchRoute.StartClick)
@@ -230,7 +230,7 @@ internal sealed class ShellMouseLaunchObserver(
         if (message == WM_LBUTTONDOWN && sample is not null)
         {
             searchPressRevision = menu.Revision;
-            return PressLaunchItem(data, sample);
+            return PressLaunchItem(data, sample, IndependentTaskbarRoute.SearchClick);
         }
         if (message == WM_LBUTTONUP && PressedSearch())
             return ReleaseLaunchItem(data, CurrentSearchHit(menu, sample), menu.Root);
@@ -316,16 +316,20 @@ internal sealed class ShellMouseLaunchObserver(
         return false;
     }
 
-    private bool PressLaunchItem(MouseData data, ShellLaunchHit? sample)
+    private bool PressLaunchItem(
+        MouseData data,
+        ShellLaunchHit? sample,
+        IndependentTaskbarRoute? route
+    )
     {
         Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchLeftPressObserved);
         RecordStage(sample?.Stage);
         if (hit?.Item?.Contains(data.Point) is true)
             Diagnostic?.Invoke(WindowDiagnosticReason.ShellLaunchPressAtSampledItem);
-        return PressItem(data, HitItem(sample?.Item, data.Point));
+        return PressItem(data, HitItem(sample?.Item, data.Point), route);
     }
 
-    private bool PressItem(MouseData data, ShellLaunchItem? item)
+    private bool PressItem(MouseData data, ShellLaunchItem? item, IndependentTaskbarRoute? route)
     {
         if (item is null)
         {
@@ -335,7 +339,10 @@ internal sealed class ShellMouseLaunchObserver(
             return false;
         }
         string date = DateTime.Now.ToString("yyyy-MM-dd");
-        var launch = taskbarLaunch?.Begin(item, data.Time, date);
+        var launch =
+            item.Identity is { } identity && route is { } confirmed
+                ? taskbarLaunch?.Begin(identity, confirmed, data.Time, date)
+                : null;
         if (item.Identity is not null && launch is null)
         {
             taskbarLaunch?.CompetingShellClick();

@@ -32,6 +32,7 @@ static Handle foreground = root, logical = root, physical = root;
 static unsigned target_pid = UINT32_MAX;
 static unsigned show = 1;
 static int root_hit = client_hit, child_hit = caption_hit;
+static int shift_pressed;
 static int win_pressed, root_title_fails, child_reparents;
 static int thread_lookup_fails;
 static int snap_style;
@@ -196,7 +197,11 @@ EXPORT int IsIconic(Handle window) { return show == 2; }
 EXPORT int IsZoomed(Handle window) { return show == 3; }
 EXPORT uint32_t GetDpiForWindow(Handle window) { return 96; }
 EXPORT uint32_t GetDoubleClickTime(void) { return 500; }
-EXPORT short GetAsyncKeyState(int key) { return key == 0x5b && win_pressed ? (short)0x8000 : 0; }
+EXPORT void FixtureShift(int pressed) { shift_pressed = pressed; }
+EXPORT short GetAsyncKeyState(int key) {
+    if (key == 0x10 && shift_pressed) return (short)0x8000;
+    return key == 0x5b && win_pressed ? (short)0x8000 : 0;
+}
 
 EXPORT int GetPhysicalCursorPos(Point *point) {
     ++cursor_reads;
