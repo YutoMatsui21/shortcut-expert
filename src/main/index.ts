@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { app, dialog, Notification, type BrowserWindow } from "electron";
 import { runCoach, showCoach } from "./coach-app.ts";
+import { retiredNaturalInput } from "./natural-input-mode.ts";
 import { configureStartupData, notificationProbeId } from "./startup-data.ts";
 import { startupMode } from "./startup-mode.ts";
 
@@ -56,6 +57,7 @@ else {
       app.exit(1);
     });
   app.on("second-instance", (_event, argv) => {
+    if (retiredNaturalInput(argv)) return;
     if (!startupMode(argv).background) showCoach();
   });
 }

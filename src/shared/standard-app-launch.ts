@@ -1,20 +1,16 @@
+import { operationById } from "./operation-registry.ts";
+
 export const standardAppLaunches = {
   explorer: {
-    id: "W15",
-    label: "エクスプローラーを開く",
-    keys: ["Win", "E"],
+    ...operationById("W15"),
     keyRoute: "win-e",
   },
   settings: {
-    id: "W16",
-    label: "設定を開く",
-    keys: ["Win", "I"],
+    ...operationById("W16"),
     keyRoute: "win-i",
   },
   "task-manager": {
-    id: "W17",
-    label: "タスクマネージャーを開く",
-    keys: ["Ctrl", "Shift", "Esc"],
+    ...operationById("W17"),
     keyRoute: "ctrl-shift-esc",
   },
 } as const;

@@ -553,7 +553,7 @@ test(
     );
     assert.ok(totals.W04.key > 0);
     assert.ok(totals.W04.mouse > 0);
-    assert.equal(totals.W05, undefined);
+    assert.equal(Object.hasOwn(totals, "W05"), false);
     assert.deepEqual(totals.W06, { mouse: 4, key: 3 });
     assert.deepEqual(totals.W07, { mouse: 6, key: 6 });
     assert.deepEqual(totals.W02, { mouse: 15, key: 5 });

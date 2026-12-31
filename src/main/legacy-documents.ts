@@ -1,9 +1,6 @@
 import { validDate } from "../core/dates.ts";
 import type { Counts, Settings } from "../shared/coach.ts";
-import { operations } from "../shared/coach.ts";
-import { isLearningState } from "../shared/learning.ts";
-import { recordOperations } from "../shared/storage.ts";
-import { isNormalBounds } from "../shared/window.ts";
+import { isOperationId } from "../shared/operation-registry.ts";
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,7 +22,7 @@ function validDay(value: unknown): value is Counts[string] {
     object(value) &&
     Object.entries(value).every(
       ([operation, counter]) =>
-        operations.some((op) => op.id === operation) && validCounter(counter),
+        isOperationId(operation) && validCounter(counter),
     )
   );
 }
@@ -54,38 +51,15 @@ export function countsDocument(value: unknown): Counts | null {
 }
 export function settingsDocument(value: unknown): Settings | null {
   if (!isVersionOneDocument(value, ["muted", "opened"])) return null;
-  const settings = { muted: value.muted, opened: value.opened };
-  return validSettings(settings) &&
-    settings.muted.every((id) => operations.some((op) => op.id === id))
-    ? settings
+  return typeof value.opened === "boolean" && validMuted(value.muted)
+    ? { muted: value.muted, opened: value.opened }
     : null;
 }
-function validSettings(value: unknown): value is Settings {
-  const ids = [...operations.map((op) => op.id), ...recordOperations];
-  return (
-    object(value) &&
-    keys(value, ["muted", "opened", "states", "normalBounds"]) &&
-    typeof value.opened === "boolean" &&
-    (value.normalBounds === undefined || isNormalBounds(value.normalBounds)) &&
-    validMuted(value.muted, ids) &&
-    validStates(value.states, ids)
-  );
-}
 
-function validMuted(value: unknown, ids: string[]): boolean {
+function validMuted(value: unknown): value is Settings["muted"] {
   return (
     Array.isArray(value) &&
-    value.every((id) => ids.includes(id)) &&
+    value.every(isOperationId) &&
     new Set(value).size === value.length
-  );
-}
-
-function validStates(value: unknown, ids: string[]): boolean {
-  return (
-    value === undefined ||
-    (object(value) &&
-      Object.entries(value).every(
-        ([id, state]) => ids.includes(id) && isLearningState(state),
-      ))
   );
 }

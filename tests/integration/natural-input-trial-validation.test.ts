@@ -264,7 +264,7 @@ test("pause, stop and negative trials cannot issue notices or hide excluded-oper
     );
     const second = harness();
     await second.trials.arm({ ...plan, ...variant });
-    second.snapshot.counts["2026-10-30"] = { W08: { mouse: 1, key: 0 } };
+    second.snapshot.counts["2026-10-30"] = { W12: { mouse: 1, key: 0 } };
     second.trials.noticeRequested("W03", "Win + ↑");
     await second.trials.finish(true, confirmation);
     assert.equal(second.trials.results[0].recordsPassed, false);

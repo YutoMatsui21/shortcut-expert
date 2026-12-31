@@ -4,15 +4,13 @@ import { recordsReadModel } from "../../src/core/records.ts";
 import type { RecordRange } from "../../src/shared/storage.ts";
 
 const settings = { muted: [], opened: true };
-test("7 local calendar days: weighted KPI, twelve rows, legacy values, no synthetic zeros", () => {
+test("7 local calendar days: weighted KPI, twelve rows, no synthetic zeros", () => {
   const records: RecordRange = {
     counts: {
       "2024-02-28": { W03: { mouse: 100, key: 100 } },
       "2024-02-29": {
         W03: { mouse: 3, key: 1 },
         W01: { mouse: 0, key: 6 },
-        W09: { mouse: 100, key: 100 },
-        W13: { mouse: 50, key: 50 },
       },
       "2024-03-06": { W03: { mouse: 1, key: 0 } },
       "2024-03-07": { W03: { mouse: 100, key: 100 } },
@@ -24,12 +22,6 @@ test("7 local calendar days: weighted KPI, twelve rows, legacy values, no synthe
           activeMs: 1000,
           gap: true,
           capabilityRevision: "fixture",
-        },
-        W13: {
-          knowledge: "not-observed",
-          activeMs: 0,
-          gap: true,
-          capabilityRevision: "unverified",
         },
       },
     },
@@ -51,10 +43,6 @@ test("7 local calendar days: weighted KPI, twelve rows, legacy values, no synthe
   assert.equal(value.rows.find((row) => row.id === "W03")?.rate, 20);
   assert.equal(value.rows.find((row) => row.id === "W02")?.total, 0);
   assert.equal(value.rows.find((row) => row.id === "W02")?.rate, null);
-  assert.equal(
-    value.rows.some((row) => row.id === "W13"),
-    false,
-  );
   assert.deepEqual(records, original);
 });
 test("empty, observed zero and valid zero percent remain distinct", () => {

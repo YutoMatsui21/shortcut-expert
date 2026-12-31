@@ -57,7 +57,7 @@ test("一覧の2カテゴリと操作名を確認し、記録の同順位に使�
   assert.ok(learningOperations.every((op) => op.availability === "preparing"));
   const model = learningReadModel(
     { counts: {}, coverage: {}, revision: 4 },
-    { muted: ["W03", "W09"], opened: true },
+    { muted: ["W03"], opened: true },
     "2026-10-19",
   );
   assert.equal(model.rows.find((row) => row.id === "W03")?.state, "excluded");
@@ -106,10 +106,7 @@ test("一覧は今日を含む7暦日のみ集計し、0%・既知0・未観測�
   assert.equal(row("W02").rate, null);
   assert.equal(row("W02").total, 0);
   assert.equal(row("W12").total, null);
-  assert.equal(
-    result.rows.some((row) => row.id === "W13"),
-    false,
-  );
+  assert.equal(result.rows.length, learningOperations.length);
   assert.deepEqual(records, before);
   assert.equal(
     learningReadModel(

@@ -1,17 +1,7 @@
 import type { Counts, OperationId, Settings } from "./coach.ts";
-import { standardAppLaunches } from "./standard-app-launch.ts";
-export const recordOperations: OperationId[] = [
-  "W12",
-  "W18",
-  "W01",
-  ...Object.values(standardAppLaunches).map(({ id }) => id),
-  "W03",
-  "W04",
-  "W06",
-  "W07",
-  "W02",
-  "W11",
-];
+import { operationRegistry } from "./operation-registry.ts";
+
+export const recordOperations = operationRegistry.map(({ id }) => id);
 
 export type Coverage = {
   knowledge: "observed" | "not-observed" | "legacy-unknown";

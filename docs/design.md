@@ -32,6 +32,8 @@ Shortcut Expertを**どの責務に分け、なぜそう接続するか**を記�
 
 - **採番**：Nativeの`DetectionSession`が観測世代内で共有transactionを発行する。ObserverのStartで開始し、Stopで失効する。検出器のResetや候補取消では共有カウンタを巻き戻さず、欠番を許容する。採番delegateは開始時の世代とライフサイクルを保持し、停止後は0（無効）を返す。W11の保留確認、W12のworker結果はメッセージスレッドで確定し、Stopで保留・worker参照を破棄する。Candidate Sinkは旧世代を棄却し、transactionとは独立に送信確定順のsequenceを発行する。通信型・Mainの再配送排除・保存・通知の契約は変更しない。
 
+操作ID・基本名・静的キー・補足は[操作定義](../src/shared/operation-registry.ts)に登録する。登録順は記録の同順位に使い、画面のカテゴリ・表示順・名称の上書きは[Renderer](../src/renderer/src/shortcut-display.ts)で指定する。標準アプリの専用キー経路は[起動経路](../src/shared/standard-app-launch.ts)に対応付ける。通知の案内キーは検証済みの観測結果から決める。
+
 操作ごとの成立条件は[operations/](operations/)、技術検証の原本は[research/](research/)を参照。検出処理の現在の構成と、移行前・移行中の設計は[検出アーキテクチャ](research/detection-architecture/README.md)で区別する。従来8操作では1ジェスチャから複数の操作が独立して成立した場合は、異なる操作IDをそれぞれ1件採用する。組合せや2件上限で棄却しない。1操作への複数代替キー案内は将来の[#96](https://github.com/YutoMatsui21/shortcut-expert/issues/96)で扱う。
 
 ## 3. 起動・画面・IPC

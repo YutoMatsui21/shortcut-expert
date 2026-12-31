@@ -141,7 +141,7 @@ test("three states: real worker persistence, restart, unchanged history and noti
   await key();
   assert.deepEqual(coach.snapshot().counts, stopped);
   await coach.setLearningState("W12", "mastered");
-  await coach.setLearningState("W13", "excluded");
+  await coach.setLearningState("W18", "excluded");
   await repository.close();
   repository = new SqliteRepository(
     root,
@@ -150,7 +150,7 @@ test("three states: real worker persistence, restart, unchanged history and noti
   coach = recordingCoach(repository, notices);
   await coach.initialize();
   assert.equal(learningState(coach.snapshot().settings, "W12"), "mastered");
-  assert.equal(learningState(coach.snapshot().settings, "W13"), "excluded");
+  assert.equal(learningState(coach.snapshot().settings, "W18"), "excluded");
   assert.equal(learningState(coach.snapshot().settings, "W01"), "learning");
   assert.deepEqual(coach.snapshot().counts, stopped);
 });

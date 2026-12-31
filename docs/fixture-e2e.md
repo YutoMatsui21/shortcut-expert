@@ -21,7 +21,7 @@
 | validation-runtime.ts | `--storage` → shutdown-and-notifications | 終了時書込故障、終了取消・開始拒否・再試行、連続3件の計上と通知ID・各段階の件数                                                                                 |
 | settings              | `--settings` → settings                  | 2画面×4幅、キー・フォーカス、保存中・失敗、トレイ、ログイン登録、休止中の停止                                                                                   |
 | delete                | `--settings` → delete                    | 確認・取消・確定、連打、世代更新と設定保持、失敗・再試行・停止保持、4幅                                                                                         |
-| migration             | `--migration` → migration（2起動）       | JSON原本、旧IDと欠測、SQLite・両画面、再起動後の二重取込防止                                                                                                    |
+| migration             | `--migration` → migration（2起動）       | JSON原本、現行IDと欠測、SQLite・両画面、再起動後の二重取込防止                                                                                                  |
 | activation            | `--activation` → activation（5起動）     | 初回・既存窓、非表示、通知クリック復元、停止保存・再起動、初期化失敗                                                                                            |
 
 画面切替・待機は `support/navigation.ts`、最大化候補は `support/maximize.ts` を共有する。4幅試験は800・920・1120・1360pxで各画面の状態を操作し、PNGとレイアウトJSONを保存する。別途 `acceptance/ui-acceptance.ts` のV03では2画面×8サイズで境界前後・操作名・overflow・行数を検証し、要求寸法と補正前後の実測、画面別PNGと途中経過を残す。実行は `node scripts/acceptance/ui-acceptance.mjs --package-dir release --matrix-only`。V02は同梱版の保存障害受入として `npm.cmd run acceptance:storage` で実行する。

@@ -5,15 +5,19 @@ const { spawn, execFileSync } = require("node:child_process");
 const { once } = require("node:events");
 const { DatabaseSync } = require("node:sqlite");
 const { Worker } = require("node:worker_threads");
-const { SqliteRepository, StorageStore, readLegacy, DurableCoach } = require(
-  process.env.COACH_V02_ENTRY,
-);
+const {
+  SqliteRepository,
+  StorageStore,
+  readLegacy,
+  DurableCoach,
+  recordOperations,
+} = require(process.env.COACH_V02_ENTRY);
 const base = process.env.COACH_V02_OUTPUT;
 const worker = process.env.COACH_V02_WORKER;
 const today = "2026-10-21";
 const rows = {
   "2019-01-01": {},
-  "2020-01-02": { W01: { mouse: 9, key: 4 }, W09: { mouse: 80, key: 90 } },
+  "2020-01-02": { W01: { mouse: 9, key: 4 }, W18: { mouse: 80, key: 90 } },
   "2026-10-20": { W03: { mouse: 3, key: 2 }, W11: { mouse: 0, key: 0 } },
 };
 function fixture(name, legacy = false) {
@@ -26,7 +30,7 @@ function fixture(name, legacy = false) {
     );
     fs.writeFileSync(
       join(root, "settings.json"),
-      JSON.stringify({ schemaVersion: 1, muted: ["W03", "W09"], opened: true }),
+      JSON.stringify({ schemaVersion: 1, muted: ["W03", "W18"], opened: true }),
     );
   }
   return root;
@@ -89,25 +93,16 @@ async function verifyLegacy(root, repo) {
     );
   }
   const state = await repo.load(today);
-  const legacyIds = Array.from(
-    { length: 14 },
-    (_, i) => "W" + String(i + 1).padStart(2, "0"),
-  );
+  const muted = ["W03", "W18"];
   assert.deepEqual(state.settings, {
-    muted: ["W03", "W09"],
+    muted,
     opened: true,
-    states: {
-      ...Object.fromEntries(
-        legacyIds.map((id) => [
-          id,
-          ["W03", "W09"].includes(id) ? "excluded" : "learning",
-        ]),
-      ),
-      W15: "learning",
-      W16: "learning",
-      W17: "learning",
-      W18: "learning",
-    },
+    states: Object.fromEntries(
+      recordOperations.map((id) => [
+        id,
+        muted.includes(id) ? "excluded" : "learning",
+      ]),
+    ),
   });
 }
 async function child(root, action) {
@@ -406,7 +401,7 @@ async function suite() {
     const db = new DatabaseSync(join(root, "migration-v1/records.sqlite"));
     try {
       db.exec(
-        "UPDATE counts SET mouse=mouse+1 WHERE operation='W01'; UPDATE counts SET mouse=mouse-1 WHERE operation='W09'",
+        "UPDATE counts SET mouse=mouse+1 WHERE operation='W01'; UPDATE counts SET mouse=mouse-1 WHERE operation='W18'",
       );
     } finally {
       db.close();

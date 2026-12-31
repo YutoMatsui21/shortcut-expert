@@ -15,7 +15,7 @@ import {
   v2Fixture,
 } from "../support/fixtures.ts";
 
-function harness(operation: "W08" | "W12" = "W08") {
+function harness() {
   const snapshot: Snapshot = {
     counts: {},
     settings: { muted: [], opened: true },
@@ -42,10 +42,10 @@ function harness(operation: "W08" | "W12" = "W08") {
         snapshot.observing = false;
       },
       configure: async (state) => {
-        snapshot.settings.states = { [operation]: state };
+        snapshot.settings.states = { W12: state };
       },
     },
-    operation,
+    "W12",
   );
   return {
     snapshot,
@@ -120,12 +120,12 @@ test("natural trial starts only on valid ARM, counts a single trial delta and st
   ])
     await assert.rejects(h.trials.arm(invalid));
   assert.equal(h.starts(), 0);
-  h.snapshot.counts = { "2026-10-23": { W08: { mouse: 4, key: 2 } } };
-  await h.trials.arm(plan);
+  h.snapshot.counts = { "2026-10-23": { W12: { mouse: 4, key: 2 } } };
+  await h.trials.arm({ ...plan, slot: 1 });
   assert.equal(h.starts(), 1);
-  await assert.rejects(h.trials.arm(plan));
-  h.snapshot.counts["2026-10-24"] = { W08: { mouse: 1, key: 0 } };
-  h.trials.noticeRequested("W08");
+  await assert.rejects(h.trials.arm({ ...plan, slot: 1 }));
+  h.snapshot.counts["2026-10-24"] = { W12: { mouse: 1, key: 0 } };
+  h.trials.noticeRequested("W12", "Win + 1");
   await h.trials.finish(true);
   assert.equal(h.snapshot.observing, false);
   assert.equal(h.trials.armed, false);
@@ -133,6 +133,10 @@ test("natural trial starts only on valid ARM, counts a single trial delta and st
     {
       trial: 1,
       ...plan,
+      slot: 1,
+      wrongShortcut: false,
+      slotMatched: true,
+      w01Delta: 0,
       completed: true,
       valid: true,
       interrupted: false,
@@ -152,7 +156,7 @@ test("interruptions remain invalid after recovery and deadline cannot become a l
     "latched-expiration",
   ]) {
     const h = harness();
-    await h.trials.arm({ ...plan, kind: "negative" });
+    await h.trials.arm({ ...plan, kind: "negative", slot: 0 });
     if (scenario === "deadline") h.time(45_000);
     else if (scenario === "latched-expiration") h.trials.expire();
     else {
@@ -183,21 +187,23 @@ test("manual negative, incorrect input, timeout/cancel, storage fault and suppre
     const h = harness();
     const p = {
       ...plan,
-      kind: scenario === "negative" ? "negative" : "mouse",
+      ...(scenario === "negative"
+        ? { slot: 0, kind: "negative" }
+        : { slot: 1, kind: "mouse" }),
       state: scenario === "mastered" ? "mastered" : "learning",
       paused: scenario === "paused",
     };
     await h.trials.arm(p);
     if (scenario !== "negative")
       h.snapshot.counts["2026-10-24"] = {
-        W08: { mouse: scenario === "incorrect" ? 2 : 1, key: 0 },
+        W12: { mouse: scenario === "incorrect" ? 2 : 1, key: 0 },
       };
     if (scenario === "fault") {
       h.snapshot.pendingSave = true;
       h.snapshot.error = "fixture error";
     }
     if (!["negative", "mastered", "paused"].includes(scenario))
-      h.trials.noticeRequested("W08");
+      h.trials.noticeRequested("W12", "Win + 1");
     await h.trials.finish(scenario !== "timeout");
     const result = h.trials.results[0] as {
       valid: boolean;
@@ -222,7 +228,7 @@ test("manual negative, incorrect input, timeout/cancel, storage fault and suppre
   }
 });
 test("real DurableCoach/SQLite: apply pause after begin, ignore W03 requests and preserve interrupted negatives", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "w08-natural-fixture-"));
+  const root = await mkdtemp(join(tmpdir(), "w12-natural-fixture-"));
   const repository = new SqliteRepository(
     root,
     resolve("src/main/storage-worker.ts"),
@@ -294,7 +300,7 @@ test("W12 natural harness checks slots in legacy and independent evidence withou
   for (const fixture of [taskbarFixture, independentTaskbarFixture])
     for (const origin of ["mouse", "key"] as const)
       for (const slot of [1, 10]) {
-        const h = harness("W12");
+        const h = harness();
         await h.trials.arm({ ...plan, kind: origin, paused: true, slot: 10 });
         h.trials.candidate(fixture(origin, 1, slot));
         h.snapshot.counts["2026-10-21"] = {

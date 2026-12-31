@@ -13,6 +13,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import {
+  countsDocument,
+  settingsDocument,
+} from "../../src/main/legacy-documents.ts";
 import { SqliteRepository } from "../../src/main/sqlite-repository.ts";
 import {
   prepareStorage,
@@ -26,7 +30,7 @@ function fixture(t: import("node:test").TestContext) {
   const counts = {
     schemaVersion: 1,
     days: {
-      "2020-01-02": { W01: { key: 4, mouse: 9 }, W09: { mouse: 80, key: 90 } },
+      "2020-01-02": { W01: { key: 4, mouse: 9 }, W18: { mouse: 80, key: 90 } },
       "2026-10-18": { W03: { mouse: 3, key: 2 }, W11: { mouse: 0, key: 0 } },
     },
   };
@@ -36,7 +40,7 @@ function fixture(t: import("node:test").TestContext) {
   );
   writeFileSync(
     join(root, "settings.json"),
-    JSON.stringify({ schemaVersion: 1, muted: ["W03", "W09"], opened: true }),
+    JSON.stringify({ schemaVersion: 1, muted: ["W03", "W18"], opened: true }),
   );
   return { root, target: join(root, "records-v1"), counts };
 }
@@ -52,7 +56,7 @@ test("strict migration preserves bytes, every old row, unknown coverage and all 
     assert.equal(state.settings.opened, true);
     assert.equal(state.settings.states?.W03, "excluded");
     assert.equal(state.settings.states?.W12, "learning");
-    assert.equal(state.settings.states?.W14, "learning");
+    assert.equal(state.settings.states?.W18, "excluded");
     assert.equal(
       Object.values(state.settings.states!).includes("mastered"),
       false,
@@ -111,6 +115,53 @@ test("missing documents keep defaults and stay missing; malformed, extra fields,
     assert.equal(readFileSync(join(root, "counts.json"), "utf8"), document);
   }
 });
+test("移行確定直後の旧版ステージを現行操作の状態まで照合して再開する", (t) => {
+  const h = fixture(t);
+  const source = readLegacy(h.root);
+  const stage = join(h.root, "migration-v1");
+  mkdirSync(stage);
+  writeFileSync(
+    join(stage, "source.json"),
+    JSON.stringify({ schemaVersion: 1, identity: source.identity }),
+  );
+  const store = new StorageStore(stage, "staging");
+  store.importLegacy(source);
+  store.close();
+  const db = new DatabaseSync(join(stage, "records.sqlite"));
+  try {
+    const saved = JSON.parse(
+      String(db.prepare("SELECT value FROM settings WHERE id=1").get()!.value),
+    );
+    const states = { W14: "learning", ...saved.states };
+    const update = db.prepare("UPDATE settings SET value=? WHERE id=1");
+    update.run(
+      JSON.stringify({ ...saved, states: { ...states, W03: "learning" } }),
+    );
+    assert.throws(() => prepareStorage(h.target), /MIGRATION_SETTINGS/);
+    update.run(
+      JSON.stringify({
+        ...saved,
+        states: Object.fromEntries(Object.entries(states).reverse()),
+      }),
+    );
+  } finally {
+    db.close();
+  }
+  prepareStorage(h.target);
+  const active = new StorageStore(h.target);
+  try {
+    const settings = active.load("2026-10-19").settings;
+    assert.equal(settings.states?.W03, "excluded");
+    assert.equal(Object.hasOwn(settings.states!, "W14"), false);
+    assert.deepEqual(
+      active.query("2020-01-02", "2020-01-02").counts["2020-01-02"],
+      h.counts.days["2020-01-02"],
+    );
+  } finally {
+    active.close();
+  }
+});
+
 test("owned interrupted stage resumes idempotently; all-row mismatch and source changes never activate", (t) => {
   const h = fixture(t),
     source = readLegacy(h.root),
@@ -125,14 +176,14 @@ test("owned interrupted stage resumes idempotently; all-row mismatch and source 
   store.close();
   const db = new DatabaseSync(join(stage, "records.sqlite"));
   db.exec(
-    "UPDATE counts SET mouse=mouse+1 WHERE operation='W01'; UPDATE counts SET mouse=mouse-1 WHERE operation='W09'",
+    "UPDATE counts SET mouse=mouse+1 WHERE operation='W01'; UPDATE counts SET mouse=mouse-1 WHERE operation='W18'",
   );
   db.close();
   assert.throws(() => prepareStorage(h.target), /MIGRATION_COUNTS/);
   assert.equal(existsSync(h.target), false);
   const repaired = new DatabaseSync(join(stage, "records.sqlite"));
   repaired.exec(
-    "UPDATE counts SET mouse=mouse-1 WHERE operation='W01'; UPDATE counts SET mouse=mouse+1 WHERE operation='W09'",
+    "UPDATE counts SET mouse=mouse-1 WHERE operation='W01'; UPDATE counts SET mouse=mouse+1 WHERE operation='W18'",
   );
   repaired.close();
   writeFileSync(join(h.root, "counts.json"), JSON.stringify(h.counts));
@@ -158,7 +209,7 @@ test("schema-only interrupted migration and transaction failure resume without p
   empty.close();
   const db = new DatabaseSync(join(stage, "records.sqlite"));
   db.exec(
-    "CREATE TRIGGER fail_import BEFORE INSERT ON counts WHEN NEW.operation='W09' BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+    "CREATE TRIGGER fail_import BEFORE INSERT ON counts WHEN NEW.operation='W18' BEGIN SELECT RAISE(ABORT,'fixture'); END;",
   );
   db.close();
   assert.throws(() => prepareStorage(h.target));
@@ -349,4 +400,72 @@ test("persisted migration identity refuses a missing source marker instead of tr
     opened.close();
   }, /MIGRATION_SOURCE_MISSING/);
   assert.equal(existsSync(join(h.root, "counts.json")), true);
+});
+
+test("既存SQLiteの対象外IDを読み飛ばして現行設定と履歴を更新できる", (t) => {
+  const h = fixture(t);
+  prepareStorage(h.target);
+  const db = new DatabaseSync(join(h.target, "records.sqlite"));
+  try {
+    db.exec(`UPDATE settings SET value=json_set(value,'$.states.W14','excluded','$.muted[#]','W14');
+      INSERT INTO counts VALUES('2020-01-02','W05',100,200);
+      INSERT INTO coverage SELECT day,'W05',knowledge,activeMs,gap,capabilityRevision FROM coverage WHERE operation='W01';`);
+  } finally {
+    db.close();
+  }
+  const store = new StorageStore(h.target);
+  try {
+    const settings = store.load("2026-10-19").settings;
+    assert.deepEqual(settings.muted, ["W03", "W18"]);
+    assert.equal(Object.hasOwn(settings.states!, "W14"), false);
+    assert.equal(settings.states?.W03, "excluded");
+    store.saveSettings({
+      ...settings,
+      states: { ...settings.states, W18: "mastered" },
+    });
+    assert.equal(store.load("2026-10-19").settings.states?.W18, "mastered");
+    const rows = store.query("2020-01-02", "2020-01-02");
+    assert.deepEqual(rows.counts["2020-01-02"], h.counts.days["2020-01-02"]);
+    assert.deepEqual(Object.keys(rows.coverage["2020-01-02"]), ["W01", "W18"]);
+  } finally {
+    store.close();
+  }
+});
+
+test("旧IDと未知IDはJSON移行とSQLite設定更新で拒否する", (t) => {
+  const h = fixture(t);
+  prepareStorage(h.target);
+  const store = new StorageStore(h.target);
+  try {
+    const original = store.load("2026-10-19");
+    for (const id of ["W05", "W08", "W09", "W10", "W13", "W14", "W99"]) {
+      assert.equal(
+        countsDocument({
+          schemaVersion: 1,
+          days: { "2026-10-19": { [id]: { key: 1, mouse: 0 } } },
+        }),
+        null,
+      );
+      assert.equal(
+        settingsDocument({ schemaVersion: 1, muted: [id], opened: true }),
+        null,
+      );
+      const settings = { ...original.settings, muted: [id] };
+      assert.throws(
+        () => store.saveSettings(settings as typeof original.settings),
+        /INVALID_SETTINGS/,
+      );
+      assert.throws(
+        () =>
+          store.saveSettings({
+            ...original.settings,
+            states: { [id]: "learning" },
+          }),
+        /INVALID_STATES/,
+      );
+    }
+    assert.deepEqual(store.load("2026-10-19"), original);
+  } finally {
+    store.close();
+  }
 });

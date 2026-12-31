@@ -30,11 +30,9 @@ async function checkMigratedLearning(
     learning.rows.find((row: { id: string }) => row.id === "W03").state,
     "excluded",
   );
-  assert.equal(
-    learning.rows.some(
-      (row: { id: string }) => row.id === "W09" || row.id === "W14",
-    ),
-    false,
+  assert.deepEqual(
+    learning.rows.map((row: { id: string }) => row.id),
+    learningOperations.map((op) => op.id),
   );
   assert.deepEqual(
     await window.webContents.executeJavaScript(
@@ -49,7 +47,7 @@ async function checkMigratedRows(repository: SqliteRepository): Promise<void> {
   const rows = await repository.query(old, old);
   assert.equal(rows.counts[old].W03?.mouse, 7);
   assert.equal(rows.counts[old].W03?.key, 5);
-  assert.equal(rows.counts[old].W09?.mouse, 100);
+  assert.equal(rows.counts[old].W18?.mouse, 100);
   assert.equal(rows.coverage[old].W03?.knowledge, "legacy-unknown");
 }
 
@@ -72,7 +70,7 @@ async function checkMigratedRecords(window: BrowserWindow): Promise<void> {
     await waitFor(
       window,
       `document.querySelector('[data-operation="W03"] [data-kind="mouse"]')?.textContent==='ー' &&
-    document.querySelector('[data-operation="W09"]')===null &&
+    document.querySelector('[data-operation="W18"]')!==null &&
     document.querySelector('[data-kpi="key"]')?.textContent==='ー'`,
       "migration-renderer",
     );
@@ -112,7 +110,7 @@ export async function runMigrationE2E({
   await checkMigratedRecords(window);
   assert.equal(
     await readFile(join(app.getPath("userData"), "counts.json"), "utf8"),
-    '  {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5},"W09":{"mouse":100,"key":100}}}}\n',
+    '  {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5},"W18":{"mouse":100,"key":100}}}}\n',
   );
   return {
     fixtureOnly: true,
@@ -121,7 +119,7 @@ export async function runMigrationE2E({
     excludedRetained: true,
     sourceBytesPreserved: true,
     oldRecordsExcludedFromSevenDays: true,
-    deferredOperationsExcluded: true,
+    currentOperationsVerified: true,
     naturalInputVerified: false,
   };
 }

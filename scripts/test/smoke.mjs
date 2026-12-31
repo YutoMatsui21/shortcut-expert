@@ -70,11 +70,11 @@ function seedFixture(suite) {
   if (suite === "migration") {
     writeFileSync(
       join(environment.COACH_TEST_DATA_DIR, "counts.json"),
-      '  {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5},"W09":{"mouse":100,"key":100}}}}\n',
+      '  {"schemaVersion":1,"days":{"2020-01-02":{"W03":{"mouse":7,"key":5},"W18":{"mouse":100,"key":100}}}}\n',
     );
     writeFileSync(
       join(environment.COACH_TEST_DATA_DIR, "settings.json"),
-      '{"schemaVersion":1,"muted":["W03","W09"],"opened":true}',
+      '{"schemaVersion":1,"muted":["W03"],"opened":true}',
     );
   }
   if (suite === "activation")
